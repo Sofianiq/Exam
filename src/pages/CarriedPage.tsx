@@ -96,7 +96,8 @@ export function CarriedPage() {
             <th className="px-3 py-2.5 text-start font-semibold">المادة المحمّل بها</th>
             <th className="px-3 py-2.5 font-semibold">الفصل</th>
             <th className="px-3 py-2.5 font-semibold">الوحدات</th>
-            <th className="px-3 py-2.5 font-semibold">الدرجة النهائية</th>
+            {/* الدرجة النهائية للشاشة فقط: القائمة المطبوعة بلا درجات */}
+            {!print && <th className="px-3 py-2.5 font-semibold">الدرجة النهائية</th>}
           </tr>
         </thead>
         <tbody className={print ? undefined : 'divide-y divide-line'}>
@@ -135,7 +136,7 @@ export function CarriedPage() {
                   <td className={print ? 'name' : 'px-3 py-2'}>{x.subject.name}</td>
                   <td className="px-3 py-2 text-center">{TERM_LABEL[x.term]}</td>
                   <td className="px-3 py-2 text-center tabular-nums">{x.subject.units ?? '—'}</td>
-                  <td className="px-3 py-2 text-center font-semibold tabular-nums text-danger">{finalText(x)}</td>
+                  {!print && <td className="px-3 py-2 text-center font-semibold tabular-nums text-danger">{finalText(x)}</td>}
                 </tr>
               ))}
             </Fragment>
