@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, BookOpen, Megaphone, CheckCircle2, ClipboardCheck, GraduationCap, History, Hourglass, Layers, Lock, LockOpen, RotateCcw, Undo2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { AlertTriangle, BookOpen, Megaphone, CheckCircle2, ClipboardCheck, DatabaseBackup, GraduationCap, History, Hourglass, Layers, Lock, LockOpen, RotateCcw, Undo2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isActive, useAnnouncements } from '../app/announcements'
+import { BACKUP_EVERY_DAYS, backupAgeDays, backupAgeText, backupDue } from '../app/backup'
+import { useBackupDownload, useLastBackup } from '../app/useBackup'
 import { completionOf, studentCount, useProgress, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { SubjectCard } from '../components/SubjectCard'
@@ -11,7 +13,7 @@ import { Badge, Button, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, 
 import { backend } from '../data'
 import { displayName, fmtDateTime, fmtPct, yearLabel } from '../lib/format'
 import { ACTION_LABEL, ROLE_LABEL } from '../lib/labels'
-import { canSeeAudit, canToggleEntry, canViewAll, entryOpenFor, gradesHiddenFor } from '../lib/perm'
+import { canEditSettings, canSeeAudit, canToggleEntry, canViewAll, entryOpenFor, gradesHiddenFor } from '../lib/perm'
 import type { Subject, SubjectProgress } from '../lib/types'
 import { round2Rows } from '../app/round2'
 
@@ -43,6 +45,54 @@ function LatestAnnouncements() {
         ))}
       </div>
     </section>
+  )
+}
+
+const SNOOZE = (userId: string) => `exam.backup.snooze.${userId}`
+
+/**
+ * تذكير النسخة الاحتياطية الأسبوعية لمدير النظام والعميد: قاعدة البيانات المجانية لا تحتفظ بنسخ تلقائية،
+ * فتظهر هذه البطاقة إذا مضى أسبوع على آخر نسخة (أو لم تُنزَّل أي نسخة)، مع تنزيل بنقرة واحدة أو تأجيل ليوم.
+ */
+function BackupReminder() {
+  const s = useSession()
+  const lastQ = useLastBackup()
+  const { busy, download } = useBackupDownload()
+  const [snoozed, setSnoozed] = useState(() => {
+    try {
+      return Number(localStorage.getItem(SNOOZE(s.profile.id)) ?? 0) > Date.now()
+    } catch {
+      return false
+    }
+  })
+  if (lastQ.isLoading || lastQ.error || snoozed || !backupDue(lastQ.data?.at)) return null
+  const age = backupAgeDays(lastQ.data?.at)
+  const later = () => {
+    setSnoozed(true)
+    try {
+      localStorage.setItem(SNOOZE(s.profile.id), String(Date.now() + 86_400_000))
+    } catch {
+      /* التخزين معطل: يُخفى التذكير لهذه الزيارة فقط */
+    }
+  }
+  return (
+    <Card className="mb-6 flex flex-wrap items-center gap-4 border-warning/40 bg-warning-soft/60 px-5 py-4" data-backup-reminder>
+      <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-warning-soft text-warning">
+        <DatabaseBackup className="size-5.5" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold text-ink">{age == null ? 'لم تُنزَّل أي نسخة احتياطية بعد' : `آخر نسخة احتياطية ${backupAgeText(age)}`}</div>
+        <p className="text-sm text-muted">قاعدة البيانات المجانية لا تحتفظ بنسخ تلقائية؛ نزّل نسخة كل {BACKUP_EVERY_DAYS} أيام واحفظها في مكان آمن خارج الجهاز.</p>
+      </div>
+      <div className="flex gap-2">
+        <Button variant="ghost" size="sm" onClick={later}>
+          لاحقاً
+        </Button>
+        <Button variant="primary" size="sm" loading={busy} icon={<DatabaseBackup className="size-4" />} onClick={() => void download()}>
+          تنزيل نسخة الآن
+        </Button>
+      </div>
+    </Card>
   )
 }
 
@@ -153,6 +203,7 @@ function OverviewDashboard() {
     <div>
       <Greeting />
       {s.profile.role === 'head' && <EntryNotice />}
+      {canEditSettings(s.profile) && <BackupReminder />}
       <LatestAnnouncements />
       {progressQ.isLoading ? (
         <LoadingBlock />

@@ -1,12 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Building2, CalendarRange, DatabaseBackup, GraduationCap, Pencil, Plus, RotateCcw, Save, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { backupAgeDays, backupAgeText, backupDue } from '../app/backup'
 import { useSession } from '../app/session'
+import { useBackupDownload, useLastBackup } from '../app/useBackup'
 import { useConfirm, useToast } from '../components/feedback'
-import { Badge, Button, Callout, Card, CardHeader, Checkbox, Field, IconButton, Input, Modal, PageHeader, Select } from '../components/ui'
+import { Badge, Button, Callout, Card, CardHeader, Checkbox, Field, IconButton, Input, Modal, PageHeader, Select, cx } from '../components/ui'
 import { backend, isDemo } from '../data'
 import type { DemoBackend } from '../data/demoBackend'
-import { fmtDate, yearLabel } from '../lib/format'
+import { fmtDateTime, yearLabel } from '../lib/format'
 import { canEditSettings } from '../lib/perm'
 import type { Department, GradeBand, Settings } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
@@ -273,27 +275,12 @@ function YearsCard() {
 }
 
 function BackupCard() {
-  const toast = useToast()
   const confirm = useConfirm()
-  const [busy, setBusy] = useState(false)
-  const download = async () => {
-    setBusy(true)
-    try {
-      const snap = await backend.exportSnapshot()
-      const blob = new Blob([JSON.stringify(snap, null, 1)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `نسخة-احتياطية-اللجنة-الامتحانية-${fmtDate(new Date()).replace(/\//g, '-')}.json`
-      a.click()
-      setTimeout(() => URL.revokeObjectURL(url), 2000)
-      toast.success('تم تنزيل النسخة الاحتياطية')
-    } catch (e) {
-      toast.error(e)
-    } finally {
-      setBusy(false)
-    }
-  }
+  const { busy, download } = useBackupDownload()
+  const lastQ = useLastBackup()
+  const last = lastQ.data
+  const age = backupAgeDays(last?.at)
+  const due = !lastQ.isLoading && backupDue(last?.at)
   return (
     <Card>
       <CardHeader title="النسخ الاحتياطي" icon={<DatabaseBackup className="size-4.5" />} />
@@ -301,7 +288,14 @@ function BackupCard() {
         <p className="text-sm text-muted">
           تنزيل نسخة كاملة من البيانات (الأقسام، الطلبة، المواد، الدرجات، الحسابات بدون كلمات المرور) بصيغة JSON للأرشفة. احتفظ بها في مكان آمن لأنها تحتوي بيانات الطلبة.
         </p>
-        <Button variant="primary" loading={busy} icon={<DatabaseBackup className="size-4" />} onClick={() => void download()}>
+        {!lastQ.isLoading && (
+          <div className={cx('rounded-xl px-4 py-3 text-sm', due ? 'bg-warning-soft text-warning' : 'bg-surface-2 text-muted')} data-last-backup>
+            <b>آخر نسخة احتياطية: </b>
+            {last ? `${fmtDateTime(last.at)} (${backupAgeText(age)})${last.user_name ? ` — ${last.user_name}` : ''}` : backupAgeText(null)}
+            {due && <div className="mt-1 text-xs">يُنصح بتنزيل نسخة كل أسبوع على الأقل، وقبل أي عملية كبيرة (ترحيل بيانات أو بداية سنة دراسية).</div>}
+          </div>
+        )}
+        <Button variant="primary" loading={busy} icon={<DatabaseBackup className="size-4" />} onClick={() => void download()} data-backup-download>
           تنزيل نسخة احتياطية الآن
         </Button>
         <Callout tone="info" icon={<ShieldCheck className="size-4.5" />}>

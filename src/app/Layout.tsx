@@ -14,6 +14,7 @@ import {
   LogOut,
   Megaphone,
   Menu,
+  MessageSquareWarning,
   Moon,
   Settings as SettingsIcon,
   RotateCcw,
@@ -25,13 +26,14 @@ import {
   UsersRound,
   X,
 } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnnouncementBanner } from '../components/AnnouncementBanner'
 import { ChangePasswordDialog } from '../components/ChangePasswordDialog'
 import { useConfirm, useToast } from '../components/feedback'
 import { Badge, IconButton, LoadingBlock, Select, cx } from '../components/ui'
-import { isDemo } from '../data'
+import { backend, isDemo } from '../data'
 import { displayName, yearLabel } from '../lib/format'
 import { ROLE_LABEL, SHIFT_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { canEditSettings, canManageUsers, canReview, canSeeAudit, canToggleEntry, canViewAll } from '../lib/perm'
@@ -65,6 +67,9 @@ export function Layout() {
   const annQ = useAnnouncements()
   const { seen } = useSeenAnnouncements(profile.id)
   const unreadAnn = (annQ.data ?? []).filter((a) => isActive(a) && isForStaff(a) && !seen.has(a.id)).length
+  // طلبات إعادة النظر الجديدة التي تنتظر رد اللجنة
+  const appealsQ = useQuery({ queryKey: ['appeals', s.yearId], queryFn: () => backend.listAppeals(s.yearId), enabled: !!s.yearId && canViewAll(profile), staleTime: 60_000 })
+  const newAppeals = appealsQ.data?.filter((a) => a.status === 'pending').length ?? 0
 
   // القائمة مقسمة إلى مجموعات بعناوين حتى يسهل الوصول إلى الصفحات مع كثرتها
   const staff = canViewAll(profile) || profile.role === 'head'
@@ -79,6 +84,7 @@ export function Layout() {
   if (canReview(profile)) items.push({ section: R, to: '/review', label: 'التدقيق والاعتماد', icon: <ClipboardCheck className="size-4.5" />, badge: pendingReview })
   if (canSeeAudit(profile)) items.push({ section: R, to: '/results', label: 'النتائج', icon: <Award className="size-4.5" /> })
   if (staff) items.push({ section: R, to: '/carried', label: 'الطلبة المحمّلون', icon: <UsersRound className="size-4.5" /> })
+  if (staff) items.push({ section: R, to: '/appeals', label: 'طلبات إعادة النظر', icon: <MessageSquareWarning className="size-4.5" />, badge: newAppeals })
   if (canSeeAudit(profile)) items.push({ section: R, to: '/students', label: 'البحث عن طالب', icon: <UserSearch className="size-4.5" /> })
   const T = 'التقارير والتدقيق'
   if (staff) items.push({ section: T, to: '/progress', label: 'تقرير الإنجاز', icon: <FileBarChart2 className="size-4.5" /> })

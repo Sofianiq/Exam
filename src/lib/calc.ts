@@ -111,7 +111,7 @@ export interface RowResult {
   overridden: boolean
 }
 
-type CalcSettings = Pick<Settings, 'pass_mark' | 'rounding' | 'grade_scale'> & Partial<Pick<Settings, 'second_round_cap' | 'second_round_deduction'>>
+export type CalcSettings = Pick<Settings, 'pass_mark' | 'rounding' | 'grade_scale'> & Partial<Pick<Settings, 'second_round_cap' | 'second_round_deduction'>>
 
 export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined, settings: CalcSettings): RowResult {
   const comps = componentsOf(subject)

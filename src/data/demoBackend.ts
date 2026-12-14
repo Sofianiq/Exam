@@ -1,6 +1,6 @@
 // تنفيذ تجريبي يعمل بالكامل داخل المتصفح (localStorage) ويطبق نفس قواعد قاعدة البيانات
 import { computeRow, cwTheoryMax, finalMaxOf, round2 } from '../lib/calc'
-import { SHIFT_LABEL } from '../lib/labels'
+import { APPEAL_STATUS_LABEL, SHIFT_LABEL } from '../lib/labels'
 import { normalizeArabic } from '../lib/parse'
 import { USERNAME_RE } from '../lib/password'
 import {
@@ -17,6 +17,8 @@ import {
   belongsTo,
 } from '../lib/perm'
 import type {
+  AppealStatus,
+  GradeAppeal,
   PortalCard,
   PortalHistoryReport,
   PortalKind,
@@ -470,8 +472,58 @@ export class DemoBackend implements Backend {
     await wait()
     if (!this.portalManage(this.me())) fail('إدارة بوابة الطالب من صلاحية مدير النظام أو العميد فقط')
     const cur = this.db.portal.settings
-    this.db.portal.settings = { enabled: s.enabled, portal_url: s.portal_url?.trim() || null, exam_url: s.exam_url?.trim() || cur.exam_url, notice: s.notice?.trim() || null }
+    this.db.portal.settings = { ...cur, enabled: s.enabled, portal_url: s.portal_url?.trim() || null, exam_url: s.exam_url?.trim() || cur.exam_url, notice: s.notice?.trim() || null }
     this.audit('portal.settings', 'portal', null, null, s.enabled ? 'تحديث إعدادات بوابة الطالب' : 'إيقاف بوابة الطالب مؤقتاً')
+    this.persist()
+  }
+
+  async listAppeals(yearId: string): Promise<GradeAppeal[]> {
+    await wait(20)
+    const me = this.me()
+    if (!canViewAll(me) && me.role !== 'head') return []
+    const students = new Map(this.db.students.map((s) => [s.id, s]))
+    const out: GradeAppeal[] = []
+    for (const a of this.db.portal.appeals ?? []) {
+      const st = students.get(a.student_id)
+      if (!st || st.year_id !== yearId) continue
+      if (!canViewAll(me) && st.department_id !== me.department_id) continue
+      const { id, full_name, department_id, stage, shift, year_id, student_no } = st
+      out.push({ ...a, student: { id, full_name, department_id, stage, shift, year_id, student_no } })
+    }
+    return clone(out.sort((x, y) => y.created_at.localeCompare(x.created_at) || x.id.localeCompare(y.id)))
+  }
+
+  async respondAppeal(id: string, status: AppealStatus, response?: string | null): Promise<void> {
+    await wait()
+    const me = this.me()
+    if (!canViewAll(me)) fail('الرد على طلبات إعادة النظر من صلاحية اللجنة الامتحانية')
+    const a = (this.db.portal.appeals ?? []).find((x) => x.id === id) ?? fail('الطلب غير موجود')
+    const text = response?.trim() || null
+    if (status === 'pending') fail('حالة غير صالحة')
+    if ((status === 'accepted' || status === 'rejected') && !text) fail('اكتب رد اللجنة قبل إغلاق الطلب')
+    if (text && text.length > 1000) fail('الرد طويل جداً (الحد 1000 حرف)')
+    const now = new Date().toISOString()
+    a.status = status
+    a.response = text ?? a.response
+    a.updated_at = now
+    a.handled_by = me.id
+    a.handled_by_name = me.full_name
+    a.handled_at = status === 'reviewing' ? null : now
+    const st = this.db.students.find((x) => x.id === a.student_id)
+    this.audit('appeal.respond', 'appeal', a.id, st?.department_id ?? null, `${APPEAL_STATUS_LABEL[status]}: طلب إعادة نظر — ${st?.full_name ?? ''} (${a.subject_name})`, {
+      status,
+      response: text,
+    })
+    this.persist()
+  }
+
+  async setAppealsOpen(open: boolean, note?: string | null): Promise<void> {
+    await wait()
+    if (!canViewAll(this.me())) fail('فتح باب طلبات إعادة النظر من صلاحية اللجنة الامتحانية')
+    const n = note?.trim() || null
+    if (n && n.length > 500) fail('الملاحظة طويلة جداً (الحد 500 حرف)')
+    this.db.portal.settings = { ...this.db.portal.settings, appeals_open: open, appeals_note: n }
+    this.audit('portal.appeals', 'portal', null, null, open ? 'فتح باب طلبات إعادة النظر' : 'إغلاق باب طلبات إعادة النظر', { note: n })
     this.persist()
   }
 
@@ -1280,6 +1332,8 @@ export class DemoBackend implements Backend {
       subjects: clone(this.db.subjects),
       grades: clone(this.db.grades),
       curriculum: clone(this.db.curriculum),
+      announcements: clone(this.db.announcements),
+      grade_appeals: clone(this.db.portal.appeals ?? []),
     }
   }
 

@@ -1,4 +1,4 @@
-import type { Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from './types'
+import type { AppealStatus, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from './types'
 
 export const ROLE_LABEL: Record<Role, string> = {
   admin: 'مدير النظام',
@@ -76,8 +76,17 @@ export const ACTION_LABEL: Record<string, string> = {
   'portal.accounts': 'إنشاء حسابات الطلبة',
   'portal.reset_code': 'إعادة تعيين رمز طالب',
   'portal.settings': 'إعدادات بوابة الطالب',
+  'portal.appeals': 'فتح/إغلاق طلبات إعادة النظر',
+  'appeal.respond': 'رد على طلب إعادة نظر',
   'legacy.import': 'ترحيل بيانات النظام السابق',
   'legacy.undo': 'التراجع عن ترحيل',
+}
+
+export const APPEAL_STATUS_LABEL: Record<AppealStatus, string> = {
+  pending: 'جديد',
+  reviewing: 'قيد المراجعة',
+  accepted: 'مقبول',
+  rejected: 'مرفوض',
 }
 
 export const TITLES = ['أ.د.', 'أ.م.د.', 'م.د.', 'م.م.', 'م.', 'د.', 'أ.']

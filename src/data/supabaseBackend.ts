@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { usernameToEmail } from '../lib/password'
-import type {
+import type { AppealStatus, GradeAppeal,
   PortalCard,
   PortalHistoryReport,
   PortalKind,
@@ -521,6 +521,26 @@ export class SupabaseBackend implements Backend {
     await this.rpc('set_result_withheld', { p_student_id: studentId, p_withheld: withheld, p_reason: reason ?? null })
   }
 
+  async listAppeals(yearId: string): Promise<GradeAppeal[]> {
+    return fetchAll<GradeAppeal>((a, b) =>
+      this.sb
+        .from('grade_appeals')
+        .select('*, student:students!inner(id, full_name, department_id, stage, shift, year_id, student_no)')
+        .eq('student.year_id', yearId)
+        .order('created_at', { ascending: false })
+        .order('id')
+        .range(a, b),
+    )
+  }
+
+  async respondAppeal(id: string, status: AppealStatus, response?: string | null): Promise<void> {
+    await this.rpc('appeal_respond', { p_id: id, p_status: status, p_response: response ?? null })
+  }
+
+  async setAppealsOpen(open: boolean, note?: string | null): Promise<void> {
+    await this.rpc('portal_set_appeals', { p_open: open, p_note: note ?? null })
+  }
+
   // ---------- الإعلانات ----------
   async listAnnouncements(): Promise<Announcement[]> {
     return must(await this.sb.from('announcements').select('*').order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(200)) as Announcement[]
@@ -589,12 +609,17 @@ export class SupabaseBackend implements Backend {
 
   async exportSnapshot(): Promise<Record<string, unknown>> {
     const out: Record<string, unknown> = { exported_at: new Date().toISOString(), source: 'supabase' }
-    for (const [t, keys] of SNAPSHOT_TABLES) {
-      out[t] = await fetchAll<unknown>((a, b) => {
-        let q = this.sb.from(t).select('*')
-        for (const k of keys) q = q.order(k)
-        return q.range(a, b)
-      })
+    for (const [t, keys, optional] of SNAPSHOT_TABLES) {
+      try {
+        out[t] = await fetchAll<unknown>((a, b) => {
+          let q = this.sb.from(t).select('*')
+          for (const k of keys) q = q.order(k)
+          return q.range(a, b)
+        })
+      } catch (e) {
+        // جدول أضافه تحديث لم يُطبَّق بعد على قاعدة البيانات: لا يُفشل النسخة كلها
+        if (!optional) throw e
+      }
     }
     await this.logEvent('backup.export', 'تصدير نسخة احتياطية كاملة')
     return out
@@ -610,7 +635,7 @@ export class SupabaseBackend implements Backend {
 }
 
 // كل جدول مع مفتاح ترتيب ثابت حتى لا تتكرر أو تُفقد صفوف عند الجلب على دفعات
-const SNAPSHOT_TABLES: [string, string[]][] = [
+const SNAPSHOT_TABLES: [table: string, order: string[], optional?: boolean][] = [
   ['settings', ['id']],
   ['departments', ['id']],
   ['academic_years', ['id']],
@@ -620,6 +645,8 @@ const SNAPSHOT_TABLES: [string, string[]][] = [
   ['grades', ['subject_id', 'student_id']],
   ['curriculum', ['id']],
   ['legacy_imports', ['id']],
+  ['announcements', ['id'], true],
+  ['grade_appeals', ['id'], true],
 ]
 
 const num = (v: unknown) => (v == null ? null : Number(v))

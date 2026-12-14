@@ -355,6 +355,32 @@ export interface PortalSettings {
   exam_url: string | null
   /** رسالة تظهر للطلبة في الصفحة الرئيسية للبوابة */
   notice: string | null
+  /** باب طلبات إعادة النظر مفتوح للطلبة */
+  appeals_open?: boolean
+  /** ملاحظة تظهر للطلبة مع الباب (مثل آخر موعد) */
+  appeals_note?: string | null
+}
+
+export type AppealStatus = 'pending' | 'reviewing' | 'accepted' | 'rejected'
+
+/** طلب إعادة النظر في درجة (اعتراض) يقدّمه الطالب من بوابة الطالب */
+export interface GradeAppeal {
+  id: string
+  student_id: string
+  /** 0 = النتيجة السنوية */
+  term: 0 | 1 | 2
+  kind: 'coursework' | 'results'
+  subject_name: string
+  reason: string
+  status: AppealStatus
+  /** رد اللجنة الذي يظهر للطالب */
+  response: string | null
+  created_at: string
+  updated_at: string
+  handled_by?: string | null
+  handled_by_name: string | null
+  handled_at: string | null
+  student: Pick<Student, 'id' | 'full_name' | 'department_id' | 'stage' | 'shift' | 'year_id' | 'student_no'>
 }
 
 export type PortalKind = 'coursework' | 'results'

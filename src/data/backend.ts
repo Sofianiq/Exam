@@ -1,4 +1,4 @@
-import type {
+import type { AppealStatus, GradeAppeal,
   PortalCard,
   PortalHistoryReport,
   PortalKind,
@@ -121,6 +121,12 @@ export interface Backend {
 
   /** حجب نتيجة طالب مؤقتاً عن بوابة الطالب وصفحة التحقق، أو رفع الحجب (الإدارة واللجنة الامتحانية) */
   setResultWithheld(studentId: string, withheld: boolean, reason?: string | null): Promise<void>
+  /** طلبات إعادة النظر لطلبة السنة الدراسية (حسب صلاحية المستخدم) */
+  listAppeals(yearId: string): Promise<GradeAppeal[]>
+  /** رد اللجنة على طلب إعادة النظر */
+  respondAppeal(id: string, status: AppealStatus, response?: string | null): Promise<void>
+  /** فتح باب طلبات إعادة النظر أو إغلاقه */
+  setAppealsOpen(open: boolean, note?: string | null): Promise<void>
 
   /** التحقق العام من نتيجة طالب برمز QR (لا يتطلب تسجيل الدخول) — null إذا كان الرمز غير صحيح */
   verifyResult(code: string): Promise<VerifiedResult | null>

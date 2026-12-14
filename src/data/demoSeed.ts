@@ -2,6 +2,7 @@
 import plansJson from './plans.json'
 import { computeRow, cwTheoryMax, finalMaxOf } from '../lib/calc'
 import type {
+  GradeAppeal,
   PortalPublication,
   PortalSettings,
   Announcement,
@@ -36,6 +37,8 @@ export interface DemoPortal {
   settings: PortalSettings
   accounts: Record<string, DemoPortalAccount>
   publications: PortalPublication[]
+  /** طلبات إعادة النظر (بدون بيانات الطالب المضمّنة) */
+  appeals?: Omit<GradeAppeal, 'student'>[]
 }
 
 export interface DemoDB {
@@ -55,7 +58,7 @@ export interface DemoDB {
   sessionUserId: string | null
 }
 
-export const DEMO_VERSION = 8
+export const DEMO_VERSION = 9
 export const DEMO_PASSWORD = '123456'
 
 function mulberry32(seed: number) {
@@ -400,6 +403,36 @@ export function createDemoDB(): DemoDB {
     },
   ]
 
+  // طلبات إعادة نظر تجريبية (أسماء وهمية) لتظهر صفحة «طلبات إعادة النظر» بمحتوى
+  const appeals: NonNullable<DemoPortal['appeals']> = []
+  const apSubjects = subjects.filter((x) => x.department_id === 'd-cht' && x.status === 'approved')
+  const apSample: { status: GradeAppeal['status']; reason: string; response: string | null; ago: number }[] = [
+    { status: 'pending', reason: 'أعتقد أن درجة الامتحان النهائي أقل من المتوقع، أرجو مراجعة ورقة الإجابة وجمع الدرجات.', response: null, ago: 60 * 3 },
+    { status: 'reviewing', reason: 'درجة السعي العملي لا تتضمن تقرير المختبر الذي سلّمته في موعده.', response: 'أُحيل الطلب إلى مدرّس المادة للتحقق من سجل التقارير.', ago: 60 * 26 },
+    { status: 'rejected', reason: 'أطلب إعادة جمع درجات الأسئلة في الامتحان النهائي.', response: 'رُوجعت ورقة الإجابة وتبيّن أن الجمع صحيح ولا تغيير في الدرجة.', ago: 60 * 50 },
+  ]
+  apSample.forEach((x, i) => {
+    const sub = apSubjects[i % Math.max(1, apSubjects.length)]
+    const st = sub && students.find((t) => t.department_id === sub.department_id && t.stage === sub.stage && t.shift === sub.shift && t.seq === 3 + i * 5)
+    if (!sub || !st) return
+    const final = x.status === 'accepted' || x.status === 'rejected'
+    appeals.push({
+      id: demoId('ap'),
+      student_id: st.id,
+      term: sub.term as 1 | 2,
+      kind: i === 1 ? 'coursework' : 'results',
+      subject_name: sub.name,
+      reason: x.reason,
+      status: x.status,
+      response: x.response,
+      created_at: iso(x.ago),
+      updated_at: iso(x.status === 'pending' ? x.ago : x.ago - 60),
+      handled_by: x.status === 'pending' ? null : 'u-cmt',
+      handled_by_name: x.status === 'pending' ? null : profiles.find((p) => p.id === 'u-cmt')?.full_name ?? null,
+      handled_at: final ? iso(x.ago - 60) : null,
+    })
+  })
+
   audit.sort((a, b) => a.at.localeCompare(b.at))
   audit.forEach((a, i) => (a.id = i + 1))
 
@@ -415,7 +448,12 @@ export function createDemoDB(): DemoDB {
     audit,
     curriculum,
     announcements,
-    portal: { settings: { enabled: true, portal_url: null, exam_url: null, notice: null }, accounts: {}, publications: [] },
+    portal: {
+      settings: { enabled: true, portal_url: null, exam_url: null, notice: null, appeals_open: true, appeals_note: 'تُقبل الطلبات خلال أسبوع من إعلان النتائج.' },
+      accounts: {},
+      publications: [],
+      appeals,
+    },
     auditSeq: audit.length,
     sessionUserId: null,
   }

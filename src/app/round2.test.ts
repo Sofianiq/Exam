@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Subject, SubjectProgress } from '../lib/types'
-import { round2Rows, round2State, round2Summary, visibleForRound2 } from './round2'
+import type { Grade, Settings, Student, Subject, SubjectProgress } from '../lib/types'
+import { round2Roster, round2Rows, round2State, round2Summary, visibleForRound2 } from './round2'
 
 const subject = (id: string, extra: Partial<Subject> = {}): Subject =>
   ({ id, year_id: 'y', department_id: 'd1', stage: 1, shift: 'morning', term: 1, name: `مادة ${id}`, sort: 0, teacher_ids: ['t1'], status: 'approved', r2_status: 'draft', ...extra }) as Subject
@@ -40,5 +40,18 @@ describe('round 2 follow-up', () => {
     expect(visibleForRound2({ id: 'h', role: 'head', department_id: 'd2' }, b)).toBe(true)
     expect(visibleForRound2({ id: 'h', role: 'head', department_id: 'd2' }, a)).toBe(false)
     expect(visibleForRound2({ id: 'x', role: 'committee', department_id: null }, a)).toBe(true)
+  })
+
+  it('lists the round-2 attendance roster of a subject in class order', () => {
+    const settings = { pass_mark: 50, rounding: 'round', grade_scale: [{ min: 50, label: 'مقبول' }, { min: 0, label: 'ضعيف' }] } as unknown as Settings
+    const sub = subject('s1', { coursework_max: 40, cw_practical_max: 0, practical_max: 0, final_max: 60, final_min: null })
+    const st = (id: string, seq: number, extra: Partial<Student> = {}): Student =>
+      ({ id, seq, full_name: `طالب ${id}`, status: 'active', year_id: 'y', department_id: 'd1', stage: 1, shift: 'morning', ...extra }) as Student
+    const g = (student_id: string, cw: number | null, fin: number | null, special: Grade['special'] = null): Grade =>
+      ({ subject_id: 's1', student_id, cw_theory: cw, cw_practical: null, final_practical: null, final_theory: fin, special, note: null, r2_final_practical: null, r2_final_theory: null, r2_special: null }) as Grade
+    const students = [st('a', 3), st('b', 1), st('c', 2), st('d', 4, { status: 'withdrawn' }), st('e', 5), st('f', 6, { stage: 2 })]
+    const grades = [g('a', 30, 40), g('b', 10, 20), g('c', 20, null, 'absent'), g('d', 5, 5), g('e', 15, null), g('f', 5, 5)]
+    // a ناجح، b راسب، c غائب، d منسحب، e درجاته ناقصة، f من مرحلة أخرى
+    expect(round2Roster(sub, students, grades, settings).map((x) => x.id)).toEqual(['b', 'c'])
   })
 })

@@ -18,6 +18,7 @@ export const pages = {
   health: () => import('../pages/HealthPage'),
   round2: () => import('../pages/Round2Page'),
   carried: () => import('../pages/CarriedPage'),
+  appeals: () => import('../pages/AppealsPage'),
 }
 
 const BY_PATH: Record<string, () => Promise<unknown>> = {
@@ -34,6 +35,7 @@ const BY_PATH: Record<string, () => Promise<unknown>> = {
   '/health': pages.health,
   '/round2': pages.round2,
   '/carried': pages.carried,
+  '/appeals': pages.appeals,
 }
 
 const started = new Set<string>()

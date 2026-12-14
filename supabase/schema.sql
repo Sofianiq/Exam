@@ -311,6 +311,28 @@ create table if not exists public.portal_snapshots (
   primary key (student_id, term, kind)
 );
 
+-- الإصدار 10: طلبات إعادة النظر في الدرجة (الاعتراض): يقدّمها الطالب من بوابة الطالب وتنظر فيها اللجنة الامتحانية.
+-- لا تُقبل إلا والباب مفتوح، ولمادة منشورة للطالب نفسه، وطلب قائم واحد لكل مادة.
+alter table public.portal_settings add column if not exists appeals_open boolean not null default false;
+alter table public.portal_settings add column if not exists appeals_note text;
+create table if not exists public.grade_appeals (
+  id               uuid primary key default gen_random_uuid(),
+  student_id       uuid not null references public.students (id) on delete cascade,
+  term             smallint not null check (term in (0,1,2)),
+  kind             text not null check (kind in ('coursework','results')),
+  subject_name     text not null check (char_length(subject_name) between 1 and 200),
+  reason           text not null check (char_length(reason) between 10 and 1000),
+  status           text not null default 'pending' check (status in ('pending','reviewing','accepted','rejected')),
+  response         text check (response is null or char_length(response) <= 1000),
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now(),
+  handled_by       uuid references public.profiles (id) on delete set null,
+  handled_by_name  text,
+  handled_at       timestamptz
+);
+create index if not exists grade_appeals_student_idx on public.grade_appeals (student_id);
+create index if not exists grade_appeals_status_idx on public.grade_appeals (status, created_at desc);
+
 -- إعلانات موجهة للطلبة تظهر في بوابة الطالب
 alter table public.announcements drop constraint if exists announcements_audience_check;
 alter table public.announcements add constraint announcements_audience_check check (audience in ('all','teachers','heads','students'));
@@ -1873,6 +1895,14 @@ end $$;
 -- ===== واجهة الطالب (تُستدعى من تطبيق بوابة الطالب دون حساب في نظام اللجنة) =====
 
 -- كل ما يراه الطالب في استجابة واحدة: بياناته وما نُشر له في كل سنواته والإعلانات الموجهة للطلبة
+-- طلب إعادة النظر كما يراه الطالب (دون اسم من نظر فيه)
+create or replace function public.portal_appeal_json(g public.grade_appeals) returns jsonb
+language sql immutable set search_path = '' as $$
+  select jsonb_build_object('id', g.id, 'student_id', g.student_id, 'term', g.term, 'kind', g.kind,
+    'subject_name', g.subject_name, 'reason', g.reason, 'status', g.status, 'response', g.response,
+    'created_at', g.created_at, 'handled_at', g.handled_at)
+$$;
+
 create or replace function public.portal_payload(p_account_id uuid) returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
@@ -1910,6 +1940,12 @@ language sql stable security definer set search_path = '' as $$
                or a.department_id in (select s.department_id from public.students s where s.portal_account_id = p_account_id))
         order by a.pinned desc, a.created_at desc
         limit 20) q), '[]'::jsonb),
+    'appeals_open', coalesce((select ps.appeals_open from public.portal_settings ps where ps.id = 1), false),
+    'appeals_note', (select ps.appeals_note from public.portal_settings ps where ps.id = 1),
+    'appeals', coalesce((
+      select jsonb_agg(public.portal_appeal_json(g) order by g.created_at desc)
+      from public.grade_appeals g join public.students s on s.id = g.student_id
+      where s.portal_account_id = p_account_id), '[]'::jsonb),
     'server_time', now()
   )
 $$;
@@ -2011,6 +2047,106 @@ create or replace function public.portal_logout(p_token text) returns void
 language sql security definer set search_path = '' as $$
   delete from public.portal_sessions where token_hash = encode(extensions.digest(coalesce(p_token, ''), 'sha256'), 'hex')
 $$;
+
+-- ---------------------------------------------------------------------
+-- طلبات إعادة النظر في الدرجة (الاعتراض)
+-- ---------------------------------------------------------------------
+
+-- يقدّمه الطالب بجلسته في البوابة لمادة منشورة له (السعي أو النتيجة). تُعاد الأخطاء كبيانات
+create or replace function public.portal_appeal_create(p_token text, p_student_id uuid, p_term smallint, p_kind text, p_subject text, p_reason text)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_acc uuid := public.portal_session_account(p_token);
+  v_subject text := left(trim(coalesce(p_subject, '')), 200);
+  v_reason text := left(regexp_replace(trim(coalesce(p_reason, '')), '[[:space:]]+', ' ', 'g'), 1000);
+  st public.students;
+  sn public.portal_snapshots;
+  a public.grade_appeals;
+begin
+  if v_acc is null then
+    return jsonb_build_object('ok', false, 'code', 'session', 'error', 'انتهت الجلسة. سجّل الدخول مجدداً.');
+  end if;
+  if not coalesce((select enabled from public.portal_settings where id = 1), true) then
+    return jsonb_build_object('ok', false, 'code', 'closed', 'error', 'بوابة الطالب مغلقة مؤقتاً. حاول لاحقاً.');
+  end if;
+  if not coalesce((select appeals_open from public.portal_settings where id = 1), false) then
+    return jsonb_build_object('ok', false, 'code', 'closed', 'error', 'باب طلبات إعادة النظر مغلق حالياً. تابع إعلانات اللجنة الامتحانية.');
+  end if;
+  select * into st from public.students where id = p_student_id and portal_account_id = v_acc;
+  if not found or coalesce(p_kind, '') not in ('coursework','results') or coalesce(p_term, -1) not in (0,1,2) then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'error', 'تعذر تقديم الطلب لهذا السجل.');
+  end if;
+  if p_kind = 'results' and st.result_withheld then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'error', 'نتيجتك محجوبة مؤقتاً؛ راجع اللجنة الامتحانية.');
+  end if;
+  select * into sn from public.portal_snapshots where student_id = st.id and term = p_term and kind = p_kind;
+  if not found or not jsonb_path_exists(sn.data, '$.** ? (@.name == $n)', jsonb_build_object('n', v_subject)) then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'error', 'المادة غير موجودة في ما نُشر لك.');
+  end if;
+  if char_length(v_reason) < 10 then
+    return jsonb_build_object('ok', false, 'code', 'weak', 'error', 'اكتب سبب الطلب بوضوح (10 أحرف على الأقل).');
+  end if;
+  if exists (select 1 from public.grade_appeals g where g.student_id = st.id and g.term = p_term and g.kind = p_kind
+               and g.subject_name = v_subject and g.status in ('pending','reviewing')) then
+    return jsonb_build_object('ok', false, 'code', 'duplicate', 'error', 'لديك طلب قائم لهذه المادة؛ انتظر رد اللجنة الامتحانية.');
+  end if;
+  if (select count(*) from public.grade_appeals g join public.students s on s.id = g.student_id
+      where s.portal_account_id = v_acc and g.created_at > now() - interval '24 hours') >= 10 then
+    return jsonb_build_object('ok', false, 'code', 'locked', 'error', 'طلبات كثيرة خلال يوم واحد. حاول غداً.');
+  end if;
+  insert into public.grade_appeals (student_id, term, kind, subject_name, reason)
+  values (st.id, p_term, p_kind, v_subject, v_reason) returning * into a;
+  return jsonb_build_object('ok', true, 'appeal', public.portal_appeal_json(a));
+end $$;
+
+-- رد اللجنة الامتحانية: قيد المراجعة، أو مقبول، أو مرفوض مع رد يظهر للطالب
+create or replace function public.appeal_respond(p_id uuid, p_status text, p_response text default null) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  a public.grade_appeals;
+  st public.students;
+  v_resp text := nullif(left(trim(coalesce(p_response, '')), 1000), '');
+  v_final boolean := p_status in ('accepted','rejected');
+begin
+  if not public.can_view_all() then
+    raise exception 'النظر في طلبات إعادة النظر من صلاحية اللجنة الامتحانية والإدارة' using errcode = '42501';
+  end if;
+  if coalesce(p_status, '') not in ('pending','reviewing','accepted','rejected') then
+    raise exception 'حالة غير صالحة' using errcode = '22023';
+  end if;
+  if v_final and v_resp is null then
+    raise exception 'اكتب رد اللجنة الذي سيظهر للطالب' using errcode = '22023';
+  end if;
+  select * into a from public.grade_appeals where id = p_id for update;
+  if not found then raise exception 'الطلب غير موجود'; end if;
+  select * into st from public.students where id = a.student_id;
+  update public.grade_appeals set
+    status = p_status,
+    response = coalesce(v_resp, case when v_final then null else response end),
+    updated_at = now(),
+    handled_by = auth.uid(),
+    handled_by_name = (select p.full_name from public.profiles p where p.id = auth.uid()),
+    handled_at = case when v_final then now() else handled_at end
+  where id = p_id;
+  perform public.write_audit('appeal.respond', 'appeal', a.id::text, st.department_id,
+    'طلب إعادة النظر — ' || st.full_name || ' — ' || a.subject_name || ': ' ||
+    case p_status when 'accepted' then 'مقبول' when 'rejected' then 'مرفوض' when 'reviewing' then 'قيد المراجعة' else 'جديد' end,
+    jsonb_build_object('status', p_status, 'response', v_resp));
+end $$;
+
+-- فتح باب طلبات إعادة النظر أو إغلاقه، مع ملاحظة للطلبة (مثل آخر موعد)
+create or replace function public.portal_set_appeals(p_open boolean, p_note text default null) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.can_view_all() then
+    raise exception 'ليست لديك صلاحية لتنفيذ هذه العملية.' using errcode = '42501';
+  end if;
+  update public.portal_settings set appeals_open = coalesce(p_open, false),
+         appeals_note = nullif(left(trim(coalesce(p_note, '')), 300), ''), updated_at = now() where id = 1;
+  perform public.write_audit('portal.appeals', 'portal', null, null,
+    case when coalesce(p_open, false) then 'فتح باب طلبات إعادة النظر' else 'إغلاق باب طلبات إعادة النظر' end, null);
+end $$;
 
 -- ---------------------------------------------------------------------
 -- 7) إدارة الحسابات
@@ -2379,6 +2515,13 @@ alter table public.portal_sessions     enable row level security;
 alter table public.portal_attempts     enable row level security;
 alter table public.portal_publications enable row level security;
 alter table public.portal_snapshots    enable row level security;
+alter table public.grade_appeals       enable row level security;
+drop policy if exists appeals_read on public.grade_appeals;
+create policy appeals_read on public.grade_appeals for select to authenticated using (
+  (select public.can_view_all())
+  or ((select public.my_role()) = 'head'
+      and exists (select 1 from public.students s where s.id = student_id and s.department_id = (select public.my_department())))
+);
 
 drop policy if exists legacy_imports_read on public.legacy_imports;
 create policy legacy_imports_read on public.legacy_imports for select to authenticated using ((select public.is_super()));
@@ -2488,6 +2631,9 @@ grant select, insert, update, delete on public.departments, public.academic_year
 grant select, update on public.settings to authenticated;
 grant select on public.profiles, public.audit_log, public.subject_progress, public.legacy_imports to authenticated;
 revoke insert, update, delete on public.profiles, public.audit_log, public.legacy_imports from authenticated;
+-- طلبات إعادة النظر: القراءة حسب الصلاحية، والكتابة عبر الدوال فقط
+grant select on public.grade_appeals to authenticated;
+revoke insert, update, delete on public.grade_appeals from anon, authenticated;
 
 revoke execute on all functions in schema public from public, anon;
 revoke execute on function public._create_user(text, text, text, text, uuid, text) from authenticated;
@@ -2526,16 +2672,18 @@ grant execute on function
   public.portal_unpublish(uuid, uuid, smallint, text, smallint, text),
   public.set_result_withheld(uuid, boolean, text),
   public.portal_link_history(uuid),
-  public.portal_history_report(uuid, uuid), public.portal_link_pair(uuid, uuid)
+  public.portal_history_report(uuid, uuid), public.portal_link_pair(uuid, uuid),
+  public.appeal_respond(uuid, text, text), public.portal_set_appeals(boolean, text)
 to authenticated;
 
 -- دوال داخلية للبوابة لا تُستدعى مباشرة
 revoke execute on function public.portal_payload(uuid), public.portal_session_account(text), public.portal_random_digits(int),
-  public.portal_link_records(uuid)
+  public.portal_link_records(uuid), public.portal_appeal_json(public.grade_appeals)
   from public, anon, authenticated;
 -- واجهة الطالب: متاحة دون حساب في نظام اللجنة (التحقق برقم الدخول والرمز ثم برمز الجلسة)
 grant execute on function public.portal_login(text, text), public.portal_me(text),
-  public.portal_change_code(text, text, text), public.portal_logout(text), public.portal_clean(text)
+  public.portal_change_code(text, text, text), public.portal_logout(text), public.portal_clean(text),
+  public.portal_appeal_create(text, uuid, smallint, text, text, text)
 to anon, authenticated;
 
 -- صفحة التحقق من النتيجة عامة: يستطيع أي شخص يحمل رمز النتيجة التحقق منها دون حساب
