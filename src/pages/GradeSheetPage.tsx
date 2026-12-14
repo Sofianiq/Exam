@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   ChevronLeft,
+  ClipboardPen,
   CloudOff,
   EyeOff,
   FileSpreadsheet,
@@ -23,6 +24,7 @@ import { Link, useBlocker, useParams, useSearchParams } from 'react-router-dom'
 import { classKeyOf, useGrades, useInvalidate, useStudents } from '../app/queries'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
+import { AttendancePrint } from '../components/grades/AttendancePrint'
 import { GradeGrid } from '../components/grades/GradeGrid'
 import { Round2Grid } from '../components/grades/Round2Grid'
 import { SubjectPrint } from '../components/grades/SubjectPrint'
@@ -39,6 +41,11 @@ import { NotFoundPage } from './NotFoundPage'
 
 export function GradeSheetPage() {
   const printing = usePrinting()
+  const [printWhat, setPrintWhat] = useState<'grades' | 'attendance'>('grades')
+  // بعد الطباعة يعود Ctrl+P إلى طباعة قائمة الدرجات
+  useEffect(() => {
+    if (!printing) setPrintWhat('grades')
+  }, [printing])
   const { subjectId } = useParams()
   const s = useSession()
   const toast = useToast()
@@ -354,6 +361,7 @@ export function GradeSheetPage() {
               )}
               <Button size="sm" icon={<Printer className="size-4" />} onClick={() => {
                 void backend.logEvent('report.print', `طباعة — ${subject.name}`)
+                setPrintWhat('grades')
                 printPage()
               }}>
                 طباعة / PDF
@@ -376,7 +384,24 @@ export function GradeSheetPage() {
               ]}
             />
             {round === 2 ? (
-              <span className="text-xs text-muted">السعي الفصلي ثابت، ويُعاد إدخال درجة الامتحان النهائي فقط للطلبة غير الناجحين في الدور الأول.</span>
+              <>
+                <span className="text-xs text-muted">السعي الفصلي ثابت، ويُعاد إدخال درجة الامتحان النهائي فقط للطلبة غير الناجحين في الدور الأول.</span>
+                {r2Students.length > 0 && (
+                  <Button
+                    size="sm"
+                    className="ms-auto"
+                    icon={<ClipboardPen className="size-4" />}
+                    data-attendance-print
+                    onClick={() => {
+                      void backend.logEvent('report.print', `قائمة حضور الدور الثاني — ${subject.name}`)
+                      setPrintWhat('attendance')
+                      printPage()
+                    }}
+                  >
+                    قائمة الحضور
+                  </Button>
+                )}
+              </>
             ) : (
               subject.status !== 'approved' && (
                 <span className="text-xs text-muted">يُفتح إدخال درجات الدور الثاني بعد اعتماد نتائج الدور الأول من اللجنة الامتحانية.</span>
@@ -533,7 +558,12 @@ export function GradeSheetPage() {
         )}
       </div>
 
-      {printing && <SubjectPrint subject={subject} students={students} parsed={editor.parsed} stats={stats} teachers={teachers} />}
+      {printing &&
+        (printWhat === 'attendance' ? (
+          <AttendancePrint sheets={[{ subject, students: r2Students, teachers }]} />
+        ) : (
+          <SubjectPrint subject={subject} students={students} parsed={editor.parsed} stats={stats} teachers={teachers} />
+        ))}
     </div>
   )
 }

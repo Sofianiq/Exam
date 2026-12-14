@@ -1,4 +1,5 @@
-import type { Profile, Subject, SubjectProgress } from '../lib/types'
+import { computeRow, type CalcSettings } from '../lib/calc'
+import type { Grade, Profile, Student, Subject, SubjectProgress } from '../lib/types'
 
 /**
  * متابعة الدور الثاني: كل مادة فيها طلبة غير ناجحين في الدور الأول (راسبون أو غائبون أو محرومون أو مؤجلون)
@@ -82,4 +83,19 @@ export function round2Summary(rows: Round2Row[]) {
     approved: rows.filter((r) => r.state === 'approved').length,
     waitingR1: rows.filter((r) => r.state === 'waiting_r1').length,
   }
+}
+
+/**
+ * طلبة الدور الثاني في مادة (لقائمة الحضور): الطلبة المستمرون الذين اكتملت درجاتهم في الدور الأول
+ * ولم ينجحوا (راسب، غائب، محروم، مؤجل…)، مرتبين حسب تسلسلهم في الصف.
+ */
+export function round2Roster(subject: Subject, students: Student[], grades: Grade[], settings: CalcSettings): Student[] {
+  const gmap = new Map(grades.filter((g) => g.subject_id === subject.id).map((g) => [g.student_id, g]))
+  return students
+    .filter((st) => st.status === 'active' && st.year_id === subject.year_id && st.department_id === subject.department_id && st.stage === subject.stage && st.shift === subject.shift)
+    .filter((st) => {
+      const r = computeRow(subject, gmap.get(st.id), settings)
+      return r.complete && r.needsR2
+    })
+    .sort((a, b) => a.seq - b.seq || a.full_name.localeCompare(b.full_name, 'ar'))
 }

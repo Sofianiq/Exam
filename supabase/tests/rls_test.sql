@@ -534,6 +534,56 @@ select t.ok((select jsonb_array_length(r -> 'items') = 2 and r ->> 'verify_code'
 reset role;
 select t.ok((select count(*) = 1 from public.audit_log where action = 'student.withhold') and (select count(*) = 1 from public.audit_log where action = 'student.unwithhold'),
             'withholding audited');
+-- طلبات إعادة النظر في الدرجة (الاعتراض)
+set role anon;
+select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة', 'أرجو مراجعة درجة السعي') ->> 'code') = 'closed', 'appeals window closed by default');
+:as_radhead
+select t.expect_error($$select public.portal_set_appeals(true, 'x')$$, '%صلاحية%');
+:as_cmt
+select public.portal_set_appeals(true, '  آخر موعد يوم الخميس  ');
+select t.ok((select (s ->> 'appeals_open')::boolean and s ->> 'appeals_note' = 'آخر موعد يوم الخميس' from (select public.portal_overview(:'y') -> 'settings' s) x),
+            'committee opens the appeals window with a note');
+reset role;
+set role anon;
+select t.ok((public.portal_appeal_create('bad-token', :'st1', 1::smallint, 'coursework', 'مادة', 'أرجو مراجعة درجة السعي') ->> 'code') = 'session', 'appeal needs a session');
+select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة أخرى', 'أرجو مراجعة درجة السعي') ->> 'code') = 'invalid', 'only a published subject');
+select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 2::smallint, 'coursework', 'مادة', 'أرجو مراجعة درجة السعي') ->> 'code') = 'invalid', 'only a published term');
+select t.ok((public.portal_appeal_create(:'ptoken2', gen_random_uuid(), 1::smallint, 'coursework', 'مادة', 'أرجو مراجعة درجة السعي') ->> 'code') = 'invalid', 'only the student’s own record');
+select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة', 'قصير') ->> 'code') = 'weak', 'a clear reason is required');
+select public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة', '  أرجو   مراجعة درجة السعي  ') as ap \gset
+select t.ok((:'ap'::jsonb ->> 'ok')::boolean and (:'ap'::jsonb -> 'appeal' ->> 'status') = 'pending'
+            and (:'ap'::jsonb -> 'appeal' ->> 'reason') = 'أرجو مراجعة درجة السعي', 'appeal submitted');
+select (:'ap'::jsonb -> 'appeal' ->> 'id') as apid \gset
+select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة', 'مرة أخرى أرجو المراجعة') ->> 'code') = 'duplicate', 'one open appeal per subject');
+select t.ok((select jsonb_array_length(d -> 'appeals') = 1 and (d ->> 'appeals_open')::boolean and d ->> 'appeals_note' = 'آخر موعد يوم الخميس'
+             from (select public.portal_me(:'ptoken2') -> 'data' d) x), 'student sees his appeals and the window');
+select t.expect_error($$select count(*) from public.grade_appeals$$, '%permission denied%');
+:as_t1
+select t.ok((select count(*) = 0 from public.grade_appeals), 'teachers do not see appeals');
+select t.expect_error(format($$select public.appeal_respond(%L, 'accepted', 'x')$$, :'apid'), '%صلاحية%');
+:as_radhead
+select t.ok((select count(*) = 1 from public.grade_appeals), 'department head sees the appeals of his department');
+select t.expect_error(format($$select public.appeal_respond(%L, 'accepted', 'x')$$, :'apid'), '%صلاحية%');
+:as_cmt
+select t.expect_error(format($$insert into public.grade_appeals (student_id, term, kind, subject_name, reason) values (%L, 1, 'coursework', 'مادة', 'سبب طويل بما يكفي')$$, :'st1'),
+                      '%permission denied%');
+select t.expect_error(format($$update public.grade_appeals set status = 'accepted' where id = %L$$, :'apid'), '%permission denied%');
+select t.expect_error(format($$select public.appeal_respond(%L, 'rejected', '  ')$$, :'apid'), '%رد اللجنة%');
+select public.appeal_respond(:'apid', 'reviewing');
+select t.ok((select status = 'reviewing' and handled_at is null from public.grade_appeals where id = :'apid'), 'appeal under review');
+select public.appeal_respond(:'apid', 'accepted', 'رُوجعت الدرجة وصُححت');
+select t.ok((select status = 'accepted' and response = 'رُوجعت الدرجة وصُححت' and handled_at is not null and handled_by_name is not null
+             from public.grade_appeals where id = :'apid'), 'committee answers the appeal');
+reset role;
+select t.ok((select count(*) = 2 from public.audit_log where action = 'appeal.respond') and (select count(*) = 1 from public.audit_log where action = 'portal.appeals'),
+            'appeal answers and the window audited');
+set role anon;
+select t.ok((select a ->> 'status' = 'accepted' and a ->> 'response' = 'رُوجعت الدرجة وصُححت' and not (a ? 'handled_by_name')
+             from jsonb_array_elements(public.portal_me(:'ptoken2') -> 'data' -> 'appeals') a), 'student sees the answer (without the staff name)');
+select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة', 'طلب ثانٍ بعد الرد على الأول') ->> 'ok')::boolean, 'a new appeal after the answer');
+:as_cmt
+select public.portal_set_appeals(false, null);
+reset role;
 -- سحب النشر وإيقاف البوابة
 :as_admin
 select public.portal_unpublish(:'y', :'rad', 2::smallint, 'morning', 1::smallint, 'results');
