@@ -126,3 +126,36 @@ export const totalsCaption = (settings: Pick<Settings, 'average_mode'>) =>
   settings.average_mode === 'weighted'
     ? { total: 'الدرجة × الوحدات', average: 'المجموع ÷ الوحدات' }
     : { total: 'مجموع الدرجات', average: 'المجموع ÷ عدد المواد' }
+
+/** ترتيب طلبة الماستر شيت: التسلسل المعتمد، أو أبجدياً، أو تنازلياً حسب المعدل */
+export type MsOrder = 'seq' | 'name' | 'avg'
+/** تصفية حسب النتيجة (المنسحب والمؤجل يظهران في «الكل» فقط) */
+export type MsShow = 'all' | 'pass' | 'pass_carry' | 'carry' | 'fail' | 'incomplete'
+
+export const MS_SHOW_LABEL: Record<MsShow, string> = {
+  all: 'الكل',
+  pass: 'الناجحون',
+  pass_carry: 'المحمّلون',
+  carry: 'المكملون',
+  fail: 'الراسبون',
+  incomplete: 'غير المكتملة',
+}
+
+type ArrangeRow = { student: { full_name: string; status: string }; summary: Pick<StudentSummary, 'status' | 'average'> }
+
+export function msMatches(show: MsShow, row: ArrangeRow): boolean {
+  if (show === 'all') return true
+  if (row.student.status !== 'active') return false
+  const st = row.summary.status
+  if (show === 'pass') return st === 'pass' || st === 'pass_r2' || st === 'pass_carry'
+  if (show === 'incomplete') return st === 'incomplete' || st === 'none'
+  return st === show
+}
+
+export function arrangeRows<T extends ArrangeRow>(rows: T[], order: MsOrder, show: MsShow): T[] {
+  const list = rows.filter((r) => msMatches(show, r))
+  if (order === 'name') return [...list].sort((a, b) => a.student.full_name.localeCompare(b.student.full_name, 'ar'))
+  if (order === 'avg')
+    return [...list].sort((a, b) => (b.summary.average ?? -1) - (a.summary.average ?? -1) || a.student.full_name.localeCompare(b.student.full_name, 'ar'))
+  return list
+}

@@ -35,6 +35,8 @@ const StatisticsPage = lazy(() => pages.statistics().then((m) => ({ default: m.S
 const PortalPage = lazy(() => pages.portal().then((m) => ({ default: m.PortalPage })))
 const VerifyPage = lazy(() => pages.verify().then((m) => ({ default: m.VerifyPage })))
 const HealthPage = lazy(() => pages.health().then((m) => ({ default: m.HealthPage })))
+const Round2Page = lazy(() => pages.round2().then((m) => ({ default: m.Round2Page })))
+const CarriedPage = lazy(() => pages.carried().then((m) => ({ default: m.CarriedPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -69,6 +71,8 @@ const router = createHashRouter([
           { path: 'statistics', element: <StatisticsPage /> },
           { path: 'portal', element: <PortalPage /> },
           { path: 'health', element: <HealthPage /> },
+          { path: 'round2', element: <Round2Page /> },
+          { path: 'carried', element: <CarriedPage /> },
           { path: 'control', element: <ControlPage /> },
           { path: 'users', element: <UsersPage /> },
           { path: 'audit', element: <AuditPage /> },

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Grade, Settings, Student, Subject } from '../lib/types'
-import { masterCell, masterGroups, masterTotals } from './masterLayout'
+import { arrangeRows, masterCell, masterGroups, masterTotals } from './masterLayout'
 import { buildClassResults } from './results'
 
 const settings: Settings = {
@@ -163,5 +163,17 @@ describe('master sheet layout (order of the committee program)', () => {
     // المتوسط البسيط: مجموع الدرجات ÷ عدد المواد
     const simple = buildClassResults([anat, terms, legacy], students, grades, { ...settings, average_mode: 'simple' })
     expect(masterTotals(simple.rows[0].summary, { average_mode: 'simple' })).toMatchObject({ total: 195, average: 65 })
+  })
+
+  it('sorts the students by sequence, name or average, and filters them by result', () => {
+    const names = (rows: typeof data.rows) => rows.map((r) => r.student.full_name)
+    expect(names(arrangeRows(data.rows, 'seq', 'all'))).toEqual(['الطالب الأول', 'الطالب الثاني', 'الطالب الثالث'])
+    // المعدل تنازلياً
+    const byAvg = arrangeRows(data.rows, 'avg', 'all')
+    expect(byAvg.map((r) => r.summary.average)).toEqual([...byAvg.map((r) => r.summary.average)].sort((a, b) => (b ?? 0) - (a ?? 0)))
+    // حسب النتيجة
+    expect(names(arrangeRows(data.rows, 'seq', 'pass_carry'))).toEqual(['الطالب الثاني'])
+    expect(names(arrangeRows(data.rows, 'seq', 'fail'))).toEqual(['الطالب الثالث'])
+    expect(names(arrangeRows(data.rows, 'seq', 'pass'))).toEqual(['الطالب الأول', 'الطالب الثاني'])
   })
 })

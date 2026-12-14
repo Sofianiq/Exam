@@ -16,14 +16,16 @@ import {
   Menu,
   Moon,
   Settings as SettingsIcon,
+  RotateCcw,
   ShieldCheck,
   Smartphone,
   UserSearch,
   Sun,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react'
-import { Suspense, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnnouncementBanner } from '../components/AnnouncementBanner'
 import { ChangePasswordDialog } from '../components/ChangePasswordDialog'
@@ -40,6 +42,8 @@ import { useInstallPrompt, useTheme } from './hooks'
 import { useSession } from './session'
 
 interface NavItem {
+  /** عنوان المجموعة التي يبدأ بها هذا العنصر */
+  section?: string
   to: string
   label: string
   icon: ReactNode
@@ -62,23 +66,30 @@ export function Layout() {
   const { seen } = useSeenAnnouncements(profile.id)
   const unreadAnn = (annQ.data ?? []).filter((a) => isActive(a) && isForStaff(a) && !seen.has(a.id)).length
 
+  // القائمة مقسمة إلى مجموعات بعناوين حتى يسهل الوصول إلى الصفحات مع كثرتها
+  const staff = canViewAll(profile) || profile.role === 'head'
   const items: NavItem[] = [{ to: '/', label: 'لوحة المتابعة', icon: <LayoutDashboard className="size-4.5" />, end: true }]
   items.push({ to: '/announcements', label: 'الإعلانات', icon: <Megaphone className="size-4.5" />, badge: unreadAnn })
   if (profile.role === 'teacher') items.push({ to: '/my-subjects', label: 'موادي الدراسية', icon: <BookOpenCheck className="size-4.5" /> })
-  if (canViewAll(profile)) items.push({ to: '/departments', label: 'الأقسام العلمية', icon: <Building2 className="size-4.5" /> })
+  items.push({ to: '/round2', label: 'الدور الثاني', icon: <RotateCcw className="size-4.5" /> })
+  const R = 'الأقسام والنتائج'
+  if (canViewAll(profile)) items.push({ section: R, to: '/departments', label: 'الأقسام العلمية', icon: <Building2 className="size-4.5" /> })
   if (profile.role === 'head' && profile.department_id)
-    items.push({ to: `/departments/${profile.department_id}`, label: 'قسمي', icon: <Building2 className="size-4.5" /> })
-  if (canSeeAudit(profile)) items.push({ to: '/students', label: 'البحث عن طالب', icon: <UserSearch className="size-4.5" /> })
-  if (canSeeAudit(profile)) items.push({ to: '/results', label: 'النتائج', icon: <Award className="size-4.5" /> })
-  if (canReview(profile)) items.push({ to: '/review', label: 'التدقيق والاعتماد', icon: <ClipboardCheck className="size-4.5" />, badge: pendingReview })
-  if (canViewAll(profile) || profile.role === 'head') items.push({ to: '/progress', label: 'تقرير الإنجاز', icon: <FileBarChart2 className="size-4.5" /> })
-  if (canViewAll(profile) || profile.role === 'head') items.push({ to: '/statistics', label: 'إحصائيات اللجنة الامتحانية', icon: <BarChart3 className="size-4.5" /> })
-  if (canViewAll(profile) || profile.role === 'head') items.push({ to: '/portal', label: 'بوابة الطلبة', icon: <Smartphone className="size-4.5" /> })
-  if (canViewAll(profile) || profile.role === 'head') items.push({ to: '/health', label: 'فحص سلامة البيانات', icon: <ShieldCheck className="size-4.5" /> })
-  if (canToggleEntry(profile)) items.push({ to: '/control', label: 'التحكم بالإدخال', icon: <Lock className="size-4.5" /> })
-  if (canManageUsers(profile)) items.push({ to: '/users', label: 'المستخدمون', icon: <Users className="size-4.5" /> })
-  if (canSeeAudit(profile)) items.push({ to: '/audit', label: 'سجل العمليات', icon: <History className="size-4.5" /> })
-  if (canEditSettings(profile)) items.push({ to: '/settings', label: 'الإعدادات', icon: <SettingsIcon className="size-4.5" /> })
+    items.push({ section: R, to: `/departments/${profile.department_id}`, label: 'قسمي', icon: <Building2 className="size-4.5" /> })
+  if (canReview(profile)) items.push({ section: R, to: '/review', label: 'التدقيق والاعتماد', icon: <ClipboardCheck className="size-4.5" />, badge: pendingReview })
+  if (canSeeAudit(profile)) items.push({ section: R, to: '/results', label: 'النتائج', icon: <Award className="size-4.5" /> })
+  if (staff) items.push({ section: R, to: '/carried', label: 'الطلبة المحمّلون', icon: <UsersRound className="size-4.5" /> })
+  if (canSeeAudit(profile)) items.push({ section: R, to: '/students', label: 'البحث عن طالب', icon: <UserSearch className="size-4.5" /> })
+  const T = 'التقارير والتدقيق'
+  if (staff) items.push({ section: T, to: '/progress', label: 'تقرير الإنجاز', icon: <FileBarChart2 className="size-4.5" /> })
+  if (staff) items.push({ section: T, to: '/statistics', label: 'إحصائيات اللجنة الامتحانية', icon: <BarChart3 className="size-4.5" /> })
+  if (staff) items.push({ section: T, to: '/health', label: 'فحص سلامة البيانات', icon: <ShieldCheck className="size-4.5" /> })
+  const A = 'البوابة والإدارة'
+  if (staff) items.push({ section: A, to: '/portal', label: 'بوابة الطلبة', icon: <Smartphone className="size-4.5" /> })
+  if (canToggleEntry(profile)) items.push({ section: A, to: '/control', label: 'التحكم بالإدخال', icon: <Lock className="size-4.5" /> })
+  if (canManageUsers(profile)) items.push({ section: A, to: '/users', label: 'المستخدمون', icon: <Users className="size-4.5" /> })
+  if (canSeeAudit(profile)) items.push({ section: A, to: '/audit', label: 'سجل العمليات', icon: <History className="size-4.5" /> })
+  if (canEditSettings(profile)) items.push({ section: A, to: '/settings', label: 'الإعدادات', icon: <SettingsIcon className="size-4.5" /> })
 
   // صفحات القائمة تُحمَّل في وقت الفراغ ليفتح كل تبويب فوراً
   const navPaths = items.map((it) => it.to).join('|')
@@ -105,9 +116,12 @@ export function Layout() {
           </button>
         </div>
         <nav className="scrollbar-thin flex-1 space-y-0.5 overflow-y-auto px-3 py-4">
-          {items.map((it) => (
+          {items.map((it, i) => (
+            <Fragment key={it.to}>
+            {it.section && it.section !== items[i - 1]?.section && (
+              <div className="px-3 pt-4 pb-1 text-[0.68rem] font-semibold tracking-wide text-white/45">{it.section}</div>
+            )}
             <NavLink
-              key={it.to}
               to={it.to}
               end={it.end}
               onPointerEnter={() => void preloadRoute(it.to)}
@@ -128,6 +142,7 @@ export function Layout() {
                 </>
               )}
             </NavLink>
+            </Fragment>
           ))}
           <TeachingNav />
         </nav>

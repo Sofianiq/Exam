@@ -52,6 +52,18 @@ async function main() {
   assert(teachingNav.includes('إحصاء طبي حياتي'), 'sidebar lists the subject taught in the other department')
   log('teacher dashboard + sidebar with the teacher’s departments and subjects (two departments)')
 
+  // الدور الثاني في مكان واحد: تذكير في لوحة التدريسي وصفحة خاصة تفتح إدخال الدرجات مباشرة
+  await page.waitForSelector('[data-round2-notice]')
+  await page.click('[data-round2-notice]')
+  await page.waitForSelector('h1:has-text("الدور الثاني")')
+  assert((await page.locator('[data-round2="todo"]').count()) > 0, 'round-2 page lists the teacher’s lists awaiting entry')
+  await page.locator('[data-round2="todo"] a').first().click()
+  await page.waitForSelector('[role="tab"][aria-selected="true"]:has-text("الدور الثاني")')
+  assert(page.url().includes('round=2'), 'round-2 entry opens directly')
+  await page.goto(`${BASE}#/`)
+  await page.waitForSelector('text=موادي الدراسية')
+  log('round 2 in one place: reminder on the teacher dashboard, dedicated page, direct link to round-2 entry')
+
   await page.click('a:has-text("التشريح الشعاعي للرأس والأطراف العليا")')
   await page.waitForSelector('table.grade-grid')
   await cell(0, 0).click()
@@ -300,6 +312,21 @@ async function main() {
   await shot('10-master-sheet')
   log('master sheet: committee-program order (round 1 → round 2 → final), weighted total and average, reading key, A3 / A4 print')
 
+  // ترتيب الطلبة وتصفيتهم حسب النتيجة (للشاشة والطباعة وExcel)
+  const msRows = () => page.locator('.ms-screen tbody:not(.ms-foot) tr').count()
+  const allRows = await msRows()
+  await page.click('button:has-text("حسب المعدل")')
+  const carryBtn = page.locator('button:has-text("المكملون")')
+  if (await carryBtn.count()) {
+    const want = Number(/\((\d+)\)/.exec(await carryBtn.innerText())[1])
+    await carryBtn.click()
+    assert((await msRows()) === want && want < allRows, `filter shows only مكملون (${want})`)
+    await page.click('button:has-text("الكل (")')
+  }
+  assert((await msRows()) === allRows, 'all students back after clearing the filter')
+  await page.click('button:has-text("التسلسل")')
+  log('master sheet: sort by sequence / name / average and filter by result')
+
   await page.locator('table a[href*="/student/"]').first().click()
   await page.waitForSelector('.slip-preview [data-result-slip]:has-text("نتيجة الامتحانات النهائية")')
   const slipText = await page.locator('.slip-preview [data-result-slip]').first().innerText()
@@ -477,6 +504,41 @@ async function main() {
   await page.waitForSelector('text=ما فُحص')
   assert((await page.locator('[data-health="dup_name"]').count()) === healthBefore, 'duplicate cleared after the fix')
   log('data health check: read-only scan with severity, explanation and a link to fix (duplicate student detected and cleared)')
+
+  // الطلبة المحمّلون: طالب راسب في مادة بعد الدور الثاني وناجح في البقية
+  const dbBefore = await page.evaluate(() => localStorage.getItem('exam.demo.db'))
+  const loadName = await page.evaluate(() => {
+    const db = JSON.parse(localStorage.getItem('exam.demo.db'))
+    const y = db.settings.current_year_id
+    const cls = db.subjects.filter((x) => x.year_id === y && x.term === 1 && x.stage === 2 && x.shift === 'morning' && x.department_id === 'd-rad')
+    const st = db.students.find((x) => x.department_id === 'd-rad' && x.stage === 2 && x.shift === 'morning' && x.year_id === y && x.status === 'active')
+    cls.forEach((sub, i) => {
+      let g = db.grades.find((x) => x.subject_id === sub.id && x.student_id === st.id)
+      if (!g) db.grades.push((g = { subject_id: sub.id, student_id: st.id, note: null, updated_at: new Date().toISOString(), updated_by: null }))
+      const f = i === 0 ? 0.3 : 0.8
+      const v = (m) => (m ? Math.round(m * f) : null)
+      Object.assign(g, { special: null, r2_special: null, decision: null, final_override: null, cw_theory: v(sub.coursework_max - sub.cw_practical_max), cw_practical: v(sub.cw_practical_max), final_practical: v(sub.practical_max), final_theory: v(sub.final_max), r2_final_practical: i === 0 ? v(sub.practical_max) : null, r2_final_theory: i === 0 ? v(sub.final_max) : null })
+    })
+    localStorage.setItem('exam.demo.db', JSON.stringify(db))
+    return st.full_name
+  })
+  await page.reload()
+  await page.waitForSelector('aside nav')
+  await page.click('aside a:has-text("الطلبة المحمّلون")')
+  await page.waitForSelector('h1:has-text("الطلبة المحمّلون")')
+  await page.selectOption('select[aria-label="القسم"]', 'd-rad')
+  await page.waitForSelector(`[data-carried] >> text=${loadName}`)
+  const carriedText = await page.locator('main').innerText()
+  assert(carriedText.includes('الفصل الأول') && carriedText.includes('المواد الأكثر تحميلاً'), 'carried subject with its term and the most-carried subjects')
+  const [carriedXlsx] = await Promise.all([page.waitForEvent('download'), page.click('main button:has-text("Excel")')])
+  assert(!!(await carriedXlsx.path()), 'carried students exported to Excel')
+  await page.emulateMedia({ media: 'print' })
+  assert((await page.locator('.print-only').innerText()).includes('قائمة الطلبة المحمّلين'), 'printable carried students list')
+  await page.emulateMedia({ media: 'screen' })
+  await page.evaluate((db) => localStorage.setItem('exam.demo.db', db), dbBefore)
+  await page.reload()
+  await page.waitForSelector('aside nav')
+  log('carried students: department list with each subject and its term, most-carried subjects, print and Excel')
 
   // ===== بوابة الطلبة: الحسابات والبطاقات والنشر =====
   await page.click('aside a:has-text("بوابة الطلبة")')

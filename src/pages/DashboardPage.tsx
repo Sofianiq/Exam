@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { AlertTriangle, BookOpen, Megaphone, CheckCircle2, ClipboardCheck, GraduationCap, History, Hourglass, Layers, Lock, LockOpen, Undo2 } from 'lucide-react'
+import { AlertTriangle, BookOpen, Megaphone, CheckCircle2, ClipboardCheck, GraduationCap, History, Hourglass, Layers, Lock, LockOpen, RotateCcw, Undo2 } from 'lucide-react'
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { isActive, useAnnouncements } from '../app/announcements'
@@ -12,7 +12,8 @@ import { backend } from '../data'
 import { displayName, fmtDateTime, fmtPct, yearLabel } from '../lib/format'
 import { ACTION_LABEL, ROLE_LABEL } from '../lib/labels'
 import { canSeeAudit, canToggleEntry, canViewAll, entryOpenFor, gradesHiddenFor } from '../lib/perm'
-import type { SubjectProgress } from '../lib/types'
+import type { Subject, SubjectProgress } from '../lib/types'
+import { round2Rows } from '../app/round2'
 
 export function DashboardPage() {
   const s = useSession()
@@ -77,6 +78,7 @@ function TeacherDashboard() {
         <StatCard label="بانتظار التدقيق" value={count('submitted')} icon={<ClipboardCheck className="size-5" />} tone="info" />
         <StatCard label="معتمدة" value={count('approved')} icon={<CheckCircle2 className="size-5" />} tone="success" />
       </div>
+      <Round2Notice subjects={subjects} progress={progressQ.data ?? []} />
       {returned.length > 0 && (
         <div className="mb-6 flex items-start gap-3 rounded-xl border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning">
           <Undo2 className="mt-0.5 size-5 shrink-0" />
@@ -102,6 +104,23 @@ function TeacherDashboard() {
         </div>
       )}
     </div>
+  )
+}
+
+/** تذكير التدريسي بقوائم الدور الثاني التي تنتظر إدخال درجاتها، مع رابط إلى صفحة الدور الثاني */
+function Round2Notice({ subjects, progress }: { subjects: Subject[]; progress: SubjectProgress[] }) {
+  const rows = round2Rows(subjects, progress).filter((r) => r.state === 'todo' || r.state === 'returned' || r.state === 'ready')
+  if (rows.length === 0) return null
+  const students = rows.reduce((a, r) => a + (r.needed - r.done), 0)
+  return (
+    <Link to="/round2" className="mb-6 flex items-center gap-3 rounded-xl border border-gold/40 bg-gold-soft px-4 py-3 text-sm text-gold-text hover:border-gold" data-round2-notice>
+      <RotateCcw className="size-5 shrink-0" />
+      <span className="flex-1">
+        <b>الدور الثاني:</b> {rows.length === 1 ? 'مادة واحدة' : rows.length === 2 ? 'مادتان' : `${rows.length} مواد`} من موادك{' '}
+        {students > 0 ? `فيها ${students === 1 ? 'طالب واحد' : students === 2 ? 'طالبان' : `${students} طلبة`} بانتظار إدخال ${students === 1 ? 'درجته' : 'درجاتهم'}` : 'أُدخلت درجاتها وتنتظر الإرسال إلى اللجنة'}.
+      </span>
+      <span className="font-semibold">فتح صفحة الدور الثاني ←</span>
+    </Link>
   )
 }
 
