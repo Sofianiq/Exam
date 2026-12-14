@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, BadgeCheck, ShieldX, EyeOff } from 'lucide-react'
-import { buildVerifiedReport } from '../app/results'
+import { buildVerifiedReport, overallGrade } from '../app/results'
 import { formatCode } from '../components/ResultSlip'
 import { Spinner, cx } from '../components/ui'
 import { backend } from '../data'
@@ -101,7 +101,7 @@ export function VerifyPage({ code }: { code: string }) {
                 <div className="flex flex-wrap items-center justify-between gap-2 bg-[#14284b] px-4 py-2.5 text-white">
                   <h2 className="font-semibold">{TERM_LABEL[sec.term]}</h2>
                   <span className="text-sm text-white/80">
-                    التقدير العام: <b className="text-white">{sec.summary.averageLabel ?? '—'}</b>
+                    التقدير العام: <b className="text-white">{overallGrade(sec.summary) ?? '—'}</b>
                   </span>
                 </div>
                 <div className="overflow-x-auto">
@@ -139,7 +139,7 @@ export function VerifyPage({ code }: { code: string }) {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <h2 className="font-semibold text-[#14284b]">النتيجة السنوية</h2>
                   <span className="text-sm">
-                    التقدير العام السنوي: <b className="text-[#14284b]">{report.annual.averageLabel ?? '—'}</b>
+                    التقدير العام السنوي: <b className="text-[#14284b]">{overallGrade(report.annual) ?? '—'}</b>
                   </span>
                 </div>
                 <div className="mt-3">

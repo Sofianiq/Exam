@@ -3,6 +3,10 @@ import { RANKED_STATUSES, computeRow, gradeLabel, lowestLabel, rankDescending, s
 import type { ClassKey, Grade, Settings, Student, Subject, Term, VerifiedResult, VerifiedSubject } from '../lib/types'
 import { useGrades, useStudents, useSubjects } from './queries'
 
+/** التقدير العام يُذكر للنتيجة الناجحة فقط؛ غير المكتملة والمكمل والراسب لا تقدير عاماً لها */
+export const overallGrade = (s: Pick<StudentSummary, 'status' | 'averageLabel'> | null | undefined) =>
+  s && (s.status === 'pass' || s.status === 'pass_r2' || s.status === 'pass_carry') ? s.averageLabel : null
+
 export interface StudentResultRow {
   student: Student
   /** نتيجة كل مادة بنفس ترتيب المواد */

@@ -4,7 +4,7 @@ import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInvalidate } from '../app/queries'
 import { useClassResults, type StudentResultRow } from '../app/results'
-import { groupTitle, groupUnits, masterCell, masterGroups, masterTotals, totalsCaption, type MsGroup, type MsTone } from '../app/masterLayout'
+import { MS_SHOW_LABEL, arrangeRows, groupTitle, groupUnits, masterCell, masterGroups, masterTotals, msMatches, totalsCaption, type MsGroup, type MsOrder, type MsShow, type MsTone } from '../app/masterLayout'
 import { useSession } from '../app/session'
 import { backend } from '../data'
 import { bandCounts } from '../lib/calc'
@@ -53,6 +53,8 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
       /* التخزين معطل: يبقى الاختيار للجلسة الحالية */
     }
   }
+  const [order, setOrder] = useState<MsOrder>('seq')
+  const [show, setShow] = useState<MsShow>('all')
   const data = useClassResults(classKey, term, s.settings)
   const dept = s.deptById(classKey.department_id)
   const termLabel = term === 0 ? 'النتيجة السنوية' : TERM_LABEL[term]
@@ -73,6 +75,10 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
   }
 
   const n = subjects.length
+  // الترتيب والتصفية يطبَّقان على الشاشة والطباعة وExcel معاً
+  const viewRows = arrangeRows(rows, order, show)
+  const countOf = (f: MsShow) => rows.filter((r) => msMatches(f, r)).length
+  const filtered = show !== 'all' || order !== 'seq'
   const approved = subjects.filter((x) => x.status === 'approved').length
   const active = rows.filter((r) => r.student.status === 'active')
   const passAll = active.filter((r) => r.summary.status === 'pass' || r.summary.status === 'pass_r2' || r.summary.status === 'pass_carry').length
@@ -110,9 +116,9 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
         yearLabel: year,
         stage: classKey.stage,
         shift: classKey.shift,
-        termLabel,
+        termLabel: show === 'all' ? termLabel : `${termLabel} — ${MS_SHOW_LABEL[show]}`,
         compact,
-        data,
+        data: { ...data, rows: viewRows },
         subjectSheets: subjects.map((sub, j) => ({
           settings: s.settings,
           deptName: dept?.name ?? '',
@@ -182,8 +188,39 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             }
           />
           <MasterLegend compact={compact} weighted={weighted} />
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-5 py-2.5 text-xs text-muted">
+            <span className="flex items-center gap-2">
+              ترتيب الطلبة:
+              <Segmented<MsOrder>
+                size="sm"
+                value={order}
+                onChange={setOrder}
+                options={[
+                  { value: 'seq', label: 'التسلسل' },
+                  { value: 'name', label: 'أبجدياً' },
+                  { value: 'avg', label: 'حسب المعدل' },
+                ]}
+              />
+            </span>
+            <span className="flex flex-wrap items-center gap-2">
+              عرض:
+              <Segmented<MsShow>
+                size="sm"
+                value={show}
+                onChange={setShow}
+                options={(['all', 'pass', 'pass_carry', 'carry', 'fail', 'incomplete'] as MsShow[])
+                  .filter((f) => f === 'all' || f === show || countOf(f) > 0)
+                  .map((f) => ({ value: f, label: `${MS_SHOW_LABEL[f]} (${f === 'all' ? rows.length : countOf(f)})` }))}
+              />
+            </span>
+            {filtered && <span className="text-gold-text">الطباعة وExcel بالترتيب والعرض المختارين</span>}
+          </div>
           <div className="max-h-[74vh] overflow-auto scrollbar-thin">
-            <MasterTable subjects={subjects} rows={rows} compact={compact} subjectStats={subjectStats} settings={s.settings} onNote={manage ? editNote : undefined} />
+            {viewRows.length === 0 ? (
+              <EmptyState icon={<Sheet className="size-6" />} title={`لا يوجد طلبة: ${MS_SHOW_LABEL[show]}`} />
+            ) : (
+              <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} settings={s.settings} onNote={manage ? editNote : undefined} />
+            )}
           </div>
         </Card>
 
@@ -192,8 +229,10 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             <CardHeader title="ملخص النتائج" />
             <dl className="divide-y divide-line text-sm">
               <Kpi label="ناجحون" value={`${passAll} طالب (${fmtPct(active.length ? passAll / active.length : null)})`} tone="text-success" />
+              {countOf('pass_carry') > 0 && <Kpi label="منهم ناجحون بالتحميل" value={`${countOf('pass_carry')} طالب`} tone="text-success" />}
               <Kpi label="مكملون (دور ثانٍ)" value={`${carry} طالب`} tone="text-warning" />
-              <Kpi label="راسبون (بعد الدور الثاني)" value={`${failCount} طالب`} tone="text-danger" />
+              <Kpi label="راسبون" value={`${failCount} طالب`} tone="text-danger" />
+              {countOf('incomplete') > 0 && <Kpi label="نتيجتهم غير مكتملة" value={`${countOf('incomplete')} طالب`} />}
               <Kpi label="أعلى معدل" value={top[0] ? fmtNum(top[0].summary.average) : '—'} />
               <Kpi label="مجموع وحدات الفصل" value={`${totalUnits}`} />
             </dl>
@@ -261,7 +300,8 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             </div>
           </header>
           <div className="ms-print-meta">
-            <span>عدد الطلبة: {rows.length}</span>
+            <span>عدد الطلبة: {show === 'all' ? rows.length : `${viewRows.length} (${MS_SHOW_LABEL[show]}) من ${rows.length}`}</span>
+            {order !== 'seq' && <span>الترتيب: {order === 'name' ? 'أبجدي' : 'حسب المعدل'}</span>}
             <span>عدد المواد: {n}</span>
             <span>مجموع الوحدات: {totalUnits}</span>
             <span>درجة النجاح: {s.settings.pass_mark}</span>
@@ -270,7 +310,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             </span>
             <span>المعدل: {s.settings.average_mode === 'weighted' ? 'موزون بالوحدات' : 'حسابي بسيط'}</span>
           </div>
-          <MasterTable subjects={subjects} rows={rows} compact={compact} subjectStats={subjectStats} settings={s.settings} print paper={paper} />
+          <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} settings={s.settings} print paper={paper} />
           <MasterLegend compact={compact} print weighted={weighted} />
           <PrintSignatures
             compact

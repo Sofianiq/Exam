@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator'
 import { useMemo } from 'react'
-import type { ReportSection, StudentReport } from '../app/results'
+import { overallGrade, type ReportSection, type StudentReport } from '../app/results'
 import type { ResultStatus, StudentSummary } from '../lib/calc'
 import { fmtDate } from '../lib/format'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
@@ -73,8 +73,9 @@ export function slipModel(student: Pick<Student, 'status'>, report: StudentRepor
         tone = 'ok'
       } else if (r.finalPassed === false) {
         const pending = r.needsR2 && !r.r2Complete
-        note = status === 'pass_carry' ? 'محملة' : pending && status !== 'fail' ? 'مكمل' : 'راسب'
-        tone = note === 'راسب' ? 'fail' : 'carry'
+        // المؤجل بعذر لم يرسب: دوره الثاني يُعد دوراً أول
+        note = status === 'pass_carry' ? 'محملة' : pending && r.finalSpecial === 'postponed' ? 'مؤجل' : pending && status !== 'fail' ? 'مكمل' : 'راسب'
+        tone = note === 'راسب' ? 'fail' : note === 'مؤجل' ? 'muted' : 'carry'
       }
       return {
         name: subject.name,
@@ -87,7 +88,7 @@ export function slipModel(student: Pick<Student, 'status'>, report: StudentRepor
   const sections = secs.map((sec) => ({
     term: sec.term,
     rows: rowsOf(sec),
-    label: sec.summary.averageLabel,
+    label: overallGrade(sec.summary),
     units: sec.items.reduce((a, x) => a + (x.subject.units ?? 0), 0),
   }))
   const failed = !summary
@@ -108,7 +109,7 @@ export function slipModel(student: Pick<Student, 'status'>, report: StudentRepor
   const inactive = student.status === 'withdrawn' || student.status === 'postponed'
   return {
     sections,
-    overallLabel: summary?.averageLabel ?? null,
+    overallLabel: inactive ? null : overallGrade(summary),
     units: sections.reduce((a, s) => a + s.units, 0),
     status: inactive ? (student.status as 'withdrawn' | 'postponed') : status,
     statusText: inactive ? (student.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : byDecision ? 'ناجح بقرار' : STATUS_TEXT[status],

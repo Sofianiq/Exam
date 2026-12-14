@@ -3,7 +3,7 @@ import { printPage, usePrinting } from '../app/print'
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { parseShift, useGrades, useStudents, useSubjects } from '../app/queries'
-import { buildStudentReport } from '../app/results'
+import { buildStudentReport, overallGrade } from '../app/results'
 import { useSession } from '../app/session'
 import { ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
 import { Badge, Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx } from '../components/ui'
@@ -269,7 +269,7 @@ export function ResultsPage() {
                           )}
                         </td>
                         <td className="text-center tabular-nums">{fmtNum(r.summary?.average) || '—'}</td>
-                        <td className="text-center font-semibold text-primary-text">{r.summary?.averageLabel ?? '—'}</td>
+                        <td className="text-center font-semibold text-primary-text">{overallGrade(r.summary) ?? '—'}</td>
                         <td className="text-center">
                           {inactive ? <Badge tone="warning">{STUDENT_STATUS_LABEL[r.student.status]}</Badge> : <Badge tone={STATUS_TONE[r.status]}>{STATUS_SHORT[r.status]}</Badge>}
                         </td>

@@ -137,6 +137,23 @@ describe('result slip (labels only)', () => {
     expect(t1.sections[0].rows[0]).toMatchObject({ note: 'محملة', tone: 'carry' })
   })
 
+  it('gives an overall grade only to passing results (not to incomplete, مكمل or راسب results)', () => {
+    // مكمل في مادة: لا تقدير عام
+    const carry = slipModel(student, buildStudentReport(subs, [grade('a', 10, 20), grade('b', 20, 45), grade('c', 28, 64)], 'st', settings), 1)
+    expect(carry).toMatchObject({ status: 'carry', overallLabel: null })
+    // السنوية غير مكتملة (الفصل الثاني لم يُرصد): لا تقدير عام سنوي، ويبقى تقدير الفصل الأول الناجح
+    const partial = slipModel(student, buildStudentReport(subs, [grade('a', 25, 60), grade('b', 20, 45)], 'st', settings), 0)
+    expect(partial).toMatchObject({ status: 'incomplete', overallLabel: null })
+    expect(partial.sections.map((x) => x.label)).toEqual(['جيد', null])
+    // الناجح: التقدير العام يظهر
+    expect(slipModel(student, buildStudentReport(subs, [grade('a', 25, 60), grade('b', 20, 45), grade('c', 28, 64)], 'st', settings), 0).overallLabel).toBe('جيد جداً')
+  })
+
+  it('notes a subject postponed with an excuse as «مؤجل», not «مكمل»', () => {
+    const m = slipModel(student, buildStudentReport(subs, [grade('a', 25, 60), grade('b', 20, 0, { special: 'postponed', final_theory: null })], 'st', settings), 1)
+    expect(m.sections[0].rows[1]).toMatchObject({ label: 'مؤجل', note: 'مؤجل', tone: 'muted' })
+  })
+
   it('marks subjects passed in the second round', () => {
     const subsR2 = [subject('a', 'تشريح', 1, 3, { r2_status: 'approved' })]
     const report = buildStudentReport(subsR2, [grade('a', 10, 20, { r2_final_theory: 50 })], 'st', settings)

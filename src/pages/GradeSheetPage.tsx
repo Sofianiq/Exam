@@ -365,17 +365,23 @@ export function GradeSheetPage() {
           }
         />
 
-        {(subject.status === 'approved' || round === 2) && (
+        {(subject.status === 'approved' || round === 2 || r2Students.length > 0) && (
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <Segmented<Round>
               value={round}
               onChange={setRound}
               options={[
                 { value: 1, label: 'الدور الأول' },
-                { value: 2, label: `الدور الثاني (${r2Students.length})` },
+                { value: 2, label: `الدور الثاني (${r2Students.length})`, disabled: subject.status !== 'approved' && round !== 2 },
               ]}
             />
-            {round === 2 && <span className="text-xs text-muted">السعي الفصلي ثابت، ويُعاد إدخال درجة الامتحان النهائي فقط للطلبة غير الناجحين في الدور الأول.</span>}
+            {round === 2 ? (
+              <span className="text-xs text-muted">السعي الفصلي ثابت، ويُعاد إدخال درجة الامتحان النهائي فقط للطلبة غير الناجحين في الدور الأول.</span>
+            ) : (
+              subject.status !== 'approved' && (
+                <span className="text-xs text-muted">يُفتح إدخال درجات الدور الثاني بعد اعتماد نتائج الدور الأول من اللجنة الامتحانية.</span>
+              )
+            )}
           </div>
         )}
 
