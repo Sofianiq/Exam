@@ -381,6 +381,12 @@
       font-weight: 500;
       margin-bottom: 6px;
     }
+    /* أهداف لمس 44px على الهاتف */
+    @media (max-width: 639px) {
+      .field {
+        min-height: 2.75rem;
+      }
+    }
     .table-base th {
       font-weight: 500;
       color: var(--muted);
@@ -500,6 +506,14 @@
 .grade-grid .cell-input:disabled {
   color: var(--text);
   cursor: default;
+}
+/* أهداف لمس 44px على الهاتف (خارج الطبقات ليغلب الارتفاع 34px أعلاه) */
+@media screen and (max-width: 639px) {
+  .grade-grid .cell-input,
+  .grade-grid select {
+    height: 44px;
+    min-width: 44px;
+  }
 }
 .grade-grid td.cell-error {
   background: var(--danger-soft);

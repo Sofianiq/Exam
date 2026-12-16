@@ -50,7 +50,7 @@ export const buttonClass = (variant: Variant = 'secondary', size: 'sm' | 'md' | 
   cx(
     'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium',
     'transition-colors duration-[120ms] ease-out-quick [&_svg]:size-4 [&_svg]:shrink-0',
-    'disabled:cursor-not-allowed disabled:opacity-50',
+    'disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-h-11',
     size === 'sm' && 'h-8 px-3 text-meta',
     size === 'md' && 'h-10 px-4 text-body',
     size === 'lg' && 'h-11 px-5 text-lead',
@@ -82,7 +82,7 @@ export function IconButton({
       title={label}
       aria-label={label}
       className={cx(
-        'inline-flex size-9 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick',
+        'inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick max-sm:size-11',
         'hover:bg-surface-2 hover:text-ink disabled:opacity-40 [&_svg]:size-5',
         className,
       )}
@@ -418,7 +418,7 @@ export function Segmented<T extends string | number>({
           disabled={o.disabled}
           onClick={() => onChange(o.value)}
           className={cx(
-            'whitespace-nowrap font-medium transition-colors duration-[120ms] ease-out-quick disabled:opacity-40',
+            'whitespace-nowrap font-medium transition-colors duration-[120ms] ease-out-quick disabled:opacity-40 max-sm:min-h-11',
             i > 0 && 'border-s border-line',
             size === 'sm' ? 'px-2.5 py-1 text-caption' : 'px-3.5 py-1.5 text-meta',
             o.value === value ? 'bg-primary-soft text-primary-text' : 'text-muted hover:bg-surface-2 hover:text-ink',
@@ -460,7 +460,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 export function Checkbox({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; disabled?: boolean }) {
   const id = useId()
   return (
-    <label htmlFor={id} className={cx('inline-flex items-center gap-2 text-body', disabled ? 'opacity-50' : 'cursor-pointer')}>
+    <label htmlFor={id} className={cx('inline-flex items-center gap-2 text-body max-sm:min-h-11', disabled ? 'opacity-50' : 'cursor-pointer')}>
       <input id={id} type="checkbox" className="size-4 accent-[var(--primary)]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>

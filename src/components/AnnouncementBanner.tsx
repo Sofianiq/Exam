@@ -38,10 +38,10 @@ export function AnnouncementBanner() {
             +{unread.length - 1}
           </span>
         )}
-        <Link to="/announcements" className="shrink-0 font-medium text-primary-text hover:underline">
+        <Link to="/announcements" className="inline-flex shrink-0 items-center font-medium text-primary-text hover:underline max-sm:min-h-11">
           عرض
         </Link>
-        <button className="shrink-0 rounded-md p-1 text-muted hover:bg-surface-3 hover:text-ink" aria-label="إخفاء الإعلان" onClick={() => markSeen([a.id])}>
+        <button className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-muted hover:bg-surface-3 hover:text-ink max-sm:size-11" aria-label="إخفاء الإعلان" onClick={() => markSeen([a.id])}>
           <X className="size-4" />
         </button>
       </div>

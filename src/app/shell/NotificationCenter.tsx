@@ -44,7 +44,7 @@ export function NotificationCenter({ pendingReview, newAppeals }: { pendingRevie
           aria-expanded={open}
           aria-label={count ? `الإشعارات: ${count} غير مقروء` : 'الإشعارات'}
           title="الإشعارات"
-          className="relative inline-flex size-9 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick hover:bg-surface-2 hover:text-ink"
+          className="relative inline-flex size-9 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick hover:bg-surface-2 hover:text-ink max-sm:size-11"
         >
           <Bell className="size-5" />
           {count > 0 && (

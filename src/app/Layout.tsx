@@ -72,6 +72,14 @@ export function Layout() {
 
   return (
     <div className="app-shell min-h-dvh lg:ps-64">
+      {/* تخطٍّ إلى المحتوى لمستعملي لوحة المفاتيح (زر لا رابط، لأن العنوان # مستعمل للتنقل بين الصفحات) */}
+      <button
+        type="button"
+        onClick={() => document.getElementById('main')?.focus()}
+        className="no-print sr-only z-50 rounded-md bg-primary px-4 py-2 text-body font-medium text-on-primary focus:not-sr-only focus:fixed focus:start-3 focus:top-3"
+      >
+        تخطَّ إلى المحتوى
+      </button>
       <Sidebar items={items} open={open} onClose={() => setOpen(false)} />
       {open && <div className="no-print fixed inset-0 z-30 bg-[rgb(8_16_12/0.45)] lg:hidden" onClick={() => setOpen(false)} />}
 
@@ -87,7 +95,7 @@ export function Layout() {
         newAppeals={newAppeals}
       />
       <AnnouncementBanner />
-      <main className="mx-auto w-full max-w-[1500px] px-4 py-6 sm:px-6 lg:px-8">
+      <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1500px] px-4 py-6 outline-none sm:px-6 lg:px-8">
         <Suspense fallback={<LoadingBlock />}>
           <Outlet />
         </Suspense>
@@ -129,7 +137,7 @@ function Sidebar({ items, open, onClose }: { items: NavItem[]; open: boolean; on
           <X />
         </IconButton>
       </div>
-      <nav className="scrollbar-thin flex-1 overflow-y-auto px-3 pb-4">
+      <nav aria-label="القائمة الرئيسية" className="scrollbar-thin flex-1 overflow-y-auto px-3 pb-4">
         {items.map((it, i) => (
           <Fragment key={it.to}>
             {it.section && it.section !== items[i - 1]?.section && <div className="px-3 pt-5 pb-1 text-caption font-medium text-faint">{it.section}</div>}
@@ -140,7 +148,7 @@ function Sidebar({ items, open, onClose }: { items: NavItem[]; open: boolean; on
               onFocus={() => void preloadRoute(it.to)}
               className={({ isActive }) =>
                 cx(
-                  'relative flex h-9 items-center gap-2.5 rounded-md px-3 text-body transition-colors duration-[120ms] ease-out-quick',
+                  'relative flex h-11 items-center gap-2.5 rounded-md px-3 text-body transition-colors duration-[120ms] ease-out-quick lg:h-9',
                   isActive ? 'bg-primary-soft font-medium text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink',
                 )
               }
@@ -206,7 +214,7 @@ function TeachingNav() {
                   to={`/subjects/${x.id}`}
                   className={({ isActive }) =>
                     cx(
-                      'relative block rounded-md px-3 py-1.5 ps-9 transition-colors duration-[120ms] ease-out-quick',
+                      'relative block rounded-md px-3 py-1.5 ps-9 transition-colors duration-[120ms] ease-out-quick max-lg:min-h-11',
                       isActive ? 'bg-primary-soft text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink',
                     )
                   }
@@ -244,7 +252,7 @@ function EntryStatus({ className }: { className?: string }) {
       onClick={() => can && nav('/control')}
       title={can ? 'إدارة فتح وغلق الإدخال' : undefined}
       className={cx(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm px-1.5 py-1 text-meta',
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm px-1.5 py-1 text-meta max-sm:min-h-11',
         can ? 'cursor-pointer hover:bg-surface-2' : 'cursor-default',
         open ? 'text-ink' : 'font-medium text-danger',
         className,
@@ -267,7 +275,7 @@ function DemoTag() {
           type="button"
           onClick={toggle}
           aria-expanded={open}
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm border border-gold px-2 py-0.5 text-caption font-medium text-gold-text hover:bg-gold-soft"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm border border-gold px-2 py-0.5 text-caption font-medium text-gold-text hover:bg-gold-soft max-sm:min-h-11"
         >
           <FlaskConical className="size-4" />
           وضع تجريبي
@@ -362,7 +370,7 @@ function Topbar({
               <button
                 type="button"
                 onClick={toggle}
-                className="flex items-center gap-2.5 rounded-md px-1.5 py-1 text-start hover:bg-surface-2"
+                className="flex items-center gap-2.5 rounded-md px-1.5 py-1 text-start hover:bg-surface-2 max-sm:min-h-11"
                 aria-haspopup="menu"
                 aria-expanded={open}
               >
@@ -396,7 +404,7 @@ function Topbar({
                   <button
                     key={m.text}
                     role="menuitem"
-                    className={cx('flex w-full items-center gap-2.5 px-4 py-2.5 text-body', m.tone || 'text-ink hover:bg-surface-2')}
+                    className={cx('flex min-h-11 w-full items-center gap-2.5 px-4 py-2.5 text-body', m.tone || 'text-ink hover:bg-surface-2')}
                     onClick={() => {
                       close()
                       m.run()

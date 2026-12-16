@@ -85,7 +85,7 @@ export function ClassPage() {
               type="button"
               onClick={() => set({ tab: t.id, ...(t.id !== 'master' && term === 0 ? { term: '1' } : {}) })}
               className={cx(
-                '-mb-px flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium whitespace-nowrap transition',
+                '-mb-px flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium whitespace-nowrap transition max-sm:min-h-11',
                 tab === t.id ? 'border-primary text-primary-text' : 'border-transparent text-muted hover:text-ink',
               )}
             >
