@@ -231,7 +231,11 @@ export function rankDescending(values: (number | null)[]): (number | null)[] {
   return values.map((v) => (v == null ? null : values.filter((o) => o != null && o > v).length + 1))
 }
 
-export type ResultStatus = 'none' | 'incomplete' | 'pass' | 'pass_r2' | 'pass_carry' | 'carry' | 'fail'
+/** undecided: طالب المرحلة الرابعة غير المجتاز لمادة أو أكثر بعد الدور الثاني — لا تحميل فيها، وحالته قرار معلّق للجنة (CLAUDE.md القسم 3 والقسم 10 البند 1) */
+export type ResultStatus = 'none' | 'incomplete' | 'pass' | 'pass_r2' | 'pass_carry' | 'carry' | 'fail' | 'undecided'
+
+/** آخر مرحلة يُسمح فيها بالتحميل (المراحل الأولى والثانية والثالثة فقط) */
+export const LAST_CARRY_STAGE = 3
 
 /** الحالات التي يدخل أصحابها في التسلسل (الترتيب) */
 export const RANKED_STATUSES: ResultStatus[] = ['pass', 'pass_r2', 'pass_carry']
@@ -262,18 +266,22 @@ export interface StudentSummary {
 type SummarySettings = Pick<Settings, 'pass_mark' | 'average_mode' | 'grade_scale'> & Partial<Pick<Settings, 'max_failed_subjects'>>
 
 /**
- * نتيجة الطالب في مجموعة مواد (فصل، أو الفصلين معاً للنتيجة السنوية) — القاعدة نفسها في الحالتين:
- * - ناجح (أو ناجح بقرار إذا اجتاز مادة بدرجات القرار)
- * - الرسوب في مواد لا يتجاوز عددها حد التحميل (max_failed_subjects، مادتان افتراضياً):
- *   «مكمل» ما دام الدور الثاني قائماً، و«ناجح بالتحميل» (محمل بها) بعده
- * - الرسوب في أكثر من حد التحميل (ثلاث مواد فأكثر افتراضياً) = راسب، ولو قبل الدور الثاني
- * المواد المؤجلة بعذر لا تُعد رسوباً قبل الدور الثاني لأن دورها الثاني يُعد دوراً أول
+ * المصدر الوحيد لحالة الطالب (CLAUDE.md القسم 3): تُحسب من الدرجات النهائية للمواد بعد الدور الثاني.
+ * للنتيجة السنوية تُمرَّر مواد الفصلين معاً، ونتيجة الفصل الواحد وصفية بالعتبات نفسها (القسم 4).
+ * - درجة غير مُدخلة ← «النتيجة غير مكتملة» (لا تُعامل صفراً)
+ * - لا مادة غير مجتازة ← ناجح (من الدور الأول، أو من الدور الثاني إن دخله في أي مادة)
+ * - مادة أو أكثر ما زالت بانتظار دورها الثاني ← «مكمل» مهما كان عدد المواد (ليست نتيجة نهائية)،
+ *   إلا إذا ثبت الرسوب بعد الدور الثاني في 3 مواد فأكثر فالنتيجة «راسب» لأنها لا تتغير
+ * - بعد الدور الثاني: 1 أو 2 مادة غير مجتازة ← ناجح ومحمل (المراحل 1–3 فقط)، و3 فأكثر ← راسب
+ * - المرحلة الرابعة: لا تحميل؛ أي مادة غير مجتازة بعد الدور الثاني ← «undecided» بانتظار قرار اللجنة
  */
 export function summarizeStudent(
   subjects: { name: string; units: number | null }[],
   results: RowResult[],
   settings: SummarySettings,
   _scope: 'term' | 'annual' = 'term',
+  /** مرحلة الطالب؛ بدونها لا يُطبَّق منع التحميل في المرحلة الرابعة */
+  stage?: number | null,
 ): StudentSummary {
   const maxCarry = settings.max_failed_subjects ?? 2
   const nums: { v: number; u: number }[] = []
@@ -300,8 +308,9 @@ export function summarizeStudent(
   const passedCount = results.filter((r) => r.finalPassed === true).length
   const any = results.some((r) => r.complete || r.overridden)
   const passText = (fallback: string) => (byDecision.length ? 'ناجح بقرار' : fallback)
-  // الرسوب الفعلي قبل الدور الثاني: لا يُحسب المؤجل بعذر لأن دوره الثاني يُعد دوراً أول
-  const failedNow = results.filter((r) => r.complete && r.finalPassed === false && r.finalSpecial !== 'postponed').length
+  // الرسوب الثابت: مواد غير مجتازة ولا تنتظر دوراً ثانياً (حُسم دورها الثاني أو لا دور ثانياً لها)
+  const settledFailed = finalFailed.length - results.filter((r) => r.complete && r.finalPassed === false && r.needsR2 && !r.r2Complete && !r.overridden).length
+  const noCarry = stage != null && stage > LAST_CARRY_STAGE
 
   let status: ResultStatus = 'none'
   let statusText = ''
@@ -312,9 +321,12 @@ export function summarizeStudent(
   } else if (finalFailed.length === 0) {
     status = r1Failed.length === 0 ? 'pass' : 'pass_r2'
     statusText = passText(r1Failed.length === 0 ? 'ناجح' : 'ناجح (الدور الثاني)')
-  } else if (pendingR2.length > 0 && failedNow <= maxCarry) {
+  } else if (pendingR2.length > 0 && (noCarry || settledFailed <= maxCarry)) {
     status = 'carry'
     statusText = `مكمل في: ${finalFailed.join('، ')}`
+  } else if (pendingR2.length === 0 && noCarry) {
+    status = 'undecided'
+    statusText = `بانتظار قرار اللجنة الامتحانية — لا تحميل في المرحلة ${stage} (غير مجتاز في: ${finalFailed.join('، ')})`
   } else if (pendingR2.length === 0 && finalFailed.length <= maxCarry) {
     status = 'pass_carry'
     statusText = `ناجح بالتحميل (${finalFailed.join('، ')})`

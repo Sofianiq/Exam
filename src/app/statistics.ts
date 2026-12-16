@@ -17,8 +17,10 @@ export interface Counts {
   byDecision: number
   carry: number
   fail: number
-  /** نتائج غير مكتملة (درجات ناقصة أو لم تُرصد) */
+  /** نتائج غير محسومة: درجات ناقصة أو لم تُرصد، أو طالب مرحلة رابعة بانتظار قرار اللجنة */
   incomplete: number
+  /** منهم: طلبة المرحلة الرابعة غير المجتازين بانتظار قرار اللجنة (لا تحميل فيها) */
+  undecided: number
   /** الطلبة الذين حُسمت نتيجتهم أو هم مكملون */
   decided: number
   passRate: number | null
@@ -126,6 +128,7 @@ const emptyCounts = (): Counts => ({
   carry: 0,
   fail: 0,
   incomplete: 0,
+  undecided: 0,
   decided: 0,
   passRate: null,
   average: null,
@@ -151,8 +154,11 @@ function addRow(c: Counts, r: StudentResultRow) {
     if (s.byDecision.length) c.byDecision++
   } else if (s.status === 'carry') c.carry++
   else if (s.status === 'fail') c.fail++
-  else c.incomplete++
-  if (s.average != null && s.status !== 'none' && s.status !== 'incomplete') {
+  else {
+    c.incomplete++
+    if (s.status === 'undecided') c.undecided++
+  }
+  if (s.average != null && s.status !== 'none' && s.status !== 'incomplete' && s.status !== 'undecided') {
     c.avgSum += s.average
     c.avgN++
     c.highest = c.highest == null ? s.average : Math.max(c.highest, s.average)
@@ -170,6 +176,7 @@ export function mergeCounts(list: Counts[]): Counts {
     c.carry += x.carry
     c.fail += x.fail
     c.incomplete += x.incomplete
+    c.undecided += x.undecided
     c.avgSum += x.avgSum
     c.avgN += x.avgN
     if (x.highest != null) c.highest = c.highest == null ? x.highest : Math.max(c.highest, x.highest)

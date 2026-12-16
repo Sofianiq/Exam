@@ -195,7 +195,7 @@ const PARTS: { k: 'pass' | 'carry' | 'fail' | 'incomplete'; label: string; cls: 
   { k: 'pass', label: 'ناجح', cls: 'bg-success' },
   { k: 'carry', label: 'مكمل', cls: 'bg-warning' },
   { k: 'fail', label: 'راسب', cls: 'bg-danger' },
-  { k: 'incomplete', label: 'غير مكتمل', cls: 'bg-faint' },
+  { k: 'incomplete', label: 'غير محسومة', cls: 'bg-faint' },
 ]
 
 function OutcomeBar({ c }: { c: Counts }) {
@@ -225,7 +225,12 @@ function OutcomeLegend() {
 function Kpis({ c, extra }: { c: Counts; extra?: ReactNode }) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-      <StatCard label="الطلبة" value={c.students} hint={c.incomplete ? `${c.incomplete} نتيجة غير مكتملة` : 'كل النتائج مكتملة'} icon={<Users className="size-5" />} />
+      <StatCard
+        label="الطلبة"
+        value={c.students}
+        hint={c.incomplete ? `${c.incomplete} نتيجة غير محسومة${c.undecided ? ` (منها ${c.undecided} بانتظار قرار اللجنة — مرحلة رابعة)` : ''}` : 'كل النتائج مكتملة'}
+        icon={<Users className="size-5" />}
+      />
       <StatCard label="نسبة النجاح" value={fmtPct(c.passRate)} hint={`من ${c.decided} طالب حُسمت نتيجتهم أو مكملين`} icon={<TrendingUp className="size-5" />} tone="success" />
       <StatCard
         label="الناجحون"
@@ -294,7 +299,7 @@ function CountCells({ c }: { c: Counts }) {
   )
 }
 
-const COUNT_HEADS = ['الطلبة', 'ناجح', 'مكمل', 'راسب', 'غير مكتمل', 'نسبة النجاح', 'تركيب النتيجة', 'المعدل']
+const COUNT_HEADS = ['الطلبة', 'ناجح', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'تركيب النتيجة', 'المعدل']
 
 function GroupTable({ title, rows }: { title: string; rows: GroupStat[] }) {
   if (!rows.length) return null
@@ -720,7 +725,7 @@ function PrintCounts({ c }: { c: Counts }) {
     </>
   )
 }
-const PRINT_HEADS = ['الطلبة', 'ناجح', 'مكمل', 'راسب', 'غير مكتمل', 'نسبة النجاح', 'المعدل', 'أعلى معدل']
+const PRINT_HEADS = ['الطلبة', 'ناجح', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'المعدل', 'أعلى معدل']
 
 function PrintGroup({ title, rows }: { title: string; rows: { label: string; c: Counts }[] }) {
   if (!rows.length) return null

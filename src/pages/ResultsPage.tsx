@@ -18,11 +18,11 @@ import { NotFoundPage } from './NotFoundPage'
 
 type Filter = 'all' | 'pass' | 'carry' | 'fail' | 'incomplete'
 const MATCH: Record<Filter, ResultStatus[]> = {
-  all: ['pass', 'pass_r2', 'pass_carry', 'carry', 'fail', 'incomplete', 'none'],
+  all: ['pass', 'pass_r2', 'pass_carry', 'carry', 'fail', 'incomplete', 'none', 'undecided'],
   pass: ['pass', 'pass_r2', 'pass_carry'],
   carry: ['carry'],
   fail: ['fail'],
-  incomplete: ['incomplete', 'none'],
+  incomplete: ['incomplete', 'none', 'undecided'],
 }
 const STATUS_TONE: Record<ResultStatus, 'success' | 'warning' | 'danger' | 'neutral'> = {
   pass: 'success',
@@ -32,6 +32,7 @@ const STATUS_TONE: Record<ResultStatus, 'success' | 'warning' | 'danger' | 'neut
   fail: 'danger',
   incomplete: 'neutral',
   none: 'neutral',
+  undecided: 'warning',
 }
 const STATUS_SHORT: Record<ResultStatus, string> = {
   pass: 'ناجح',
@@ -41,6 +42,7 @@ const STATUS_SHORT: Record<ResultStatus, string> = {
   fail: 'راسب',
   incomplete: 'غير مكتملة',
   none: 'لم تُرصد',
+  undecided: 'بانتظار قرار اللجنة',
 }
 
 /** صفحة النتائج: نتائج طلبة كل قسم ومرحلة ودراسة، مع طباعة النتيجة الرسمية (نتيجتان في كل صفحة A4 أفقية) */
