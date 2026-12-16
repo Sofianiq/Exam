@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { useInvalidate, useProgress, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
-import { Button, Card, EmptyState, LoadingBlock, PageHeader, ProgressBar, Segmented, Select, StatusBadge } from '../components/ui'
+import { Button, Card, EmptyState, LoadingBlock, PageHeader, ProgressBar, Segmented, Select, StatusBadge, buttonClass } from '../components/ui'
 import { backend } from '../data'
 import { displayName, fmtDateTime } from '../lib/format'
 import { SHIFT_LABEL, STATUS_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
@@ -58,7 +58,7 @@ export function ReviewPage() {
     <div>
       <PageHeader title="التدقيق والاعتماد" subtitle="القوائم المرسلة من التدريسيين بانتظار تدقيق اللجنة الامتحانية" />
       <Card>
-        <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 sm:px-5 [&>*]:max-w-full [&>[role=tablist]]:overflow-x-auto">
           <Segmented<Round>
             value={round}
             onChange={setRound}
@@ -95,7 +95,7 @@ export function ReviewPage() {
         {subjectsQ.isLoading ? (
           <LoadingBlock />
         ) : list.length === 0 ? (
-          <EmptyState icon={<ClipboardCheck className="size-6" />} title="لا توجد قوائم في هذا التصنيف" />
+          <EmptyState icon={<ClipboardCheck />} title="لا توجد قوائم في هذا التصنيف" />
         ) : (
           <div className="overflow-x-auto">
             <table className="table-base">
@@ -119,17 +119,17 @@ export function ReviewPage() {
                   const ratio = total ? done / total : 0
                   return (
                     <tr key={x.id}>
-                      <td className="font-semibold">{x.name}</td>
-                      <td className="text-sm">{s.deptById(x.department_id)?.name}</td>
-                      <td className="text-sm whitespace-nowrap">
+                      <td className="font-medium text-ink">{x.name}</td>
+                      <td>{s.deptById(x.department_id)?.name}</td>
+                      <td className="whitespace-nowrap">
                         {stageShort(x.stage)} / {SHIFT_LABEL[x.shift]} / {TERM_LABEL[x.term]}
                       </td>
-                      <td className="text-sm">{x.teacher_ids.map((id) => displayName(s.profileById(id))).join(' + ') || '—'}</td>
-                      <td className="text-xs tabular-nums text-muted">{fmtDateTime(round === 1 ? x.submitted_at : x.r2_submitted_at)}</td>
+                      <td>{x.teacher_ids.map((id) => displayName(s.profileById(id))).join(' + ') || '—'}</td>
+                      <td className="text-meta tabular-nums text-muted">{fmtDateTime(round === 1 ? x.submitted_at : x.r2_submitted_at)}</td>
                       <td>
                         <div className="flex items-center gap-2">
                           <ProgressBar value={ratio} tone={ratio >= 1 ? 'success' : 'primary'} />
-                          <span className="text-xs tabular-nums text-muted">
+                          <span className="text-meta tabular-nums text-muted">
                             {done}/{total}
                           </span>
                         </div>
@@ -139,13 +139,11 @@ export function ReviewPage() {
                       </td>
                       <td>
                         <div className="flex justify-end gap-2">
-                          <Link to={`/subjects/${x.id}${round === 2 ? '?round=2' : ''}`}>
-                            <Button size="sm" icon={<Eye className="size-4" />}>
-                              تدقيق
-                            </Button>
+                          <Link to={`/subjects/${x.id}${round === 2 ? '?round=2' : ''}`} className={buttonClass('secondary', 'sm')}>
+                            <Eye /> تدقيق
                           </Link>
                           {st(x) === 'submitted' && (
-                            <Button size="sm" variant="success" icon={<CheckCircle2 className="size-4" />} loading={busy === x.id} onClick={() => void approve(x.id, x.name, total - done)}>
+                            <Button size="sm" variant="success" icon={<CheckCircle2 />} loading={busy === x.id} onClick={() => void approve(x.id, x.name, total - done)}>
                               اعتماد
                             </Button>
                           )}

@@ -45,27 +45,25 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean
 }
 
+/** أصناف الزر، لتُستعمل أيضاً على رابط يبدو زراً (بدل وضع زر داخل رابط) */
+export const buttonClass = (variant: Variant = 'secondary', size: 'sm' | 'md' | 'lg' = 'md', className?: string) =>
+  cx(
+    'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium',
+    'transition-colors duration-[120ms] ease-out-quick [&_svg]:size-4 [&_svg]:shrink-0',
+    'disabled:cursor-not-allowed disabled:opacity-50',
+    size === 'sm' && 'h-8 px-3 text-meta',
+    size === 'md' && 'h-10 px-4 text-body',
+    size === 'lg' && 'h-11 px-5 text-lead',
+    VARIANTS[variant],
+    className,
+  )
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'secondary', size = 'md', icon, loading, className, children, disabled, type = 'button', ...rest },
   ref,
 ) {
   return (
-    <button
-      ref={ref}
-      type={type}
-      disabled={disabled || loading}
-      className={cx(
-        'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium',
-        'transition-colors duration-[120ms] ease-out-quick [&_svg]:size-4 [&_svg]:shrink-0',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        size === 'sm' && 'h-8 px-3 text-meta',
-        size === 'md' && 'h-10 px-4 text-body',
-        size === 'lg' && 'h-11 px-5 text-lead',
-        VARIANTS[variant],
-        className,
-      )}
-      {...rest}
-    >
+    <button ref={ref} type={type} disabled={disabled || loading} className={buttonClass(variant, size, className)} {...rest}>
       {loading ? <Loader2 className="animate-spin" /> : icon}
       {children}
     </button>
@@ -322,6 +320,63 @@ export function StatCard({ label, value, hint, icon }: { label: string; value: R
       </div>
       <div className="mt-1 font-display text-page leading-none font-medium text-ink tabular-nums">{value}</div>
       {hint && <div className="mt-1.5 text-caption text-muted">{hint}</div>}
+    </div>
+  )
+}
+
+/**
+ * صف أرقام مسطّر في إطار واحد (بدل صف بطاقات متكررة): تسمية صغيرة فوق رقم، وخطوط فاصلة بين الخلايا.
+ * cols: أصناف أعمدة الشبكة حسب المقاس، مثل «grid-cols-2 sm:grid-cols-4».
+ */
+export function Figures({
+  items,
+  cols = 'grid-cols-2 sm:grid-cols-4',
+  className,
+}: {
+  items: { label: ReactNode; value: ReactNode; tone?: 'success' | 'danger' | 'warning' }[]
+  cols?: string
+  className?: string
+}) {
+  return (
+    <dl className={cx('grid gap-px overflow-hidden rounded-lg border border-line bg-line', cols, className)}>
+      {items.map((it, i) => (
+        <div key={i} className="min-w-0 bg-surface px-4 py-2.5">
+          <dt className="truncate text-caption text-muted">{it.label}</dt>
+          <dd className={cx('mt-0.5 text-lead font-semibold tabular-nums', it.tone ? TONE_INK[it.tone] : 'text-ink')}>{it.value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+const TONE_BG: Record<Tone, string> = {
+  neutral: 'bg-line-strong',
+  primary: 'bg-primary',
+  gold: 'bg-gold',
+  danger: 'bg-danger',
+  warning: 'bg-warning',
+  success: 'bg-success',
+  info: 'bg-info',
+  pending: 'bg-pending',
+}
+
+/** شريط توزيع الحالات: أجزاء متناسبة، وتحتها لكل حالة شكلها وعددها وتسميتها */
+export function StatusBar({ parts, className }: { parts: { label: ReactNode; value: number; tone: Tone; shape: ShapeKind }[]; className?: string }) {
+  const total = parts.reduce((a, p) => a + p.value, 0)
+  return (
+    <div className={className}>
+      <div className="flex h-3 gap-0.5 overflow-hidden rounded-[2px] bg-surface-3" aria-hidden="true">
+        {total > 0 && parts.map((p, i) => p.value > 0 && <span key={i} className={cx('min-w-1', TONE_BG[p.tone])} style={{ flex: p.value }} />)}
+      </div>
+      <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-meta text-muted">
+        {parts.map((p, i) => (
+          <li key={i} className="flex items-center gap-1.5">
+            <Shape kind={p.shape} size={10} className={TONE_INK[p.tone]} />
+            <b className="text-lead font-semibold text-ink tabular-nums">{p.value}</b>
+            {p.label}
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

@@ -477,13 +477,23 @@
 }
 .grade-grid td.cell-error {
   background: var(--danger-soft);
+  box-shadow: inset 0 -2px 0 var(--danger);
 }
 .grade-grid td.cell-error .cell-input {
   color: var(--danger);
   font-weight: 600;
 }
 .grade-grid td.cell-missing {
-  background: var(--warning-soft);
+  /* تظليل مخطط للدرجة الناقصة: يُميَّز بالنقش لا باللون وحده */
+  background-color: var(--surface);
+  background-image: repeating-linear-gradient(-45deg, var(--border-strong) 0 1px, transparent 1px 6px);
+}
+.grade-grid td.cell-sum {
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+}
+.grade-grid thead tr:last-child th,
+.grade-grid thead th[rowspan] {
+  border-bottom-color: var(--border-strong);
 }
 .grade-grid td.cell-dirty {
   box-shadow: inset 0 -2px 0 var(--gold);

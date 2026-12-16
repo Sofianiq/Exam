@@ -14,7 +14,6 @@ import {
   PencilLine,
   Printer,
   RotateCcw,
-  Save,
   Search,
   Send,
   Undo2,
@@ -29,7 +28,7 @@ import { GradeGrid } from '../components/grades/GradeGrid'
 import { Round2Grid } from '../components/grades/Round2Grid'
 import { SubjectPrint } from '../components/grades/SubjectPrint'
 import { useGradeEditor } from '../components/grades/useGradeEditor'
-import { Badge, Button, Callout, Card, Checkbox, LoadingBlock, PageHeader, Segmented, StatusBadge, cx } from '../components/ui'
+import { Badge, Button, Callout, Card, Checkbox, Figures, Kbd, LoadingBlock, PageHeader, ProgressBar, Segmented, Shape, StatusBadge, StatusMark, cx } from '../components/ui'
 import { backend } from '../data'
 import { bandCounts, sheetStats } from '../lib/calc'
 import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, yearLabel } from '../lib/format'
@@ -202,11 +201,9 @@ export function GradeSheetPage() {
       <div>
         <PageHeader title={subject.name} subtitle={`${dept?.name ?? ''} — ${TERM_LABEL[subject.term]}`} />
         <Card className="mx-auto max-w-xl px-6 py-10 text-center">
-          <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-surface-2 text-muted">
-            <EyeOff className="size-7" />
-          </div>
-          <h2 className="text-lg font-bold">الدرجات محجوبة</h2>
-          <p className="mt-2 text-sm leading-relaxed text-muted">
+          <EyeOff className="mx-auto mb-3 size-5 text-faint" />
+          <h2 className="text-title font-semibold text-ink">الدرجات محجوبة</h2>
+          <p className="mt-2 text-body text-muted">
             أُغلق إدخال الدرجات من قبل الإدارة، وانتهت بذلك مهمة التدريسي في هذه المادة. درجات الطلبة سرية لدى اللجنة الامتحانية ولا يمكن عرضها حتى يُعاد فتح
             الإدخال.
           </p>
@@ -411,17 +408,38 @@ export function GradeSheetPage() {
         )}
 
         {/* شريط الحالة والإجراءات */}
-        <Card className="mb-4 flex flex-wrap items-center gap-3 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-            <Badge tone="primary">السعي {subject.coursework_max}{subject.cw_practical_max > 0 ? ` (${subject.coursework_max - subject.cw_practical_max}+${subject.cw_practical_max})` : ''}</Badge>
-            {subject.practical_max > 0 && <Badge tone="primary">العملي النهائي {subject.practical_max}</Badge>}
-            <Badge tone="primary">{subject.practical_max > 0 ? 'النظري النهائي' : 'الامتحان النهائي'} {subject.final_max}</Badge>
+        <Card className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted">
+            <span>
+              السعي <b className="font-semibold text-ink tabular-nums">{subject.coursework_max}</b>
+              {subject.cw_practical_max > 0 ? <span className="tabular-nums"> ({subject.coursework_max - subject.cw_practical_max}+{subject.cw_practical_max})</span> : ''}
+            </span>
+            {subject.practical_max > 0 && (
+              <>
+                <span className="text-faint">·</span>
+                <span>
+                  العملي النهائي <b className="font-semibold text-ink tabular-nums">{subject.practical_max}</b>
+                </span>
+              </>
+            )}
+            <span className="text-faint">·</span>
+            <span>
+              {subject.practical_max > 0 ? 'النظري النهائي' : 'الامتحان النهائي'} <b className="font-semibold text-ink tabular-nums">{subject.final_max}</b>
+            </span>
             {subject.ministerial && (
-              <Badge tone="gold">
+              <StatusMark tone="gold" shape="diamond">
                 تقويمية (وزارية): يُشترط {subject.final_min ?? '—'} من {subject.final_max} في الامتحان النهائي
-              </Badge>
+              </StatusMark>
             )}
           </div>
+          {round === 1 && (
+            <div className="flex items-center gap-2 text-meta whitespace-nowrap text-muted">
+              <span>
+                مكتمل <b className="font-semibold text-ink tabular-nums">{stats.complete}</b> من <span className="tabular-nums">{stats.count}</span>
+              </span>
+              <ProgressBar value={stats.count ? stats.complete / stats.count : 0} tone={stats.count && stats.complete >= stats.count ? 'success' : 'primary'} className="w-24" />
+            </div>
+          )}
           <SaveIndicator editor={editor} readOnly={readOnly} />
           <div className="ms-auto flex flex-wrap items-center gap-2">
             {actions?.submit && !readOnly && (
@@ -482,8 +500,16 @@ export function GradeSheetPage() {
           {round === 1 && <Checkbox checked={onlyMissing} onChange={setOnlyMissing} label={`عرض الناقص فقط (${incomplete})`} />}
           {round === 1 && <Checkbox checked={highlight} onChange={setHighlight} label="تظليل الخلايا الناقصة" />}
           {!readOnly && (
-            <span className="flex items-center gap-1.5 text-xs text-muted">
-              <Info className="size-3.5" /> الصق عموداً من Excel مباشرة • «غ» غائب، «ح» محروم، «م» مؤجل • الأسهم وEnter للتنقل • Ctrl+S للحفظ
+            <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted">
+              <Info className="size-4 shrink-0 text-faint" />
+              <span>الصق عموداً من Excel مباشرة</span>
+              <span>«غ» غائب، «ح» محروم، «م» مؤجل</span>
+              <span className="flex items-center gap-1">
+                الأسهم و<Kbd>Enter</Kbd> للتنقل
+              </span>
+              <span className="flex items-center gap-1">
+                <Kbd>Ctrl S</Kbd> للحفظ
+              </span>
             </span>
           )}
         </div>
@@ -498,7 +524,7 @@ export function GradeSheetPage() {
               جميع الطلبة ناجحون في الدور الأول لهذه المادة.
             </Callout>
           ) : (
-            <div className="card max-h-[calc(100dvh-14rem)] min-h-60 overflow-auto scrollbar-thin">
+            <div className="card relative max-h-[calc(100dvh-14rem)] min-h-60 overflow-auto scrollbar-thin">
               <Round2Grid
                 subject={subject}
                 students={r2Shown}
@@ -512,7 +538,7 @@ export function GradeSheetPage() {
             </div>
           )
         ) : (
-          <div className="card max-h-[calc(100dvh-14rem)] min-h-80 overflow-auto scrollbar-thin">
+          <div className="card relative max-h-[calc(100dvh-14rem)] min-h-80 overflow-auto scrollbar-thin">
             <GradeGrid
               subject={subject}
               students={shown}
@@ -521,6 +547,7 @@ export function GradeSheetPage() {
               parsed={editor.parsed}
               readOnly={readOnly}
               highlightMissing={highlight}
+              dirtyIds={editor.dirtyIds}
               onChange={editor.update}
               onPasteRows={(n) => toast.info(`تم لصق درجات ${n} طالب`)}
             />
@@ -529,32 +556,39 @@ export function GradeSheetPage() {
 
         {/* الإحصائيات */}
         {round === 2 && (
-          <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <MiniStat label="طلبة الدور الثاني" value={r2Students.length} />
-            <MiniStat label="أُدخلت درجاتهم" value={`${r2Students.length - r2Missing}/${r2Students.length}`} />
-            <MiniStat label="ناجحون في الدور الثاني" value={r2Passed} tone="text-success" />
-            <MiniStat label="غير ناجحين" value={r2Results.filter((r) => r.r2Complete && !r.finalPassed).length} tone="text-danger" />
-          </div>
+          <Figures
+            className="mt-4"
+            items={[
+              { label: 'طلبة الدور الثاني', value: r2Students.length },
+              { label: 'أُدخلت درجاتهم', value: `${r2Students.length - r2Missing}/${r2Students.length}` },
+              { label: 'ناجحون في الدور الثاني', value: r2Passed, tone: 'success' },
+              { label: 'غير ناجحين', value: r2Results.filter((r) => r.r2Complete && !r.finalPassed).length, tone: 'danger' },
+            ]}
+          />
         )}
-        <div className={cx('mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8', round === 2 && 'hidden')}>
-          <MiniStat label="عدد الطلبة" value={stats.count} />
-          <MiniStat label="مكتمل" value={`${stats.complete}/${stats.count}`} />
-          <MiniStat label="الناجحون" value={stats.pass} tone="text-success" />
-          <MiniStat label="الراسبون" value={stats.fail} tone="text-danger" />
-          <MiniStat label="حالات خاصة" value={stats.special} tone="text-warning" />
-          <MiniStat label="أعلى / أدنى" value={stats.max == null ? '—' : `${fmtNum(stats.max)} / ${fmtNum(stats.min)}`} />
-          <MiniStat label="المعدل" value={stats.avg == null ? '—' : fmtNum(stats.avg)} />
-          <MiniStat label="نسبة النجاح" value={fmtPct(stats.passRate)} />
-        </div>
+        <Figures
+          className={cx('mt-4', round === 2 && 'hidden')}
+          cols="grid-cols-2 sm:grid-cols-4 xl:grid-cols-8"
+          items={[
+            { label: 'عدد الطلبة', value: stats.count },
+            { label: 'مكتمل', value: `${stats.complete}/${stats.count}` },
+            { label: 'الناجحون', value: stats.pass, tone: 'success' },
+            { label: 'الراسبون', value: stats.fail, tone: 'danger' },
+            { label: 'حالات خاصة', value: stats.special, tone: 'warning' },
+            { label: 'أعلى / أدنى', value: stats.max == null ? '—' : `${fmtNum(stats.max)} / ${fmtNum(stats.min)}` },
+            { label: 'المعدل', value: stats.avg == null ? '—' : fmtNum(stats.avg) },
+            { label: 'نسبة النجاح', value: fmtPct(stats.passRate) },
+          ]}
+        />
         {round === 1 && stats.graded > 0 && (
-          <Card className="mt-3 flex flex-wrap items-center gap-2 px-4 py-3 text-xs">
-            <span className="font-semibold text-muted">توزيع التقديرات:</span>
+          <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted">
+            <span className="font-medium">توزيع التقديرات:</span>
             {bands.map((b) => (
-              <Badge key={b.label} tone={b.min >= s.settings.pass_mark ? 'primary' : 'danger'}>
-                {b.label} ({b.min}–{b.upper}): <b className="tabular-nums">{b.count}</b>
-              </Badge>
+              <span key={b.label} className={b.min >= s.settings.pass_mark ? '' : 'text-danger'}>
+                {b.label} <span className="tabular-nums">({b.min}–{b.upper})</span>: <b className={cx('font-semibold tabular-nums', b.min >= s.settings.pass_mark ? 'text-ink' : 'text-danger')}>{b.count}</b>
+              </span>
             ))}
-          </Card>
+          </p>
         )}
       </div>
 
@@ -568,29 +602,26 @@ export function GradeSheetPage() {
   )
 }
 
-function MiniStat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: string }) {
-  return (
-    <div className="card px-3 py-2.5">
-      <div className="text-[0.7rem] text-muted">{label}</div>
-      <div className={cx('text-lg font-bold tabular-nums', tone)}>{value}</div>
-    </div>
-  )
-}
-
+/** حالة الحفظ الحية: شكل ولون ونص لكل حالة (الحالات والنصوص كما كانت، وdata-save-state للاختبارات) */
 function SaveIndicator({ editor, readOnly }: { editor: ReturnType<typeof useGradeEditor>; readOnly: boolean }) {
+  const base = 'flex items-center gap-1.5 text-meta'
   if (readOnly && editor.dirtyCount === 0) {
-    return editor.lastSaved ? <span data-save-state="readonly" className="text-xs text-muted">آخر تحديث: {fmtDateTime(editor.lastSaved)}</span> : null
+    return editor.lastSaved ? (
+      <span data-save-state="readonly" className={cx(base, 'text-muted')}>
+        آخر تحديث: <span className="tabular-nums">{fmtDateTime(editor.lastSaved)}</span>
+      </span>
+    ) : null
   }
   if (editor.saving)
     return (
-      <span data-save-state="saving" className="flex items-center gap-1.5 text-xs text-info">
-        <Loader2 className="size-3.5 animate-spin" /> جارٍ الحفظ…
+      <span data-save-state="saving" className={cx(base, 'text-info')}>
+        <Loader2 className="size-4 animate-spin" /> جارٍ الحفظ…
       </span>
     )
   if (editor.saveError)
     return (
-      <span data-save-state="error" className="flex items-center gap-2 text-xs text-danger">
-        <CloudOff className="size-3.5" /> لم يتم الحفظ: {editor.saveError}
+      <span data-save-state="error" className={cx(base, 'font-medium text-danger')}>
+        <CloudOff className="size-4" /> لم يتم الحفظ: {editor.saveError}
         <button className="font-semibold underline" onClick={() => void editor.save()}>
           إعادة المحاولة
         </button>
@@ -598,22 +629,22 @@ function SaveIndicator({ editor, readOnly }: { editor: ReturnType<typeof useGrad
     )
   if (editor.invalidCount > 0)
     return (
-      <span data-save-state="invalid" className="flex items-center gap-1.5 text-xs text-danger">
-        <AlertTriangle className="size-3.5" /> {editor.invalidCount} طالب بقيم غير صحيحة لن تُحفظ حتى تصحيحها
+      <span data-save-state="invalid" className={cx(base, 'font-medium text-danger')}>
+        <AlertTriangle className="size-4" /> {editor.invalidCount} طالب بقيم غير صحيحة لن تُحفظ حتى تصحيحها
       </span>
     )
   if (editor.dirtyCount > 0)
     return (
-      <span data-save-state="pending" className="flex items-center gap-1.5 text-xs text-gold-text">
-        <Save className="size-3.5" /> تغييرات بانتظار الحفظ…
+      <span data-save-state="pending" className={cx(base, 'text-gold-text')}>
+        <Shape kind="diamond" size={8} className="text-gold" /> تغييرات بانتظار الحفظ…
       </span>
     )
   return editor.lastSaved ? (
-    <span data-save-state="saved" className="flex items-center gap-1.5 text-xs text-success">
-      <CheckCircle2 className="size-3.5" /> محفوظ — {fmtTime(editor.lastSaved)}
+    <span data-save-state="saved" className={cx(base, 'text-ink')}>
+      <Shape kind="dot" size={8} className="text-success" /> محفوظ — <span className="tabular-nums">{fmtTime(editor.lastSaved)}</span>
     </span>
   ) : (
-    <span className="text-xs text-muted">الحفظ تلقائي أثناء الإدخال</span>
+    <span className={cx(base, 'text-muted')}>الحفظ تلقائي أثناء الإدخال</span>
   )
 }
 
