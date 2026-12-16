@@ -534,7 +534,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
   const failing = d.failing.filter((f) => cls === 'all' || f.cls.key === cls)
   return (
     <div className="space-y-6">
-      <h2 className="text-lg font-bold text-ink">قسم {d.department.name}</h2>
+      <h2 className="font-display text-page font-semibold text-ink">قسم {d.department.name}</h2>
       <Kpis c={d.counts} />
       <Card>
         <CardHeader title="النتائج حسب المرحلة والدراسة" icon={<BarChart3 className="size-5" />} actions={<OutcomeLegend />} />
