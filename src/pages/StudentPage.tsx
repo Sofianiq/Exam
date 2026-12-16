@@ -7,7 +7,7 @@ import { classKeyOf, useGrades, useSubjects } from '../app/queries'
 import { buildStudentReport, type ReportSection } from '../app/results'
 import { useSession } from '../app/session'
 import { ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
-import { Badge, Button, Callout, Card, CardHeader, LoadingBlock, PageHeader, Segmented, cx } from '../components/ui'
+import { Button, Callout, Card, CardHeader, LoadingBlock, PageHeader, Segmented, cx, StatusMark, RESULT_MARK } from '../components/ui'
 import { WithholdDialog } from '../components/WithholdDialog'
 import { backend } from '../data'
 import type { StudentSummary } from '../lib/calc'
@@ -67,7 +67,7 @@ export function StudentPage() {
               <Link to={`/departments/${student.department_id}`} className="hover:text-ink">
                 {dept?.name}
               </Link>
-              <ChevronLeft className="size-3" />
+              <ChevronLeft className="size-4" />
               <Link to={`/class/${student.department_id}/${student.stage}/${student.shift}?tab=master`} className="hover:text-ink">
                 {stageLabel(student.stage)} — {SHIFT_LABEL[student.shift]}
               </Link>
@@ -82,12 +82,16 @@ export function StudentPage() {
                   — الرقم الجامعي: <span dir="ltr" className="tabular-nums">{student.student_no}</span>
                 </span>
               )}
-              {student.status !== 'active' && <Badge tone="warning">{STUDENT_STATUS_LABEL[student.status]}</Badge>}
-              {student.legacy_import_id && <Badge tone="info">مرحّل من النظام السابق</Badge>}
+              {student.status !== 'active' && (
+                <StatusMark tone="warning" shape="triangle">
+                  {STUDENT_STATUS_LABEL[student.status]}
+                </StatusMark>
+              )}
+              {student.legacy_import_id && <span className="text-caption text-muted">مرحّل من النظام السابق</span>}
               {student.result_withheld && (
-                <Badge tone="danger" icon={<EyeOff className="size-3.5" />}>
+                <StatusMark tone="danger" shape="cross">
                   النتيجة محجوبة
-                </Badge>
+                </StatusMark>
               )}
             </span>
           }
@@ -222,7 +226,7 @@ function SectionDetails({ section }: { section: ReportSection }) {
                           {r.finalRound === 2 && !!r.decision && <span className="ms-1 text-xs font-medium text-gold-text">(قرار +{fmtNum(r.decision)})</span>}
                         </span>
                       ) : (
-                        <Badge tone="warning">بانتظار الدور الثاني</Badge>
+                        <StatusMark tone="warning" shape="triangle">بانتظار الدور الثاني</StatusMark>
                       )
                     ) : (
                       ''
@@ -232,7 +236,7 @@ function SectionDetails({ section }: { section: ReportSection }) {
                 <td className={cx('text-center text-base font-bold tabular-nums', r.finalPassed === false && 'text-danger')}>
                   {r.finalSpecial ? <span className="text-sm text-warning">{SPECIAL_LABEL[r.finalSpecial]}</span> : fmtNum(r.finalTotal)}
                   {r.overridden && (
-                    <span className="ms-1 align-middle text-[0.65rem] font-medium text-info" title="الدرجة النهائية مثبتة كما وردت من النظام السابق">
+                    <span className="ms-1 align-middle text-caption font-medium text-info" title="الدرجة النهائية مثبتة كما وردت من النظام السابق">
                       مثبتة
                     </span>
                   )}
@@ -259,7 +263,7 @@ function SummaryBar({ summary }: { summary: StudentSummary }) {
         {summary.averageLabel && <span className="text-muted"> ({summary.averageLabel})</span>}
       </span>
       <span className="flex items-center gap-2">
-        النتيجة: <Badge tone={STATUS_TONE[summary.status]}>{summary.statusText || '—'}</Badge>
+        النتيجة: <StatusMark tone={RESULT_MARK[summary.status].tone} shape={RESULT_MARK[summary.status].shape}>{summary.statusText || '—'}</StatusMark>
       </span>
     </div>
   )
@@ -323,7 +327,7 @@ function AcademicHistory({ studentNo, currentId }: { studentNo: string; currentI
                   {annual.averageLabel && <span className="ms-1 text-xs font-normal text-muted">({annual.averageLabel})</span>}
                 </td>
                 <td className="text-center">
-                  <Badge tone={STATUS_TONE[annual.status]}>{annual.statusText || '—'}</Badge>
+                  <StatusMark tone={RESULT_MARK[annual.status].tone} shape={RESULT_MARK[annual.status].shape}>{annual.statusText || '—'}</StatusMark>
                 </td>
                 <td className="text-sm text-muted">{annual.finalFailed.join('، ') || '—'}</td>
               </tr>

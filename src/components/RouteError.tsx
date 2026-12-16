@@ -1,6 +1,7 @@
 import { AlertTriangle, RotateCcw } from 'lucide-react'
 import { useEffect } from 'react'
 import { useRouteError } from 'react-router-dom'
+import { buttonClass } from './ui'
 
 const RELOAD_KEY = 'exam.chunk-reload'
 const isChunkError = (e: unknown) => /dynamically imported module|Importing a module script failed|Failed to fetch|ChunkLoadError|Loading chunk/i.test(String((e as Error)?.message ?? e))
@@ -25,17 +26,15 @@ export function RouteError() {
   return (
     <div className="flex min-h-[60vh] items-center justify-center p-6">
       <div className="card max-w-md p-6 text-center">
-        <div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-full bg-warning-soft text-warning">
-          <AlertTriangle className="size-6" />
-        </div>
-        <h2 className="text-lg font-semibold">{chunk ? 'يتوفر إصدار أحدث من النظام' : 'حدث خطأ غير متوقع في هذه الصفحة'}</h2>
-        <p className="mt-1 text-sm text-muted">
+        <AlertTriangle className="mx-auto mb-3 size-5 text-warning" />
+        <h2 className="text-lead font-semibold text-ink">{chunk ? 'يتوفر إصدار أحدث من النظام' : 'حدث خطأ غير متوقع في هذه الصفحة'}</h2>
+        <p className="mt-1 text-body text-muted">
           {chunk ? 'يُعاد تحميل الصفحة لتحديث النظام…' : 'لم تتأثر بياناتك. أعد تحميل الصفحة، وإذا تكرر الخطأ أبلغ مدير النظام.'}
         </p>
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-on-primary hover:bg-primary-hover"
+          className={buttonClass('primary', 'md', 'mt-4')}
         >
           <RotateCcw className="size-4" />
           إعادة التحميل

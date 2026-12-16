@@ -1,3 +1,4 @@
+import { Button } from '../components/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { backend } from '../data'
@@ -144,12 +145,10 @@ export function SessionProvider({
           <h2 className="font-semibold text-danger">تعذر تحميل البيانات</h2>
           <p className="mt-2 text-sm text-muted">{(error as Error).message}</p>
           <div className="mt-4 flex justify-center gap-2">
-            <button className="rounded-lg bg-primary px-4 py-2 text-sm text-white" onClick={() => qc.invalidateQueries()}>
+            <Button variant="primary" onClick={() => qc.invalidateQueries()}>
               إعادة المحاولة
-            </button>
-            <button className="rounded-lg border border-line px-4 py-2 text-sm" onClick={() => void signOut()}>
-              تسجيل الخروج
-            </button>
+            </Button>
+            <Button onClick={() => void signOut()}>تسجيل الخروج</Button>
           </div>
         </div>
       </div>

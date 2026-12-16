@@ -18,6 +18,8 @@ interface Props {
   highlightMissing: boolean
   onChange: (studentId: string, patch: Partial<DraftRow>) => void
   onPasteRows?: (count: number) => void
+  /** الطلبة الذين عُدّلت درجاتهم ولم تُحفظ بعد (للإشارة في الجدول) */
+  dirtyIds?: ReadonlySet<string>
 }
 
 interface Layout {
@@ -37,7 +39,7 @@ interface Handlers {
   commitSpecial: (studentId: string, key: GradeComponent, raw: string, max: number) => void
 }
 
-export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnly, highlightMissing, onChange, onPasteRows }: Props) {
+export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnly, highlightMissing, onChange, onPasteRows, dirtyIds }: Props) {
   const layout = useMemo<Layout>(() => {
     const comps = componentsOf(subject)
     const cw = comps.filter((c) => c.group === 'coursework')
@@ -122,7 +124,7 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
   }, [])
 
   const head = (c: ComponentDef) => (
-    <th key={c.key} className="px-1 py-2 text-center text-xs font-semibold text-muted">
+    <th key={c.key} className="px-1 py-2 text-center text-caption font-medium text-muted">
       {c.group === 'coursework' ? (cw.length > 1 ? c.label.replace('السعي ', '') : 'الدرجة') : fin.length > 1 ? c.label.replace(' النهائي', '') : 'الدرجة'}
       <span className="block font-normal tabular-nums text-faint">({c.max})</span>
     </th>
@@ -132,36 +134,36 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
     <table ref={tableRef} className="grade-grid w-full min-w-[860px] text-sm">
       <thead>
         <tr ref={headRef}>
-          <th rowSpan={2} className="sticky-col start-0 w-11 px-2 py-2 text-center text-xs text-muted">ت</th>
-          <th rowSpan={2} className="sticky-col start-11 min-w-56 px-3 py-2 text-start text-xs text-muted">اسم الطالب</th>
+          <th rowSpan={2} className="sticky-col start-0 w-11 px-2 py-2 text-center text-caption font-medium text-muted">ت</th>
+          <th rowSpan={2} className="sticky-col start-11 min-w-56 px-3 py-2 text-start text-caption font-medium text-muted">اسم الطالب</th>
           {cw.length > 0 && (
-            <th colSpan={cw.length + (showCwSum ? 1 : 0)} className="px-2 py-2 text-center text-xs font-bold text-ink">
+            <th colSpan={cw.length + (showCwSum ? 1 : 0)} className="grid-group px-2 py-2 text-center text-meta font-semibold text-ink">
               السعي الفصلي ({subject.coursework_max}%)
             </th>
           )}
           {fin.length > 0 && (
-            <th colSpan={fin.length + (showFinSum ? 1 : 0)} className="px-2 py-2 text-center text-xs font-bold text-ink">
+            <th colSpan={fin.length + (showFinSum ? 1 : 0)} className="grid-group px-2 py-2 text-center text-meta font-semibold text-ink">
               الامتحان النهائي ({100 - subject.coursework_max}%)
             </th>
           )}
-          <th rowSpan={2} className="w-20 px-2 py-2 text-center text-xs font-bold text-ink">
+          <th rowSpan={2} className="grid-group w-20 px-2 py-2 text-center text-meta font-semibold text-ink">
             الدرجة النهائية
             <span className="block font-normal text-faint">(100)</span>
           </th>
-          <th rowSpan={2} className="w-20 px-2 py-2 text-center text-xs text-muted">التقدير</th>
-          <th rowSpan={2} className="w-24 px-2 py-2 text-center text-xs text-muted">حالة خاصة</th>
-          <th rowSpan={2} className="min-w-32 px-2 py-2 text-start text-xs text-muted">ملاحظات</th>
+          <th rowSpan={2} className="w-20 px-2 py-2 text-center text-caption font-medium text-muted">التقدير</th>
+          <th rowSpan={2} className="w-24 px-2 py-2 text-center text-caption font-medium text-muted">حالة خاصة</th>
+          <th rowSpan={2} className="min-w-32 px-2 py-2 text-start text-caption font-medium text-muted">ملاحظات</th>
         </tr>
         <tr>
           {cw.map(head)}
           {showCwSum && (
-            <th className="px-1 py-2 text-center text-xs font-semibold text-muted">
+            <th className="px-1 py-2 text-center text-caption font-medium text-muted">
               المجموع<span className="block font-normal tabular-nums text-faint">({subject.coursework_max})</span>
             </th>
           )}
           {fin.map(head)}
           {showFinSum && (
-            <th className="px-1 py-2 text-center text-xs font-semibold text-muted">
+            <th className="px-1 py-2 text-center text-caption font-medium text-muted">
               المجموع<span className="block font-normal tabular-nums text-faint">({100 - subject.coursework_max})</span>
             </th>
           )}
@@ -179,6 +181,7 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
             layout={layout}
             readOnly={readOnly}
             highlightMissing={highlightMissing}
+            dirty={!!dirtyIds?.has(st.id)}
             h={handlers}
           />
         ))}
@@ -196,18 +199,19 @@ interface RowProps {
   layout: Layout
   readOnly: boolean
   highlightMissing: boolean
+  dirty: boolean
   h: Handlers
 }
 
 const sumCell = (v: number | null, max: number) => (
-  <td className="bg-surface-2/60 px-2 text-center text-sm font-semibold tabular-nums text-muted">
+  <td className="cell-sum px-2 text-center text-body font-medium tabular-nums text-muted">
     {v == null ? '' : `${fmtNum(v)}`}
     <span className="sr-only"> من {max}</span>
   </td>
 )
 
 /** صف طالب واحد — لا يُعاد رسمه إلا إذا تغيرت درجاته أو حالته */
-const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, readOnly, highlightMissing, h }: RowProps) {
+const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, readOnly, highlightMissing, dirty, h }: RowProps) {
   const { cw, fin, showCwSum, showFinSum, courseworkMax } = layout
   const res = p?.result
   const inactive = st.status !== 'active'
@@ -240,36 +244,41 @@ const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, readOnly, high
   }
   return (
     <tr className={cx(inactive && 'opacity-55')}>
-      <td className="sticky-col start-0 px-2 text-center text-xs tabular-nums text-muted">{n}</td>
+      <td className="sticky-col start-0 px-2 text-center text-caption tabular-nums text-muted">{n}</td>
       <td className="sticky-col start-11 px-3 py-1 font-medium whitespace-nowrap">
         {st.full_name}
-        {inactive && <span className="ms-2 text-xs text-warning">({st.status === 'withdrawn' ? 'منسحب' : 'مؤجل'})</span>}
+        {inactive && <span className="ms-2 text-caption text-warning">({st.status === 'withdrawn' ? 'منسحب' : 'مؤجل'})</span>}
+        {dirty && (
+          <span className="row-dirty ms-2 inline-block size-1.5 rotate-45 bg-gold align-middle" title="عُدّلت ولم تُحفظ بعد">
+            <span className="sr-only">عُدّلت ولم تُحفظ بعد</span>
+          </span>
+        )}
       </td>
       {cw.map((c) => cell(c, ci++))}
       {showCwSum && sumCell(res?.coursework ?? null, courseworkMax)}
       {fin.map((c) => cell(c, ci++))}
       {showFinSum && sumCell(res?.finalSum ?? null, 100 - courseworkMax)}
       <td
-        className={cx('px-2 text-center text-base font-bold tabular-nums', fail ? 'text-danger' : 'text-ink')}
+        className={cx('px-2 text-center text-lead font-semibold tabular-nums', fail ? 'text-danger' : 'text-ink')}
         title={res?.belowFinalMin ? 'لم يبلغ الحد الأدنى في الامتحان النهائي (مادة تقويمية)' : undefined}
       >
-        {res?.special ? <span className="text-sm text-warning">{SPECIAL_LABEL[res.special]}</span> : fmtNum(res?.total ?? null)}
+        {res?.special ? <span className="text-meta text-warning">{SPECIAL_LABEL[res.special]}</span> : fmtNum(res?.total ?? null)}
         {!!p?.values.decision && (
-          <span className="block text-[0.65rem] font-semibold text-gold-text" title="درجات قرار مضافة إلى المجموع">
+          <span className="block text-caption font-medium text-gold-text" title="درجات قرار مضافة إلى المجموع">
             قرار +{fmtNum(p.values.decision)}
           </span>
         )}
         {res?.overridden && (
-          <span className="block text-[0.65rem] font-semibold text-info" title="الدرجة النهائية مثبتة كما وردت من النظام السابق">
+          <span className="block text-caption font-medium text-info" title="الدرجة النهائية مثبتة كما وردت من النظام السابق">
             النهائية {fmtNum(res.finalTotal)}
           </span>
         )}
       </td>
-      <td className={cx('px-2 text-center text-xs font-medium', fail ? 'text-danger' : 'text-muted')}>{res?.label}</td>
+      <td className={cx('px-2 text-center text-meta font-medium', fail ? 'text-danger' : 'text-muted')}>{res?.label}</td>
       <td className="p-0.5">
         <select
           aria-label={`حالة خاصة — ${st.full_name}`}
-          className={cx('h-[34px] w-full rounded bg-transparent px-1 text-xs', d?.special ? 'font-semibold text-warning' : 'text-faint')}
+          className={cx('h-[34px] w-full rounded-sm bg-transparent px-1 text-caption', d?.special ? 'font-semibold text-warning' : 'text-faint')}
           value={d?.special ?? ''}
           disabled={readOnly}
           onChange={(e) => h.change(st.id, { special: e.target.value as SpecialCode | '' })}
@@ -284,7 +293,7 @@ const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, readOnly, high
       </td>
       <td className="p-0.5">
         <input
-          className="cell-input text-start! px-2 text-xs"
+          className="cell-input text-start! px-2 text-caption"
           aria-label={`ملاحظة — ${st.full_name}`}
           value={d?.note ?? ''}
           disabled={readOnly}

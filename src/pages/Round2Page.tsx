@@ -8,13 +8,15 @@ import { ROUND2_STATE_LABEL, round2Roster, round2Rows, round2Summary, visibleFor
 import { useSession } from '../app/session'
 import { errorText } from '../components/feedback'
 import { AttendancePrint, type AttendanceInfo, type AttendanceSheet } from '../components/grades/AttendancePrint'
-import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, ProgressBar, Segmented, Select, StatCard, cx } from '../components/ui'
+import { Button, Callout, Card, Checkbox, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, ProgressBar, Segmented, Select, StatCard, cx, buttonClass, StatusMark, type ShapeKind } from '../components/ui'
 import { backend } from '../data'
 import { displayName, yearLabel } from '../lib/format'
 import { normalizeArabic } from '../lib/parse'
 import { SHIFT_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { gradeEditBlockR2 } from '../lib/perm'
 
+/** شكل كل حالة مع لونها (عرض فقط) */
+const STATE_SHAPE: Record<Round2State, ShapeKind> = { waiting_r1: 'ring', todo: 'dashed', ready: 'diamond', submitted: 'half', returned: 'triangle', approved: 'dot' }
 const STATE_TONE: Record<Round2State, 'neutral' | 'warning' | 'info' | 'success' | 'danger' | 'gold'> = {
   waiting_r1: 'neutral',
   todo: 'warning',
@@ -106,7 +108,7 @@ export function Round2Page() {
           <LoadingBlock />
         ) : rows.length === 0 ? (
           <Card>
-            <EmptyState icon={<CheckCircle2 className="size-6 text-success" />} title="لا يوجد دور ثانٍ حالياً">
+            <EmptyState icon={<CheckCircle2 className="size-5 text-success" />} title="لا يوجد دور ثانٍ حالياً">
               لا توجد {s.profile.role === 'teacher' ? 'في موادك ' : ''}مواد فيها طلبة غير ناجحين في الدور الأول.
             </EmptyState>
           </Card>
@@ -145,7 +147,7 @@ export function Round2Page() {
                 </div>
               </div>
               {shown.length === 0 ? (
-                <EmptyState icon={<Hourglass className="size-6" />} title="لا توجد مواد بهذا التصنيف" />
+                <EmptyState icon={<Hourglass className="size-5" />} title="لا توجد مواد بهذا التصنيف" />
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[760px] text-sm">
@@ -186,13 +188,11 @@ export function Round2Page() {
                               <ProgressBar value={open ? r.done / r.needed : 0} tone={r.done >= r.needed ? 'success' : 'gold'} />
                             </td>
                             <td className="px-3 py-3 text-center">
-                              <Badge tone={STATE_TONE[r.state]}>{ROUND2_STATE_LABEL[r.state]}</Badge>
+                              <StatusMark tone={STATE_TONE[r.state]} shape={STATE_SHAPE[r.state]}>{ROUND2_STATE_LABEL[r.state]}</StatusMark>
                             </td>
                             <td className="px-4 py-3 text-end">
-                              <Link to={open ? `/subjects/${r.subject.id}?round=2` : `/subjects/${r.subject.id}`}>
-                                <Button size="sm" variant={open && canEdit && r.state !== 'approved' ? 'primary' : 'secondary'} icon={<ArrowLeft className="size-4" />}>
-                                  {!open ? 'الدور الأول' : canEdit && r.state !== 'approved' && r.state !== 'submitted' ? 'إدخال الدرجات' : 'عرض'}
-                                </Button>
+                              <Link to={open ? `/subjects/${r.subject.id}?round=2` : `/subjects/${r.subject.id}`} className={buttonClass(open && canEdit && r.state !== 'approved' ? 'primary' : 'secondary', 'sm')}>
+                                <ArrowLeft /> {!open ? 'الدور الأول' : canEdit && r.state !== 'approved' && r.state !== 'submitted' ? 'إدخال الدرجات' : 'عرض'}
                               </Link>
                             </td>
                           </tr>

@@ -36,11 +36,11 @@ export function StudentsSearchPage() {
       </div>
       <Card>
         {term.length < 2 ? (
-          <EmptyState icon={<Search className="size-6" />} title="ابدأ بكتابة اسم الطالب" />
+          <EmptyState icon={<Search className="size-5" />} title="ابدأ بكتابة اسم الطالب" />
         ) : resultsQ.isLoading ? (
           <LoadingBlock />
         ) : list.length === 0 ? (
-          <EmptyState icon={<UserRound className="size-6" />} title="لا توجد نتائج">
+          <EmptyState icon={<UserRound className="size-5" />} title="لا توجد نتائج">
             تأكد من السنة الدراسية المختارة في الأعلى.
           </EmptyState>
         ) : (

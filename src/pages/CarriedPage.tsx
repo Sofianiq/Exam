@@ -8,7 +8,7 @@ import { useGrades, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { errorText, useToast } from '../components/feedback'
 import { PrintHeader, PrintSignatures } from '../components/PrintParts'
-import { Badge, Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Select, StatCard } from '../components/ui'
+import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Select, StatCard, Shape } from '../components/ui'
 import { backend } from '../data'
 import { fmtNum } from '../lib/format'
 import { SHIFT_LABEL, SPECIAL_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
@@ -213,7 +213,7 @@ export function CarriedPage() {
             <Card>
               <CardHeader title="قائمة الطلبة المحمّلين" subtitle={scopeText} icon={<UsersRound className="size-5" />} />
               {report.students.length === 0 ? (
-                <EmptyState icon={<UsersRound className="size-6" />} title="لا يوجد طلبة محمّلون">
+                <EmptyState icon={<UsersRound className="size-5" />} title="لا يوجد طلبة محمّلون">
                   لا يوجد طالب «ناجح بالتحميل» في هذا النطاق حتى الآن. تظهر القائمة بعد رصد نتائج الدور الثاني.
                 </EmptyState>
               ) : (
@@ -227,9 +227,10 @@ export function CarriedPage() {
                 <ul className="flex flex-wrap gap-2 px-5 py-4">
                   {report.bySubject.map((x) => (
                     <li key={`${x.stage}|${x.term}|${x.name}`}>
-                      <Badge tone={x.count >= 3 ? 'danger' : 'warning'}>
-                        {x.name} — المرحلة {stageShort(x.stage)}، {TERM_LABEL[x.term]}: {x.count}
-                      </Badge>
+                      <span className="inline-flex items-center gap-1.5 text-meta text-ink">
+                        <Shape kind="triangle" size={9} className={x.count >= 3 ? 'text-danger' : 'text-warning'} />
+                        {x.name} — المرحلة {stageShort(x.stage)}، {TERM_LABEL[x.term]}: <b className="font-semibold tabular-nums">{x.count}</b>
+                      </span>
                     </li>
                   ))}
                 </ul>

@@ -381,6 +381,12 @@
       font-weight: 500;
       margin-bottom: 6px;
     }
+    /* أهداف لمس 44px على الهاتف */
+    @media (max-width: 639px) {
+      .field {
+        min-height: 2.75rem;
+      }
+    }
     .table-base th {
       font-weight: 500;
       color: var(--muted);
@@ -423,6 +429,32 @@
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* ===== صفحة التحقق العامة =====
+   تحمل هوية ورقة النتيجة المطبوعة التي تتحقق منها (الكحلي والذهبي)، وتبقى فاتحة دائماً لأنها صفحة وثيقة.
+   القيم هنا بأسماء بدل ألوان مكتوبة في الشيفرة؛ وكل نص على خلفيته ≥ 4.5:1. */
+.verify-page {
+  --v-paper: #ffffff;
+  --v-navy: #14284b;
+  --v-navy-soft: #eef3fb;
+  --v-navy-line: #9fb3d6;
+  --v-gold: #b8913a;
+  --v-ink: #1a2232;
+  --v-muted: #5f697b;
+  --v-faint: #636c7d;
+  --v-line: #d3d9e2;
+  --v-line-soft: #e8ecf2;
+  --v-bg: #f3f5f8;
+  --v-ok: #1f5f3f;
+  --v-ok-soft: #edf7f1;
+  --v-ok-line: #9fc7b0;
+  --v-warn: #8a5a00;
+  --v-warn-soft: #fdf5e6;
+  --v-warn-line: #e3c486;
+  --v-bad: #a8201a;
+  --v-bad-soft: #fbeceb;
+  --v-bad-line: #e3a5a1;
 }
 
 /* ===== جدول إدخال الدرجات ===== */
@@ -475,15 +507,33 @@
   color: var(--text);
   cursor: default;
 }
+/* أهداف لمس 44px على الهاتف (خارج الطبقات ليغلب الارتفاع 34px أعلاه) */
+@media screen and (max-width: 639px) {
+  .grade-grid .cell-input,
+  .grade-grid select {
+    height: 44px;
+    min-width: 44px;
+  }
+}
 .grade-grid td.cell-error {
   background: var(--danger-soft);
+  box-shadow: inset 0 -2px 0 var(--danger);
 }
 .grade-grid td.cell-error .cell-input {
   color: var(--danger);
   font-weight: 600;
 }
 .grade-grid td.cell-missing {
-  background: var(--warning-soft);
+  /* تظليل مخطط للدرجة الناقصة: يُميَّز بالنقش لا باللون وحده */
+  background-color: var(--surface);
+  background-image: repeating-linear-gradient(-45deg, var(--border-strong) 0 1px, transparent 1px 6px);
+}
+.grade-grid td.cell-sum {
+  background: color-mix(in srgb, var(--surface-2) 55%, var(--surface));
+}
+.grade-grid thead tr:last-child th,
+.grade-grid thead th[rowspan] {
+  border-bottom-color: var(--border-strong);
 }
 .grade-grid td.cell-dirty {
   box-shadow: inset 0 -2px 0 var(--gold);

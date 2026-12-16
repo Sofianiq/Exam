@@ -45,27 +45,25 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   loading?: boolean
 }
 
+/** أصناف الزر، لتُستعمل أيضاً على رابط يبدو زراً (بدل وضع زر داخل رابط) */
+export const buttonClass = (variant: Variant = 'secondary', size: 'sm' | 'md' | 'lg' = 'md', className?: string) =>
+  cx(
+    'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium',
+    'transition-colors duration-[120ms] ease-out-quick [&_svg]:size-4 [&_svg]:shrink-0',
+    'disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-h-11',
+    size === 'sm' && 'h-8 px-3 text-meta',
+    size === 'md' && 'h-10 px-4 text-body',
+    size === 'lg' && 'h-11 px-5 text-lead',
+    VARIANTS[variant],
+    className,
+  )
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { variant = 'secondary', size = 'md', icon, loading, className, children, disabled, type = 'button', ...rest },
   ref,
 ) {
   return (
-    <button
-      ref={ref}
-      type={type}
-      disabled={disabled || loading}
-      className={cx(
-        'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium',
-        'transition-colors duration-[120ms] ease-out-quick [&_svg]:size-4 [&_svg]:shrink-0',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        size === 'sm' && 'h-8 px-3 text-meta',
-        size === 'md' && 'h-10 px-4 text-body',
-        size === 'lg' && 'h-11 px-5 text-lead',
-        VARIANTS[variant],
-        className,
-      )}
-      {...rest}
-    >
+    <button ref={ref} type={type} disabled={disabled || loading} className={buttonClass(variant, size, className)} {...rest}>
       {loading ? <Loader2 className="animate-spin" /> : icon}
       {children}
     </button>
@@ -84,7 +82,7 @@ export function IconButton({
       title={label}
       aria-label={label}
       className={cx(
-        'inline-flex size-9 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick',
+        'inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick max-sm:size-11',
         'hover:bg-surface-2 hover:text-ink disabled:opacity-40 [&_svg]:size-5',
         className,
       )}
@@ -120,7 +118,7 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function LoadingBlock({ label = 'جارٍ التحميل…' }: { label?: string }) {
   return (
-    <div role="status" aria-live="polite" className="px-5 py-10">
+    <div role="status" className="px-5 py-10">
       <div className="mx-auto flex max-w-md flex-col gap-3">
         <Skeleton className="w-3/4" />
         <Skeleton />
@@ -326,6 +324,63 @@ export function StatCard({ label, value, hint, icon }: { label: string; value: R
   )
 }
 
+/**
+ * صف أرقام مسطّر في إطار واحد (بدل صف بطاقات متكررة): تسمية صغيرة فوق رقم، وخطوط فاصلة بين الخلايا.
+ * cols: أصناف أعمدة الشبكة حسب المقاس، مثل «grid-cols-2 sm:grid-cols-4».
+ */
+export function Figures({
+  items,
+  cols = 'grid-cols-2 sm:grid-cols-4',
+  className,
+}: {
+  items: { label: ReactNode; value: ReactNode; tone?: 'success' | 'danger' | 'warning' }[]
+  cols?: string
+  className?: string
+}) {
+  return (
+    <dl className={cx('grid gap-px overflow-hidden rounded-lg border border-line bg-line', cols, className)}>
+      {items.map((it, i) => (
+        <div key={i} className="min-w-0 bg-surface px-4 py-2.5">
+          <dt className="truncate text-caption text-muted">{it.label}</dt>
+          <dd className={cx('mt-0.5 text-lead font-semibold tabular-nums', it.tone ? TONE_INK[it.tone] : 'text-ink')}>{it.value}</dd>
+        </div>
+      ))}
+    </dl>
+  )
+}
+
+const TONE_BG: Record<Tone, string> = {
+  neutral: 'bg-line-strong',
+  primary: 'bg-primary',
+  gold: 'bg-gold',
+  danger: 'bg-danger',
+  warning: 'bg-warning',
+  success: 'bg-success',
+  info: 'bg-info',
+  pending: 'bg-pending',
+}
+
+/** شريط توزيع الحالات: أجزاء متناسبة، وتحتها لكل حالة شكلها وعددها وتسميتها */
+export function StatusBar({ parts, className }: { parts: { label: ReactNode; value: number; tone: Tone; shape: ShapeKind }[]; className?: string }) {
+  const total = parts.reduce((a, p) => a + p.value, 0)
+  return (
+    <div className={className}>
+      <div className="flex h-3 gap-0.5 overflow-hidden rounded-[2px] bg-surface-3" aria-hidden="true">
+        {total > 0 && parts.map((p, i) => p.value > 0 && <span key={i} className={cx('min-w-1', TONE_BG[p.tone])} style={{ flex: p.value }} />)}
+      </div>
+      <ul className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-meta text-muted">
+        {parts.map((p, i) => (
+          <li key={i} className="flex items-center gap-1.5">
+            <Shape kind={p.shape} size={10} className={TONE_INK[p.tone]} />
+            <b className="text-lead font-semibold text-ink tabular-nums">{p.value}</b>
+            {p.label}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function EmptyState({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
@@ -363,7 +418,7 @@ export function Segmented<T extends string | number>({
           disabled={o.disabled}
           onClick={() => onChange(o.value)}
           className={cx(
-            'whitespace-nowrap font-medium transition-colors duration-[120ms] ease-out-quick disabled:opacity-40',
+            'whitespace-nowrap font-medium transition-colors duration-[120ms] ease-out-quick disabled:opacity-40 max-sm:min-h-11',
             i > 0 && 'border-s border-line',
             size === 'sm' ? 'px-2.5 py-1 text-caption' : 'px-3.5 py-1.5 text-meta',
             o.value === value ? 'bg-primary-soft text-primary-text' : 'text-muted hover:bg-surface-2 hover:text-ink',
@@ -405,7 +460,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 export function Checkbox({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; disabled?: boolean }) {
   const id = useId()
   return (
-    <label htmlFor={id} className={cx('inline-flex items-center gap-2 text-body', disabled ? 'opacity-50' : 'cursor-pointer')}>
+    <label htmlFor={id} className={cx('inline-flex items-center gap-2 text-body max-sm:min-h-11', disabled ? 'opacity-50' : 'cursor-pointer')}>
       <input id={id} type="checkbox" className="size-4 accent-[var(--primary)]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>

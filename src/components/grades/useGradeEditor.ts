@@ -237,5 +237,12 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
     [parsed, dirtyCount],
   )
 
-  return { drafts, parsed, update, save, flush, dirtyCount, invalidCount, saving, lastSaved, saveError }
+  // للعرض فقط: الطلبة الذين عُدّلت درجاتهم ولم تُحفظ بعد (يُعاد حسابها مع كل تعديل أو حفظ)
+  const dirtyIds = useMemo<ReadonlySet<string>>(
+    () => new Set(dirty.current.keys()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [drafts, dirtyCount],
+  )
+
+  return { drafts, parsed, update, save, flush, dirtyCount, invalidCount, saving, lastSaved, saveError, dirtyIds }
 }

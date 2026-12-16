@@ -14,7 +14,7 @@ import { canManageDepartment } from '../lib/perm'
 import type { ClassKey, Settings, Subject, Term } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { PrintSignatures } from './PrintParts'
-import { Badge, Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, Segmented, cx } from './ui'
+import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, Segmented, cx, buttonClass } from './ui'
 
 /** لون خانة النتيجة حسب حالة الطالب */
 const STATUS_CLASS: Record<string, string> = {
@@ -67,7 +67,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
   if (subjects.length === 0 || rows.length === 0) {
     return (
       <Card>
-        <EmptyState icon={<Sheet className="size-6" />} title="لا تتوفر بيانات للماستر شيت">
+        <EmptyState icon={<Sheet className="size-5" />} title="لا تتوفر بيانات للماستر شيت">
           يجب إضافة الطلبة والمواد لهذا الصف أولاً.
         </EmptyState>
       </Card>
@@ -157,10 +157,8 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             subtitle={`${n} مادة — ${unitsLabel(totalUnits)} — ${active.length} طالب مستمر — المعدل ${s.settings.average_mode === 'weighted' ? 'موزون بالوحدات' : 'حسابي بسيط'}`}
             actions={
               <>
-                <Link to={resultsLink}>
-                  <Button size="sm" icon={<IdCard className="size-4" />}>
-                    نتائج الطلبة (طباعة)
-                  </Button>
+                <Link to={resultsLink} className={buttonClass('secondary', 'sm')}>
+                  <IdCard /> نتائج الطلبة (طباعة)
                 </Link>
                 <Segmented<Paper>
                   size="sm"
@@ -217,7 +215,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
           </div>
           <div className="max-h-[74vh] overflow-auto scrollbar-thin">
             {viewRows.length === 0 ? (
-              <EmptyState icon={<Sheet className="size-6" />} title={`لا يوجد طلبة: ${MS_SHOW_LABEL[show]}`} />
+              <EmptyState icon={<Sheet className="size-5" />} title={`لا يوجد طلبة: ${MS_SHOW_LABEL[show]}`} />
             ) : (
               <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} settings={s.settings} onNote={manage ? editNote : undefined} />
             )}
@@ -258,15 +256,15 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             </div>
           </Card>
           <Card>
-            <CardHeader title="الأوائل على المرحلة" icon={<Award className="size-4.5" />} />
+            <CardHeader title="الأوائل على المرحلة" icon={<Award className="size-4" />} />
             <ol className="divide-y divide-line">
               {top.map((r) => (
                 <li key={r.student.id} className="flex items-center gap-3 px-5 py-2.5 text-sm">
-                  <span className={cx('flex size-7 items-center justify-center rounded-full text-xs font-bold', r.rank === 1 ? 'bg-gold text-white' : 'bg-gold-soft text-gold-text')}>{r.rank}</span>
+                  <span className={cx('w-7 shrink-0 text-center font-display text-title font-semibold tabular-nums', r.rank === 1 ? 'text-gold-text' : 'text-muted')}>{r.rank}</span>
                   <Link to={`/student/${r.student.id}`} className="flex-1 truncate font-medium hover:text-primary-text">
                     {r.student.full_name}
                   </Link>
-                  <Badge tone="primary">{fmtNum(r.summary.average)}</Badge>
+                  <span className="text-body font-semibold text-ink tabular-nums">{fmtNum(r.summary.average)}</span>
                 </li>
               ))}
               {top.length === 0 && <li className="px-5 py-6 text-center text-sm text-muted">لا توجد معدلات بعد</li>}

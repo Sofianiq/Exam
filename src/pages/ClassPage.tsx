@@ -52,13 +52,13 @@ export function ClassPage() {
                   <Link to="/departments" className="hover:text-ink">
                     الأقسام
                   </Link>
-                  <ChevronLeft className="size-3" />
+                  <ChevronLeft className="size-4" />
                 </>
               )}
               <Link to={`/departments/${dept.id}`} className="hover:text-ink">
                 {dept.name}
               </Link>
-              <ChevronLeft className="size-3" />
+              <ChevronLeft className="size-4" />
               <span>{stageLabel(stage)}</span>
             </>
           }
@@ -85,7 +85,7 @@ export function ClassPage() {
               type="button"
               onClick={() => set({ tab: t.id, ...(t.id !== 'master' && term === 0 ? { term: '1' } : {}) })}
               className={cx(
-                '-mb-px flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium whitespace-nowrap transition',
+                '-mb-px flex items-center gap-2 border-b-2 px-4 py-2.5 text-sm font-medium whitespace-nowrap transition max-sm:min-h-11',
                 tab === t.id ? 'border-primary text-primary-text' : 'border-transparent text-muted hover:text-ink',
               )}
             >

@@ -3,7 +3,7 @@ import { Copy, FileSpreadsheet, KeyRound, Link2, Pencil, Printer, RefreshCw, Sea
 import { useMemo, useState } from 'react'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
-import { Badge, Button, Callout, Card, Checkbox, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, Textarea, cx } from '../components/ui'
+import { Button, Callout, Card, Checkbox, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, Textarea, cx, StatusMark } from '../components/ui'
 import { backend, isDemo } from '../data'
 import { displayName, fmtDate } from '../lib/format'
 import { ROLE_LABEL, ROLE_ORDER, TITLES } from '../lib/labels'
@@ -166,7 +166,7 @@ export function UsersPage() {
             <span className="ms-auto text-xs text-muted">{list.length} حساب</span>
           </div>
           {list.length === 0 ? (
-            <EmptyState icon={<Users className="size-6" />} title="لا توجد حسابات مطابقة" />
+            <EmptyState icon={<Users className="size-5" />} title="لا توجد حسابات مطابقة" />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-base">
@@ -188,13 +188,13 @@ export function UsersPage() {
                       <tr key={p.id} className={cx(!p.active && 'opacity-60')}>
                         <td className="font-medium">
                           {displayName(p)}
-                          {p.id === s.profile.id && <Badge tone="gold" className="ms-2">أنت</Badge>}
+                          {p.id === s.profile.id && <span className="ms-2 text-caption font-medium text-gold-text">(أنت)</span>}
                         </td>
                         <td dir="ltr" className="text-end font-mono text-sm">
                           {p.username}
                         </td>
                         <td>
-                          <Badge tone={p.role === 'teacher' ? 'neutral' : p.role === 'head' ? 'primary' : 'gold'}>{ROLE_LABEL[p.role]}</Badge>
+                          <span className="text-meta text-ink">{ROLE_LABEL[p.role]}</span>
                         </td>
                         <td className="text-sm">
                           {deptName(p.department_id) || '—'}
@@ -203,20 +203,21 @@ export function UsersPage() {
                               {p.extra_department_ids
                                 .filter((d) => s.deptById(d))
                                 .map((d) => (
-                                  <Badge key={d} tone="info" icon={<Link2 className="size-3" />}>
+                                  <span key={d} className="inline-flex items-center gap-1 text-caption text-muted">
+                                    <Link2 className="size-4 text-faint" />
                                     {deptName(d)}
-                                  </Badge>
+                                  </span>
                                 ))}
                             </span>
                           )}
                         </td>
                         <td>
                           {!p.active ? (
-                            <Badge tone="danger">موقوف</Badge>
+                            <StatusMark tone="danger" shape="cross">موقوف</StatusMark>
                           ) : p.must_change_password ? (
-                            <Badge tone="warning">لم يغيّر كلمة المرور</Badge>
+                            <StatusMark tone="warning" shape="triangle">لم يغيّر كلمة المرور</StatusMark>
                           ) : (
-                            <Badge tone="success">فعال</Badge>
+                            <StatusMark tone="success" shape="dot">فعال</StatusMark>
                           )}
                         </td>
                         <td className="text-xs tabular-nums text-muted">{fmtDate(p.created_at)}</td>
@@ -651,7 +652,7 @@ function BulkDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
         <div>
           <div className="mb-1.5 flex items-center justify-between">
             <span className="label mb-0">المعاينة ({preview.length})</span>
-            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} onClick={() => setSeed((x) => x + 1)}>
+            <Button size="sm" variant="ghost" icon={<RefreshCw className="size-4" />} onClick={() => setSeed((x) => x + 1)}>
               توليد كلمات مرور أخرى
             </Button>
           </div>

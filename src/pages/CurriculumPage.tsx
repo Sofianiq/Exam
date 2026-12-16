@@ -75,7 +75,7 @@ export function CurriculumPage() {
             <Link to={`/departments/${dept.id}`} className="hover:text-ink">
               {dept.name}
             </Link>
-            <ChevronLeft className="size-3" />
+            <ChevronLeft className="size-4" />
             <span>الخطة الدراسية</span>
           </>
         }
@@ -109,7 +109,7 @@ export function CurriculumPage() {
         {q.isLoading ? (
           <LoadingBlock />
         ) : list.length === 0 ? (
-          <EmptyState icon={<BookMarked className="size-6" />} title="لا توجد مواد في الخطة لهذه المرحلة والفصل">
+          <EmptyState icon={<BookMarked className="size-5" />} title="لا توجد مواد في الخطة لهذه المرحلة والفصل">
             {manage ? 'أضف المواد يدوياً أو الصق جدول المفردات الدراسية من ملف Word مباشرة.' : ''}
           </EmptyState>
         ) : (

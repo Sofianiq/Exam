@@ -36,25 +36,25 @@ export function MySubjectsPage() {
         <LoadingBlock />
       ) : list.length === 0 ? (
         <Card>
-          <EmptyState icon={<BookOpen className="size-6" />} title="لا توجد مواد" />
+          <EmptyState icon={<BookOpen />} title="لا توجد مواد" />
         </Card>
       ) : (
         <div className="space-y-7">
           {[...new Set(list.map((x) => x.department_id))].map((d) => (
             <section key={d}>
               {/* التدريسي قد يدرّس في أكثر من قسم: تُجمع المواد حسب القسم */}
-              <h2 className="mb-3 flex items-center gap-2 font-semibold">
-                <Building2 className="size-4.5 text-gold-text" />
+              <h2 className="mb-3 flex items-center gap-2 border-t border-line-strong pt-3 text-lead font-semibold text-ink">
+                <Building2 className="size-4 text-faint" />
                 قسم {s.deptById(d)?.name}
-                <span className="text-sm font-normal text-muted">({list.filter((x) => x.department_id === d).length})</span>
+                <span className="text-meta font-normal text-muted tabular-nums">({list.filter((x) => x.department_id === d).length})</span>
               </h2>
-              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              <Card className="divide-y divide-line">
                 {list
                   .filter((x) => x.department_id === d)
                   .map((x) => (
                     <SubjectCard key={x.id} subject={x} progress={pmap.get(x.id)} />
                   ))}
-              </div>
+              </Card>
             </section>
           ))}
         </div>

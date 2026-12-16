@@ -11,7 +11,7 @@ import { canManageDepartment } from '../lib/perm'
 import type { ClassKey, Shift, Subject, Term } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { SubjectDialog } from './SubjectDialog'
-import { Badge, Button, Card, Checkbox, EmptyState, Field, IconButton, LoadingBlock, Modal, ProgressBar, Select, StatusBadge } from './ui'
+import { Button, Card, Checkbox, EmptyState, Field, IconButton, LoadingBlock, Modal, ProgressBar, Select, StatusBadge, StatusMark } from './ui'
 
 export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term }) {
   const s = useSession()
@@ -82,7 +82,7 @@ export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term
         <LoadingBlock />
       ) : list.length === 0 ? (
         <EmptyState
-          icon={<BookOpen className="size-6" />}
+          icon={<BookOpen className="size-5" />}
           title={`لا توجد مواد في ${TERM_LABEL[term]}`}
           action={
             manage && (
@@ -128,9 +128,9 @@ export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term
                       </Link>
                       {x.units != null && <span className="ms-2 text-xs text-muted">({unitsLabel(x.units)})</span>}
                       {x.ministerial && (
-                        <Badge tone="gold" className="ms-2">
+                        <StatusMark tone="gold" shape="diamond" className="ms-2">
                           وزارية
-                        </Badge>
+                        </StatusMark>
                       )}
                     </td>
                     <td className="text-sm">
@@ -138,7 +138,7 @@ export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term
                     </td>
                     <td className="text-center tabular-nums">
                       {x.coursework_max}
-                      {x.cw_practical_max > 0 && <span className="block text-[0.7rem] text-muted">({x.coursework_max - x.cw_practical_max}+{x.cw_practical_max})</span>}
+                      {x.cw_practical_max > 0 && <span className="block text-caption text-muted">({x.coursework_max - x.cw_practical_max}+{x.cw_practical_max})</span>}
                     </td>
                     <td className="text-center tabular-nums">{x.practical_max || '—'}</td>
                     <td className="text-center tabular-nums">{x.final_max}</td>
@@ -355,7 +355,7 @@ function ImportPlanDialog({
       {planQ.isLoading ? (
         <LoadingBlock />
       ) : items.length === 0 ? (
-        <EmptyState icon={<BookMarked className="size-6" />} title="لا توجد مواد في الخطة الدراسية لهذه المرحلة والفصل">
+        <EmptyState icon={<BookMarked className="size-5" />} title="لا توجد مواد في الخطة الدراسية لهذه المرحلة والفصل">
           أضف المواد أولاً من صفحة «الخطة الدراسية» لقسم {dept?.name}.
         </EmptyState>
       ) : (

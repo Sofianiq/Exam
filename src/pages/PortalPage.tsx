@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, ExternalLink, IdCard, KeyRound, Printer, RefreshCw, Save, Send, Smartphone, Undo2, UserPlus, Users, Eye, EyeOff, Search, History, Link2, ShieldCheck } from 'lucide-react'
+import { AlertTriangle, ExternalLink, IdCard, KeyRound, Printer, RefreshCw, Save, Send, Smartphone, Undo2, UserPlus, Users, Eye, EyeOff, Search, History, Link2, ShieldCheck } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { PORTAL_ITEMS, buildPortalSnapshots, isStalePublication, portalLoginUrl, publishBlocker } from '../app/portal'
@@ -7,9 +7,9 @@ import { printPage, usePrinting } from '../app/print'
 import { useSession } from '../app/session'
 import { errorText, useConfirm, useToast } from '../components/feedback'
 import { QrCode } from '../components/ResultSlip'
-import { Badge, Button, Callout, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, Select, StatCard, Switch, Textarea, cx } from '../components/ui'
+import { Button, Callout, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, Select, StatCard, Switch, Textarea, cx, buttonClass, StatusMark } from '../components/ui'
 import { backend } from '../data'
-import { fmtDateTime } from '../lib/format'
+import { fmtDateTime, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, stageLabel } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
 import { WithholdDialog } from '../components/WithholdDialog'
@@ -143,7 +143,7 @@ function Portal() {
       message: (
         <div className="space-y-2">
           <p>
-            ستُنشر للطلبة <b>{readyResults.length}</b> {readyResults.length === 1 ? 'نتيجة' : 'نتائج'} اعتُمدت كل قوائمها ولم تُنشر بعد في السنة الدراسية المختارة ({s.year?.label}):
+            ستُنشر للطلبة <b>{readyResults.length}</b> {readyResults.length === 1 ? 'نتيجة' : 'نتائج'} اعتُمدت كل قوائمها ولم تُنشر بعد في السنة الدراسية المختارة ({yearLabel(s.year?.label)}):
           </p>
           <ul className="list-disc space-y-0.5 ps-5 text-muted">
             {readyResults.slice(0, 8).map(({ c, item }) => (
@@ -300,8 +300,8 @@ function Portal() {
         subtitle="تطبيق مستقل للطلبة: يرى كل طالب سعيه ونتيجته بعد أن تنشرها اللجنة من هنا فقط"
         actions={
           <>
-            <Link to="/health" title="يكشف الدرجات الناقصة والأسماء المكررة قبل أن يراها الطلبة">
-              <Button icon={<ShieldCheck className="size-4" />}>فحص البيانات قبل النشر</Button>
+            <Link to="/health" title="يكشف الدرجات الناقصة والأسماء المكررة قبل أن يراها الطلبة" className={buttonClass('secondary', 'md')}>
+              <ShieldCheck /> فحص البيانات قبل النشر
             </Link>
             {ov.settings.portal_url && (
               <a href={ov.settings.portal_url} target="_blank" rel="noreferrer">
@@ -372,7 +372,7 @@ function Portal() {
           }
         />
         {classes.length === 0 ? (
-          <EmptyState icon={<Users className="size-6" />} title="لا يوجد طلبة في السنة الدراسية المختارة" />
+          <EmptyState icon={<Users className="size-5" />} title="لا يوجد طلبة في السنة الدراسية المختارة" />
         ) : (
           <div className="overflow-x-auto">
             <table className="table-base">
@@ -404,17 +404,17 @@ function Portal() {
                         </div>
                         <div className="mt-1 flex flex-wrap justify-center gap-1">
                           {c.accounts < c.students && canCards(c) && (
-                            <Button size="sm" icon={<UserPlus className="size-3.5" />} loading={busy === `gen|${classId(c)}`} disabled={!!busy} onClick={() => generate(c)}>
+                            <Button size="sm" icon={<UserPlus className="size-4" />} loading={busy === `gen|${classId(c)}`} disabled={!!busy} onClick={() => generate(c)}>
                               إنشاء
                             </Button>
                           )}
                           {c.accounts > 0 && canCards(c) && (
-                            <Button size="sm" variant="ghost" icon={<IdCard className="size-3.5" />} onClick={() => setCardsOf(c)}>
+                            <Button size="sm" variant="ghost" icon={<IdCard className="size-4" />} onClick={() => setCardsOf(c)}>
                               البطاقات
                             </Button>
                           )}
                         </div>
-                        {c.logged_in > 0 && <div className="mt-1 text-[0.7rem] text-muted">دخل {c.logged_in}</div>}
+                        {c.logged_in > 0 && <div className="mt-1 text-caption text-muted">دخل {c.logged_in}</div>}
                       </td>
                       {PORTAL_ITEMS.map((it) => (
                         <td key={`${it.kind}${it.term}`} className="text-center">
@@ -450,8 +450,8 @@ function Portal() {
           subtitle="طالب تُحجب نتيجته لا يراها في البوابة ولا في صفحة التحقق حتى يُرفع الحجب؛ سعيه يبقى ظاهراً"
           actions={
             canViewAll(s.profile) && (
-              <Link to="/students">
-                <Button icon={<Search className="size-4" />}>حجب نتيجة طالب</Button>
+              <Link to="/students" className={buttonClass('secondary', 'md')}>
+                <Search /> حجب نتيجة طالب
               </Link>
             )
           }
@@ -489,7 +489,7 @@ function Portal() {
                     </td>
                     <td className="text-end">
                       {canViewAll(s.profile) && (
-                        <Button size="sm" icon={<Eye className="size-3.5" />} onClick={() => setLifting(w)}>
+                        <Button size="sm" icon={<Eye className="size-4" />} onClick={() => setLifting(w)}>
                           رفع الحجب
                         </Button>
                       )}
@@ -543,7 +543,7 @@ function HistoryCheck({ yearId, dept, onChanged }: { yearId: string; dept: strin
           <p>تأكد أن السجلين للطالب نفسه؛ بعد الربط يرى الطالب نتيجة تلك السنة في البوابة.</p>
           <ul className="space-y-1 rounded-lg bg-surface-2 px-3 py-2">
             <li>
-              <b>{m.full_name}</b> — {stageLabel(m.stage)} ({s.year?.label})
+              <b>{m.full_name}</b> — {stageLabel(m.stage)} ({yearLabel(s.year?.label)})
             </li>
             <li>
               <b>{c.full_name}</b> — {stageLabel(c.stage)} ({c.year})
@@ -588,7 +588,7 @@ function HistoryCheck({ yearId, dept, onChanged }: { yearId: string; dept: strin
       {open && rep && (
         <div className="space-y-4 px-5 pb-5 text-sm">
           <p className="text-muted">
-            طلبة المرحلة الثانية فما فوق في {s.year?.label}: <b className="text-ink">{rep.students}</b> — تنقصهم سجلات سنوات سابقة:{' '}
+            طلبة المرحلة الثانية فما فوق في {yearLabel(s.year?.label)}: <b className="text-ink">{rep.students}</b> — تنقصهم سجلات سنوات سابقة:{' '}
             <b className={rep.missing_total ? 'text-warning' : 'text-success'}>{rep.missing_total}</b> — صفوف سابقة غير منشورة النتائج:{' '}
             <b className={rep.unpublished.length ? 'text-warning' : 'text-success'}>{rep.unpublished.length}</b>
           </p>
@@ -636,7 +636,7 @@ function HistoryCheck({ yearId, dept, onChanged }: { yearId: string; dept: strin
                           <ul className="space-y-1.5">
                             {m.candidates.map((c) => (
                               <li key={c.student_id} className="flex flex-wrap items-center gap-2">
-                                <Button size="sm" icon={<Link2 className="size-3.5" />} loading={linking === `${m.student_id}|${c.student_id}`} disabled={!!linking} onClick={() => link(m, c)}>
+                                <Button size="sm" icon={<Link2 className="size-4" />} loading={linking === `${m.student_id}|${c.student_id}`} disabled={!!linking} onClick={() => link(m, c)}>
                                   ربط
                                 </Button>
                                 <Link to={`/student/${c.student_id}`} className="font-medium hover:text-primary-text hover:underline">
@@ -645,7 +645,7 @@ function HistoryCheck({ yearId, dept, onChanged }: { yearId: string; dept: strin
                                 <span className="text-xs text-muted">
                                   {c.year} — {stageLabel(c.stage)} — {SHIFT_LABEL[c.shift]}
                                 </span>
-                                {c.other_account && <Badge tone="warning">له حساب آخر</Badge>}
+                                {c.other_account && <StatusMark tone="warning" shape="triangle">له حساب آخر</StatusMark>}
                               </li>
                             ))}
                           </ul>
@@ -698,18 +698,18 @@ function PublishCell({
   if (pub) {
     return (
       <div className="flex flex-col items-center gap-1">
-        <Badge tone={stale ? 'warning' : 'success'} icon={stale ? <AlertTriangle className="size-3.5" /> : <CheckCircle2 className="size-3.5" />}>
+        <StatusMark tone={stale ? 'warning' : 'success'} shape={stale ? 'triangle' : 'dot'}>
           {stale ? 'تغيّرت بعد النشر' : 'منشور'}
-        </Badge>
-        <div className="text-[0.7rem] leading-tight text-muted" title={pub.published_by_name ?? undefined}>
+        </StatusMark>
+        <div className="text-caption leading-tight text-muted" title={pub.published_by_name ?? undefined}>
           {fmtDateTime(pub.published_at)} · {pub.students} طالب
         </div>
         {manage && (
           <div className="flex gap-1">
-            <Button size="sm" variant={stale ? 'primary' : 'ghost'} icon={<RefreshCw className="size-3.5" />} loading={busy} disabled={disabled || !!blocker} title={blocker ?? undefined} onClick={() => onPublish(true)}>
+            <Button size="sm" variant={stale ? 'primary' : 'ghost'} icon={<RefreshCw className="size-4" />} loading={busy} disabled={disabled || !!blocker} title={blocker ?? undefined} onClick={() => onPublish(true)}>
               تحديث
             </Button>
-            <Button size="sm" variant="danger-soft" icon={<Undo2 className="size-3.5" />} disabled={disabled} onClick={onUnpublish}>
+            <Button size="sm" variant="danger-soft" icon={<Undo2 className="size-4" />} disabled={disabled} onClick={onUnpublish}>
               سحب
             </Button>
           </div>
@@ -720,7 +720,7 @@ function PublishCell({
   if (blocker) return <span className="text-xs text-faint">{blocker}</span>
   if (!manage) return <span className="text-xs text-muted">لم يُنشر</span>
   return (
-    <Button size="sm" icon={<Send className="size-3.5" />} loading={busy} disabled={disabled} onClick={() => onPublish(false)}>
+    <Button size="sm" icon={<Send className="size-4" />} loading={busy} disabled={disabled} onClick={() => onPublish(false)}>
       نشر
     </Button>
   )
@@ -874,11 +874,11 @@ function CardsModal({ cls, classKey, title, portalUrl, onClose, onChanged }: { c
                     <td className="text-center text-xs text-muted">{c.last_login_at ? fmtDateTime(c.last_login_at) : 'لم يدخل بعد'}</td>
                     <td className="text-end whitespace-nowrap">
                       {c.code && (
-                        <Button size="sm" variant="ghost" icon={<Printer className="size-3.5" />} onClick={() => print(new Set([c.student_id]))}>
+                        <Button size="sm" variant="ghost" icon={<Printer className="size-4" />} onClick={() => print(new Set([c.student_id]))}>
                           بطاقة
                         </Button>
                       )}
-                      <Button size="sm" variant="ghost" icon={<KeyRound className="size-3.5" />} loading={resetting === c.student_id} onClick={() => reset(c)}>
+                      <Button size="sm" variant="ghost" icon={<KeyRound className="size-4" />} loading={resetting === c.student_id} onClick={() => reset(c)}>
                         رمز جديد
                       </Button>
                     </td>
