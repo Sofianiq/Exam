@@ -12,6 +12,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { STATUS_LABEL } from '../lib/labels'
+import type { ResultStatus } from '../lib/calc'
 import type { SubjectStatus } from '../lib/types'
 
 /*
@@ -171,7 +172,7 @@ export function PageHeader({ title, subtitle, actions, crumbs }: { title: ReactN
 
 /* ---------- الحالة: شكلٌ مع لون ---------- */
 
-export type ShapeKind = 'dot' | 'half' | 'triangle' | 'ring' | 'diamond' | 'square' | 'dashed'
+export type ShapeKind = 'dot' | 'half' | 'triangle' | 'ring' | 'diamond' | 'square' | 'dashed' | 'cross'
 
 /** شكل الحالة (16 أو أصغر): يميّز الحالة لمن لا يميّز الألوان */
 export function Shape({ kind, size = 10, className }: { kind: ShapeKind; size?: number; className?: string }) {
@@ -189,6 +190,7 @@ export function Shape({ kind, size = 10, className }: { kind: ShapeKind; size?: 
     diamond: <path d={`M${h} 0.5 L${size - 0.5} ${h} L${h} ${size - 0.5} L0.5 ${h} Z`} fill="currentColor" />,
     square: <rect x="1" y="1" width={size - 2} height={size - 2} fill="currentColor" />,
     dashed: <circle cx={h} cy={h} r={h - 1} fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 1.6" />,
+    cross: <path d={`M1.2 1.2 L${size - 1.2} ${size - 1.2} M${size - 1.2} 1.2 L1.2 ${size - 1.2}`} stroke="currentColor" strokeWidth="2" strokeLinecap="round" />,
   }[kind]
   return (
     <svg aria-hidden="true" width={size} height={size} viewBox={`0 0 ${size} ${size}`} className={cx('shrink-0', className)}>
@@ -197,7 +199,7 @@ export function Shape({ kind, size = 10, className }: { kind: ShapeKind; size?: 
   )
 }
 
-type Tone = 'neutral' | 'primary' | 'gold' | 'danger' | 'warning' | 'success' | 'info' | 'pending'
+export type Tone = 'neutral' | 'primary' | 'gold' | 'danger' | 'warning' | 'success' | 'info' | 'pending'
 const TONES: Record<Tone, string> = {
   neutral: 'bg-surface-3 text-muted',
   primary: 'bg-primary-soft text-primary-text',
@@ -209,7 +211,7 @@ const TONES: Record<Tone, string> = {
   pending: 'bg-pending-soft text-pending',
 }
 /** لون النص وحده لكل نبرة (لأشكال الحالة وخطوط البداية) */
-const INK: Record<Tone, string> = {
+export const TONE_INK: Record<Tone, string> = {
   neutral: 'text-draft',
   primary: 'text-primary-text',
   gold: 'text-gold',
@@ -219,22 +221,23 @@ const INK: Record<Tone, string> = {
   info: 'text-info',
   pending: 'text-pending',
 }
-const RULE: Record<Tone, string> = {
-  neutral: 'border-line-strong',
-  primary: 'border-line-strong',
-  gold: 'border-gold',
-  danger: 'border-danger',
-  warning: 'border-warning',
-  success: 'border-success',
-  info: 'border-info',
-  pending: 'border-pending',
+/** لون خط البداية وحده (لا الإطار كله) */
+const RULE_START: Record<Tone, string> = {
+  neutral: 'border-s-line-strong',
+  primary: 'border-s-primary',
+  gold: 'border-s-gold',
+  danger: 'border-s-danger',
+  warning: 'border-s-warning',
+  success: 'border-s-success',
+  info: 'border-s-info',
+  pending: 'border-s-pending',
 }
 
 export function Badge({ tone = 'neutral', children, className, icon }: { tone?: Tone; children: ReactNode; className?: string; icon?: ReactNode }) {
   return (
     <span
       className={cx(
-        'inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium [&_svg]:size-3.5',
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium [&_svg]:size-4',
         TONES[tone],
         className,
       )}
@@ -249,7 +252,7 @@ export function Badge({ tone = 'neutral', children, className, icon }: { tone?: 
 export function StatusMark({ tone, shape, children, className }: { tone: Tone; shape: ShapeKind; children: ReactNode; className?: string }) {
   return (
     <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm border border-line bg-surface px-2 py-0.5 text-caption font-medium text-ink', className)}>
-      <Shape kind={shape} size={9} className={INK[tone]} />
+      <Shape kind={shape} size={9} className={TONE_INK[tone]} />
       {children}
     </span>
   )
@@ -266,6 +269,21 @@ export const STATUS_SHAPE: Record<SubjectStatus, ShapeKind> = {
   submitted: 'half',
   returned: 'triangle',
   approved: 'dot',
+}
+
+/**
+ * مفردات نتيجة الطالب (عرضٌ فقط، والتسميات من labels.ts): ناجح دائرة ممتلئة، ناجح بالتحميل نصف دائرة،
+ * مكمل مثلث، راسب علامة ×، بانتظار قرار اللجنة معيّن، غير مكتملة حلقة متقطعة، لم تُرصد حلقة.
+ */
+export const RESULT_MARK: Record<ResultStatus, { tone: Tone; shape: ShapeKind }> = {
+  pass: { tone: 'success', shape: 'dot' },
+  pass_r2: { tone: 'success', shape: 'dot' },
+  pass_carry: { tone: 'success', shape: 'half' },
+  carry: { tone: 'warning', shape: 'triangle' },
+  fail: { tone: 'danger', shape: 'cross' },
+  undecided: { tone: 'pending', shape: 'diamond' },
+  incomplete: { tone: 'neutral', shape: 'dashed' },
+  none: { tone: 'neutral', shape: 'ring' },
 }
 
 export function StatusBadge({ status }: { status: SubjectStatus }) {
@@ -501,8 +519,8 @@ export function Modal({
 /** تنبيه داخل الصفحة: خط عند البداية بلون النبرة، والنص بالحبر ليبقى مقروءاً */
 export function Callout({ tone = 'info', icon, title, children, className }: { tone?: Tone; icon?: ReactNode; title?: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <div className={cx('flex gap-3 rounded-md border border-line border-s-[3px] bg-surface px-4 py-3 text-body text-ink', RULE[tone], className)}>
-      {icon && <div className={cx('mt-0.5 shrink-0 [&_svg]:size-4', INK[tone])}>{icon}</div>}
+    <div className={cx('flex gap-3 rounded-md border border-line border-s-[3px] bg-surface px-4 py-3 text-body text-ink', RULE_START[tone], className)}>
+      {icon && <div className={cx('mt-0.5 shrink-0 [&_svg]:size-4', TONE_INK[tone])}>{icon}</div>}
       <div className="min-w-0">
         {title && <div className="font-semibold">{title}</div>}
         {children && <div className={cx(title ? 'mt-0.5' : null, 'text-muted')}>{children}</div>}

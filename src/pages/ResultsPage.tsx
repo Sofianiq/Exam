@@ -10,7 +10,7 @@ import { Badge, Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, Seg
 import { backend } from '../data'
 import type { ResultStatus, StudentSummary } from '../lib/calc'
 import { fmtNum, fmtPct, yearLabel } from '../lib/format'
-import { SHIFT_LABEL, STUDENT_STATUS_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
+import { RESULT_SHORT, SHIFT_LABEL, STUDENT_STATUS_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { normalizeArabic } from '../lib/parse'
 import { canSeeAudit, canSeeDepartment } from '../lib/perm'
 import type { ClassKey, Shift } from '../lib/types'
@@ -33,16 +33,6 @@ const STATUS_TONE: Record<ResultStatus, 'success' | 'warning' | 'danger' | 'neut
   incomplete: 'neutral',
   none: 'neutral',
   undecided: 'warning',
-}
-const STATUS_SHORT: Record<ResultStatus, string> = {
-  pass: 'ناجح',
-  pass_r2: 'ناجح (د2)',
-  pass_carry: 'ناجح بالتحميل',
-  carry: 'مكمل',
-  fail: 'راسب',
-  incomplete: 'غير مكتملة',
-  none: 'لم تُرصد',
-  undecided: 'بانتظار قرار اللجنة',
 }
 
 /** صفحة النتائج: نتائج طلبة كل قسم ومرحلة ودراسة، مع طباعة النتيجة الرسمية (نتيجتان في كل صفحة A4 أفقية) */
@@ -273,7 +263,7 @@ export function ResultsPage() {
                         <td className="text-center tabular-nums">{fmtNum(r.summary?.average) || '—'}</td>
                         <td className="text-center font-semibold text-primary-text">{overallGrade(r.summary) ?? '—'}</td>
                         <td className="text-center">
-                          {inactive ? <Badge tone="warning">{STUDENT_STATUS_LABEL[r.student.status]}</Badge> : <Badge tone={STATUS_TONE[r.status]}>{STATUS_SHORT[r.status]}</Badge>}
+                          {inactive ? <Badge tone="warning">{STUDENT_STATUS_LABEL[r.student.status]}</Badge> : <Badge tone={STATUS_TONE[r.status]}>{RESULT_SHORT[r.status]}</Badge>}
                         </td>
                         <td className="max-w-80 text-sm text-danger">{failed.join('، ')}</td>
                         <td>

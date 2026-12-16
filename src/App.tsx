@@ -38,6 +38,7 @@ const HealthPage = lazy(() => pages.health().then((m) => ({ default: m.HealthPag
 const Round2Page = lazy(() => pages.round2().then((m) => ({ default: m.Round2Page })))
 const CarriedPage = lazy(() => pages.carried().then((m) => ({ default: m.CarriedPage })))
 const AppealsPage = lazy(() => pages.appeals().then((m) => ({ default: m.AppealsPage })))
+const DesignPage = lazy(() => pages.design().then((m) => ({ default: m.DesignPage })))
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -79,6 +80,8 @@ const router = createHashRouter([
           { path: 'users', element: <UsersPage /> },
           { path: 'audit', element: <AuditPage /> },
           { path: 'settings', element: <SettingsPage /> },
+          // نظام التصميم: مرجع حي لمدير النظام (تتحقق الصفحة من الدور بنفسها)
+          { path: 'design', element: <DesignPage /> },
           { path: '*', element: <NotFoundPage /> },
         ],
       },
