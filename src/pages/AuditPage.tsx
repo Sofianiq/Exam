@@ -3,7 +3,7 @@ import { ChevronDown, FileSpreadsheet, History, Search } from 'lucide-react'
 import { useState } from 'react'
 import { useSession } from '../app/session'
 import { useToast } from '../components/feedback'
-import { Badge, Button, Card, EmptyState, LoadingBlock, PageHeader, Select } from '../components/ui'
+import { Button, Card, EmptyState, LoadingBlock, PageHeader, Select, StatusMark } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime, fmtNum } from '../lib/format'
 import { ACTION_LABEL, SPECIAL_LABEL, STATUS_LABEL } from '../lib/labels'
@@ -128,7 +128,7 @@ export function AuditPage() {
         {q.isLoading ? (
           <LoadingBlock />
         ) : rows.length === 0 ? (
-          <EmptyState icon={<History className="size-6" />} title="لا توجد عمليات مطابقة" />
+          <EmptyState icon={<History className="size-5" />} title="لا توجد عمليات مطابقة" />
         ) : (
           <ul className="divide-y divide-line">
             {rows.map((a) => {
@@ -138,7 +138,7 @@ export function AuditPage() {
                 <li key={a.id} className="px-5 py-3">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                     <span className="w-36 shrink-0 text-xs tabular-nums text-muted">{fmtDateTime(a.at)}</span>
-                    <Badge tone={tone(a.action)}>{ACTION_LABEL[a.action] ?? a.action}</Badge>
+                    <StatusMark tone={tone(a.action)} shape={tone(a.action) === 'danger' ? 'cross' : tone(a.action) === 'warning' ? 'triangle' : tone(a.action) === 'success' ? 'dot' : 'ring'}>{ACTION_LABEL[a.action] ?? a.action}</StatusMark>
                     <span className="min-w-0 flex-1 text-sm">
                       <b>{a.user_name}</b>
                       <span className="text-muted"> — {a.summary}</span>
@@ -217,5 +217,5 @@ function Details({ a }: { a: AuditEntry }) {
       </div>
     )
   }
-  return <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-surface-2 p-3 text-start text-[0.7rem] leading-5 sm:ms-39" dir="ltr">{JSON.stringify(d, null, 2)}</pre>
+  return <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-surface-2 p-3 text-start text-caption leading-5 sm:ms-39" dir="ltr">{JSON.stringify(d, null, 2)}</pre>
 }

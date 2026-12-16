@@ -7,9 +7,9 @@ import { useSession } from '../app/session'
 import { SCOPE_LABEL, buildStatistics, type Band, type ClassStat, type CollegeStat, type Counts, type DeptStat, type GroupStat, type StatScope } from '../app/statistics'
 import { useToast } from '../components/feedback'
 import { PrintHeader, PrintSignatures } from '../components/PrintParts'
-import { Badge, Button, Callout, Card, CardHeader, Checkbox, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx } from '../components/ui'
+import { Button, Callout, Card, CardHeader, Checkbox, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, StatusMark, RESULT_MARK } from '../components/ui'
 import { backend } from '../data'
-import { fmtNum, fmtPct } from '../lib/format'
+import { fmtNum, fmtPct, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, stageLabel } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
@@ -80,7 +80,7 @@ function Statistics() {
       <div className="no-print space-y-6">
         <PageHeader
           title="إحصائيات اللجنة الامتحانية"
-          subtitle={`العام الدراسي ${s.year?.label ?? ''} — ${SCOPE_LABEL[scope]}${official ? ' (النتائج المعتمدة)' : ' (كل الدرجات المدخلة)'}`}
+          subtitle={`العام الدراسي ${yearLabel(s.year?.label)} — ${SCOPE_LABEL[scope]}${official ? ' (النتائج المعتمدة)' : ' (كل الدرجات المدخلة)'}`}
           actions={
             stats && (
               <>
@@ -146,7 +146,7 @@ function Statistics() {
         )}
         {stats && stats.departments.length === 0 && (
           <Card>
-            <EmptyState icon={<BarChart3 className="size-6" />} title="لا توجد بيانات لهذا النطاق">
+            <EmptyState icon={<BarChart3 className="size-5" />} title="لا توجد بيانات لهذا النطاق">
               لا توجد مواد أو طلبة في {SCOPE_LABEL[scope]} للعام الدراسي المختار.
             </EmptyState>
           </Card>
@@ -379,7 +379,7 @@ function CollegeView({ st, onOpen }: { st: CollegeStat; onOpen: (id: string) => 
         </div>
       </Card>
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <GroupTable title="حسب المرحلة الدراسية" rows={st.byStage} />
         <div className="space-y-6">
           <GroupTable title="حسب نوع الدراسة" rows={st.byShift} />
@@ -387,17 +387,18 @@ function CollegeView({ st, onOpen }: { st: CollegeStat; onOpen: (id: string) => 
         </div>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <BandsChart bands={st.bands} />
         <RoundTwoCard depts={st.departments} />
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <Card>
           <CardHeader title="المواد الأقل نسبة نجاح" subtitle="المواد التي فيها 5 طلبة على الأقل حُسمت نتيجتهم" icon={<TrendingDown className="size-5" />} />
           {st.hardest.length === 0 ? (
             <EmptyState title="لا توجد بيانات كافية" />
           ) : (
+            <div className="overflow-x-auto">
             <table className="table-base">
               <thead>
                 <tr>
@@ -427,6 +428,7 @@ function CollegeView({ st, onOpen }: { st: CollegeStat; onOpen: (id: string) => 
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </Card>
         <TopCard
@@ -452,6 +454,7 @@ function RoundTwoCard({ depts }: { depts: DeptStat[] }) {
   return (
     <Card>
       <CardHeader title="الدور الثاني ودرجات القرار" subtitle="عدد حالات المواد (طالب × مادة)" icon={<RotateCcw className="size-5" />} />
+      <div className="overflow-x-auto">
       <table className="table-base">
         <thead>
           <tr>
@@ -488,6 +491,7 @@ function RoundTwoCard({ depts }: { depts: DeptStat[] }) {
           </tr>
         </tbody>
       </table>
+      </div>
     </Card>
   )
 }
@@ -502,9 +506,7 @@ function TopCard({ title, rows }: { title: string; rows: { name: string; sub: st
         <ol className="divide-y divide-line">
           {rows.map((r, i) => (
             <li key={`${r.name}-${i}`} className="flex items-center gap-3 px-5 py-2.5">
-              <span className={cx('flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-bold', i < 3 ? 'bg-gold-soft text-gold-text' : 'bg-surface-2 text-muted')}>
-                {i + 1}
-              </span>
+              <span className={cx('w-7 shrink-0 text-center font-display text-title font-semibold tabular-nums', i < 3 ? 'text-gold-text' : 'text-muted')}>{i + 1}</span>
               <div className="min-w-0 flex-1">
                 <div className="truncate font-medium">{r.name}</div>
                 <div className="truncate text-xs text-muted">{r.sub}</div>
@@ -592,7 +594,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
           }
         />
         {failing.length === 0 ? (
-          <EmptyState icon={<GraduationCap className="size-6" />} title="لا يوجد طلبة راسبون أو مكملون" />
+          <EmptyState icon={<GraduationCap className="size-5" />} title="لا يوجد طلبة راسبون أو مكملون" />
         ) : (
           <div className="overflow-x-auto">
             <table className="table-base">
@@ -618,7 +620,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
                     </td>
                     <td className="text-xs whitespace-nowrap text-muted">{classTitle(f.cls)}</td>
                     <td className="text-center">
-                      <Badge tone={f.status === 'fail' ? 'danger' : f.status === 'carry' ? 'warning' : 'info'}>{STATUS_TEXT[f.status]}</Badge>
+                      <StatusMark tone={RESULT_MARK[f.status].tone} shape={RESULT_MARK[f.status].shape}>{STATUS_TEXT[f.status]}</StatusMark>
                     </td>
                     <td className="text-center font-semibold tabular-nums">{f.subjects.length}</td>
                     <td className="text-sm">{f.subjects.join('، ')}</td>
@@ -631,7 +633,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
         )}
       </Card>
 
-      <div className="grid gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <BandsChart bands={d.bands} title={`توزيع معدلات طلبة القسم`} />
         <TopCard title="أوائل القسم" rows={d.top.map((t) => ({ name: t.student.full_name, sub: classTitle(t.cls), average: t.average, label: t.label }))} />
       </div>
@@ -672,9 +674,9 @@ function SubjectsCard({ c, scope }: { c: ClassStat; scope: StatScope }) {
                     {x.subject.name}
                   </a>
                   {x.subject.status !== 'approved' && (
-                    <Badge tone="warning" className="ms-2">
+                    <StatusMark tone="warning" shape="triangle" className="ms-2">
                       غير معتمدة
-                    </Badge>
+                    </StatusMark>
                   )}
                 </td>
                 <td className="text-center tabular-nums text-muted">{x.subject.units ?? '—'}</td>

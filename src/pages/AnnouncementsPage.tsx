@@ -65,7 +65,7 @@ export function AnnouncementsPage() {
         <LoadingBlock />
       ) : list.length === 0 ? (
         <Card>
-          <EmptyState icon={<Megaphone className="size-6" />} title="لا توجد إعلانات حالياً">
+          <EmptyState icon={<Megaphone className="size-5" />} title="لا توجد إعلانات حالياً">
             {canPublish ? 'اكتب إعلاناً ليظهر للمستخدمين بشكل بارز في أعلى الصفحات وفي لوحة المتابعة.' : ''}
           </EmptyState>
         </Card>

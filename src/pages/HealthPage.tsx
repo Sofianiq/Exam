@@ -6,7 +6,7 @@ import { LEVEL_ORDER, runHealthCheck, type HealthLevel } from '../app/health'
 import { useGrades, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { errorText } from '../components/feedback'
-import { Badge, Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx } from '../components/ui'
+import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, buttonClass, StatusMark } from '../components/ui'
 import { backend } from '../data'
 import { SHIFT_LABEL, stageShort } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
@@ -112,7 +112,7 @@ export function HealthPage() {
               }
             />
             {report.issues.length === 0 ? (
-              <EmptyState icon={<CheckCircle2 className="size-6 text-success" />} title="لم تُكتشف أي مشكلة">
+              <EmptyState icon={<CheckCircle2 className="size-5 text-success" />} title="لم تُكتشف أي مشكلة">
                 البيانات المفحوصة سليمة: لا درجات ناقصة في القوائم المعتمدة، ولا أسماء أو أرقام جامعية مكررة.
               </EmptyState>
             ) : (
@@ -124,15 +124,13 @@ export function HealthPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <b className="text-sm text-ink">{i.title}</b>
-                        <Badge tone={LEVEL[i.level].tone}>{LEVEL[i.level].label}</Badge>
+                        <StatusMark tone={LEVEL[i.level].tone} shape={i.level === 'error' ? 'cross' : i.level === 'warning' ? 'triangle' : 'ring'}>{LEVEL[i.level].label}</StatusMark>
                         <span className="text-xs text-muted">{where(i)}</span>
                       </div>
                       <p className="mt-1 text-sm leading-relaxed text-muted">{i.detail}</p>
                     </div>
-                    <Link to={i.link} className="shrink-0">
-                      <Button size="sm" icon={<ArrowLeft className="size-4" />}>
-                        فتح
-                      </Button>
+                    <Link to={i.link} className={buttonClass('secondary', 'sm', 'shrink-0')}>
+                      <ArrowLeft /> فتح
                     </Link>
                   </li>
                 ))}

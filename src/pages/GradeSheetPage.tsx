@@ -28,7 +28,7 @@ import { GradeGrid } from '../components/grades/GradeGrid'
 import { Round2Grid } from '../components/grades/Round2Grid'
 import { SubjectPrint } from '../components/grades/SubjectPrint'
 import { useGradeEditor } from '../components/grades/useGradeEditor'
-import { Badge, Button, Callout, Card, Checkbox, Figures, Kbd, LoadingBlock, PageHeader, ProgressBar, Segmented, Shape, StatusBadge, StatusMark, cx } from '../components/ui'
+import { Button, Callout, Card, Checkbox, Figures, Kbd, LoadingBlock, PageHeader, ProgressBar, Segmented, Shape, StatusBadge, StatusMark, cx } from '../components/ui'
 import { backend } from '../data'
 import { bandCounts, sheetStats } from '../lib/calc'
 import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, yearLabel } from '../lib/format'
@@ -324,7 +324,7 @@ export function GradeSheetPage() {
                   <Link to={`/departments/${dept.id}`} className="hover:text-ink">
                     {dept.name}
                   </Link>
-                  <ChevronLeft className="size-3" />
+                  <ChevronLeft className="size-4" />
                   <Link to={`/class/${dept.id}/${subject.stage}/${subject.shift}?term=${subject.term}`} className="hover:text-ink">
                     {stageLabel(subject.stage)} — {SHIFT_LABEL[subject.shift]}
                   </Link>
@@ -334,7 +334,7 @@ export function GradeSheetPage() {
                   موادي
                 </Link>
               )}
-              <ChevronLeft className="size-3" />
+              <ChevronLeft className="size-4" />
               <span>{TERM_LABEL[subject.term]}</span>
             </>
           }
@@ -352,9 +352,9 @@ export function GradeSheetPage() {
             <>
               <StatusBadge status={subject.status} />
               {subject.status === 'approved' && r2Students.length > 0 && (
-                <Badge tone="gold">
+                <StatusMark tone="gold" shape="diamond">
                   الدور الثاني: {r2Students.length} طالب — <StatusInline status={subject.r2_status} />
-                </Badge>
+                </StatusMark>
               )}
               <Button size="sm" icon={<Printer className="size-4" />} onClick={() => {
                 void backend.logEvent('report.print', `طباعة — ${subject.name}`)
@@ -466,18 +466,18 @@ export function GradeSheetPage() {
         </Card>
 
         {roundStatus === 'returned' && roundNote && (
-          <Callout tone="warning" icon={<Undo2 className="size-4.5" />} title="القائمة معادة من اللجنة الامتحانية" className="mb-4">
+          <Callout tone="warning" icon={<Undo2 className="size-4" />} title="القائمة معادة من اللجنة الامتحانية" className="mb-4">
             {roundNote}
             {round === 1 && subject.reviewed_at && <span className="ms-2 text-xs opacity-75">({fmtDateTime(subject.reviewed_at)})</span>}
           </Callout>
         )}
         {block && block !== 'loading' && block !== 'ليست لديك صلاحية على درجات هذه المادة' && (
-          <Callout tone={roundStatus === 'approved' ? 'success' : 'info'} icon={<Lock className="size-4.5" />} className="mb-4" title="القائمة للعرض فقط">
+          <Callout tone={roundStatus === 'approved' ? 'success' : 'info'} icon={<Lock className="size-4" />} className="mb-4" title="القائمة للعرض فقط">
             {block}
           </Callout>
         )}
         {approvedEdit && !reason && (
-          <Callout tone="success" icon={<CheckCircle2 className="size-4.5" />} className="mb-4" title="هذه القائمة معتمدة">
+          <Callout tone="success" icon={<CheckCircle2 className="size-4" />} className="mb-4" title="هذه القائمة معتمدة">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>يمكنك بصلاحيتك تعديلها مع تسجيل السبب في سجل العمليات.</span>
               <Button size="sm" icon={<PencilLine className="size-4" />} onClick={() => void startApprovedEdit()}>
@@ -487,7 +487,7 @@ export function GradeSheetPage() {
           </Callout>
         )}
         {approvedEdit && reason && (
-          <Callout tone="gold" icon={<PencilLine className="size-4.5" />} className="mb-4">
+          <Callout tone="gold" icon={<PencilLine className="size-4" />} className="mb-4">
             وضع تعديل القائمة المعتمدة — السبب: <b>{reason}</b>
           </Callout>
         )}
@@ -515,12 +515,12 @@ export function GradeSheetPage() {
         </div>
 
         {students.length === 0 ? (
-          <Callout tone="warning" icon={<AlertTriangle className="size-4.5" />} title="لا يوجد طلبة في هذا الصف">
+          <Callout tone="warning" icon={<AlertTriangle className="size-4" />} title="لا يوجد طلبة في هذا الصف">
             يجب على مقرر القسم إضافة أسماء الطلبة أولاً من صفحة «قائمة الطلبة».
           </Callout>
         ) : round === 2 ? (
           r2Students.length === 0 ? (
-            <Callout tone="success" icon={<CheckCircle2 className="size-4.5" />} title="لا يوجد طلبة للدور الثاني">
+            <Callout tone="success" icon={<CheckCircle2 className="size-4" />} title="لا يوجد طلبة للدور الثاني">
               جميع الطلبة ناجحون في الدور الأول لهذه المادة.
             </Callout>
           ) : (

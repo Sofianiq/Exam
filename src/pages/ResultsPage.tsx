@@ -6,7 +6,7 @@ import { parseShift, useGrades, useStudents, useSubjects } from '../app/queries'
 import { buildStudentReport, overallGrade } from '../app/results'
 import { useSession } from '../app/session'
 import { ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
-import { Badge, Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx } from '../components/ui'
+import { Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, buttonClass, StatusMark, RESULT_MARK } from '../components/ui'
 import { backend } from '../data'
 import type { ResultStatus, StudentSummary } from '../lib/calc'
 import { fmtNum, fmtPct, yearLabel } from '../lib/format'
@@ -23,16 +23,6 @@ const MATCH: Record<Filter, ResultStatus[]> = {
   carry: ['carry'],
   fail: ['fail'],
   incomplete: ['incomplete', 'none', 'undecided'],
-}
-const STATUS_TONE: Record<ResultStatus, 'success' | 'warning' | 'danger' | 'neutral'> = {
-  pass: 'success',
-  pass_r2: 'success',
-  pass_carry: 'success',
-  carry: 'warning',
-  fail: 'danger',
-  incomplete: 'neutral',
-  none: 'neutral',
-  undecided: 'warning',
 }
 
 /** صفحة النتائج: نتائج طلبة كل قسم ومرحلة ودراسة، مع طباعة النتيجة الرسمية (نتيجتان في كل صفحة A4 أفقية) */
@@ -169,7 +159,11 @@ export function ResultsPage() {
               <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-faint" />
               <input className="field ps-9" placeholder="بحث باسم الطالب…" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
-            {!dept?.head_name && <Badge tone="warning">لم يُحدد اسم رئيس القسم (الإعدادات ← الأقسام)</Badge>}
+            {!dept?.head_name && (
+              <StatusMark tone="warning" shape="triangle">
+                لم يُحدد اسم رئيس القسم (الإعدادات ← الأقسام)
+              </StatusMark>
+            )}
           </div>
         </Card>
 
@@ -198,11 +192,11 @@ export function ResultsPage() {
           {loading ? (
             <LoadingBlock />
           ) : !dept ? (
-            <EmptyState icon={<Award className="size-6" />} title="اختر قسماً لعرض نتائجه" />
+            <EmptyState icon={<Award className="size-5" />} title="اختر قسماً لعرض نتائجه" />
           ) : rows.length === 0 ? (
-            <EmptyState icon={<Users className="size-6" />} title="لا يوجد طلبة في هذا الصف" />
+            <EmptyState icon={<Users className="size-5" />} title="لا يوجد طلبة في هذا الصف" />
           ) : subjects.length === 0 ? (
-            <EmptyState icon={<Award className="size-6" />} title="لا توجد مواد لهذا الصف في السنة الحالية" />
+            <EmptyState icon={<Award className="size-5" />} title="لا توجد مواد لهذا الصف في السنة الحالية" />
           ) : (
             <div className="overflow-x-auto">
               <table className="table-base">
@@ -255,22 +249,28 @@ export function ResultsPage() {
                             {r.student.full_name}
                           </Link>
                           {r.student.result_withheld && (
-                            <Badge tone="danger" className="ms-2" icon={<EyeOff className="size-3" />}>
+                            <StatusMark tone="danger" shape="cross" className="ms-2">
                               محجوبة
-                            </Badge>
+                            </StatusMark>
                           )}
                         </td>
                         <td className="text-center tabular-nums">{fmtNum(r.summary?.average) || '—'}</td>
                         <td className="text-center font-semibold text-primary-text">{overallGrade(r.summary) ?? '—'}</td>
                         <td className="text-center">
-                          {inactive ? <Badge tone="warning">{STUDENT_STATUS_LABEL[r.student.status]}</Badge> : <Badge tone={STATUS_TONE[r.status]}>{RESULT_SHORT[r.status]}</Badge>}
+                          {inactive ? (
+                            <StatusMark tone="warning" shape="triangle">
+                              {STUDENT_STATUS_LABEL[r.student.status]}
+                            </StatusMark>
+                          ) : (
+                            <StatusMark tone={RESULT_MARK[r.status].tone} shape={RESULT_MARK[r.status].shape}>
+                              {RESULT_SHORT[r.status]}
+                            </StatusMark>
+                          )}
                         </td>
                         <td className="max-w-80 text-sm text-danger">{failed.join('، ')}</td>
                         <td>
-                          <Link to={`/student/${r.student.id}`}>
-                            <Button size="sm" icon={<Eye className="size-4" />}>
-                              عرض
-                            </Button>
+                          <Link to={`/student/${r.student.id}`} className={buttonClass('secondary', 'sm')}>
+                            <Eye /> عرض
                           </Link>
                         </td>
                       </tr>

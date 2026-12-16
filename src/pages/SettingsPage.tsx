@@ -5,7 +5,7 @@ import { backupAgeDays, backupAgeText, backupDue } from '../app/backup'
 import { useSession } from '../app/session'
 import { useBackupDownload, useLastBackup } from '../app/useBackup'
 import { useConfirm, useToast } from '../components/feedback'
-import { Badge, Button, Callout, Card, CardHeader, Checkbox, Field, IconButton, Input, Modal, PageHeader, Select, cx } from '../components/ui'
+import { Button, Callout, Card, CardHeader, Checkbox, Field, IconButton, Input, Modal, PageHeader, Select, cx, StatusMark } from '../components/ui'
 import { backend, isDemo } from '../data'
 import type { DemoBackend } from '../data/demoBackend'
 import { fmtDateTime, yearLabel } from '../lib/format'
@@ -73,7 +73,7 @@ function GeneralSettings() {
     <Card>
       <CardHeader
         title="الإعدادات العامة وقواعد الاحتساب"
-        icon={<GraduationCap className="size-4.5" />}
+        icon={<GraduationCap className="size-4" />}
         actions={
           <Button variant="primary" size="sm" icon={<Save className="size-4" />} loading={busy} onClick={save}>
             حفظ الإعدادات
@@ -246,13 +246,13 @@ function YearsCard() {
 
   return (
     <Card>
-      <CardHeader title="السنوات الدراسية" icon={<CalendarRange className="size-4.5" />} subtitle="السنة الحالية هي التي تظهر افتراضياً لكل المستخدمين" />
+      <CardHeader title="السنوات الدراسية" icon={<CalendarRange className="size-4" />} subtitle="السنة الحالية هي التي تظهر افتراضياً لكل المستخدمين" />
       <ul className="divide-y divide-line">
         {s.years.map((y) => (
           <li key={y.id} className="flex items-center gap-3 px-5 py-2.5">
             <span className="flex-1 font-semibold tabular-nums">{yearLabel(y.label)}</span>
             {s.settings.current_year_id === y.id ? (
-              <Badge tone="success">السنة الحالية</Badge>
+              <StatusMark tone="success" shape="dot">السنة الحالية</StatusMark>
             ) : (
               <Button size="sm" variant="ghost" onClick={() => void setCurrent(y.id)}>
                 تعيين كحالية
@@ -283,7 +283,7 @@ function BackupCard() {
   const due = !lastQ.isLoading && backupDue(last?.at)
   return (
     <Card>
-      <CardHeader title="النسخ الاحتياطي" icon={<DatabaseBackup className="size-4.5" />} />
+      <CardHeader title="النسخ الاحتياطي" icon={<DatabaseBackup className="size-4" />} />
       <div className="space-y-4 p-5">
         <p className="text-sm text-muted">
           تنزيل نسخة كاملة من البيانات (الأقسام، الطلبة، المواد، الدرجات، الحسابات بدون كلمات المرور) بصيغة JSON للأرشفة. احتفظ بها في مكان آمن لأنها تحتوي بيانات الطلبة.
@@ -298,7 +298,7 @@ function BackupCard() {
         <Button variant="primary" loading={busy} icon={<DatabaseBackup className="size-4" />} onClick={() => void download()} data-backup-download>
           تنزيل نسخة احتياطية الآن
         </Button>
-        <Callout tone="info" icon={<ShieldCheck className="size-4.5" />}>
+        <Callout tone="info" icon={<ShieldCheck className="size-4" />}>
           يتضمن المشروع أيضاً نسخاً احتياطياً يومياً مشفراً لقاعدة البيانات عبر GitHub Actions (راجع دليل التشغيل).
         </Callout>
         {isDemo && (
@@ -367,7 +367,7 @@ function DepartmentsCard() {
     <Card>
       <CardHeader
         title="الأقسام العلمية"
-        icon={<Building2 className="size-4.5" />}
+        icon={<Building2 className="size-4" />}
         actions={
           <Button size="sm" icon={<Plus className="size-4" />} onClick={() => setEdit({ name: '', code: '', has_evening: false, stages: 4, sort: s.departments.length + 1 })}>
             إضافة قسم
@@ -394,10 +394,10 @@ function DepartmentsCard() {
                   {d.code}
                 </td>
                 <td>
-                  <div className="flex gap-1">
-                    <Badge tone="gold">صباحي</Badge>
-                    {d.has_evening && <Badge tone="info">مسائي</Badge>}
-                  </div>
+                  <span className="text-meta text-muted">
+                    صباحي
+                    {d.has_evening && ' · مسائي'}
+                  </span>
                 </td>
                 <td className="text-center tabular-nums">{d.stages}</td>
                 <td className="text-sm">{d.head_name || <span className="text-warning">غير محدد</span>}</td>

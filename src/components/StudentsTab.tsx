@@ -11,7 +11,7 @@ import { canManageDepartment, canSeeDepartment } from '../lib/perm'
 import type { ClassKey, Student, StudentStatus } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { PrintHeader, PrintSignatures } from './PrintParts'
-import { Badge, Button, Callout, Card, EmptyState, Field, IconButton, Input, LoadingBlock, Modal, Select, Textarea, cx } from './ui'
+import { Button, Callout, Card, EmptyState, Field, IconButton, Input, LoadingBlock, Modal, Select, Textarea, cx, StatusMark } from './ui'
 
 export function StudentsTab({ classKey }: { classKey: ClassKey }) {
   const printing = usePrinting()
@@ -91,7 +91,7 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
           <LoadingBlock />
         ) : list.length === 0 ? (
           <EmptyState
-            icon={<Users className="size-6" />}
+            icon={<Users className="size-5" />}
             title="لا يوجد طلبة في هذا الصف"
             action={
               manage && (
@@ -129,7 +129,9 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
                       )}
                     </td>
                     <td>
-                      <Badge tone={st.status === 'active' ? 'success' : st.status === 'withdrawn' ? 'danger' : 'warning'}>{STUDENT_STATUS_LABEL[st.status]}</Badge>
+                      <StatusMark tone={st.status === 'active' ? 'success' : st.status === 'withdrawn' ? 'danger' : 'warning'} shape={st.status === 'active' ? 'dot' : st.status === 'withdrawn' ? 'cross' : 'triangle'}>
+                        {STUDENT_STATUS_LABEL[st.status]}
+                      </StatusMark>
                     </td>
                     <td className="text-sm text-muted">{st.notes}</td>
                     {manage && (

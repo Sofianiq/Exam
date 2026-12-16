@@ -6,7 +6,7 @@ import { APPEAL_TONE, appealCounts, appealScopeText, filterAppeals, isOpenAppeal
 import { useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { errorText, useToast } from '../components/feedback'
-import { Badge, Button, Callout, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, Segmented, Select, StatCard, Textarea } from '../components/ui'
+import { Button, Callout, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, Segmented, Select, StatCard, Textarea, StatusMark, type ShapeKind } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime } from '../lib/format'
 import { APPEAL_STATUS_LABEL, SHIFT_LABEL, stageShort } from '../lib/labels'
@@ -18,6 +18,9 @@ import { NotFoundPage } from './NotFoundPage'
  * طلبات إعادة النظر في الدرجات التي يقدّمها الطلبة من بوابة الطالب.
  * اللجنة الامتحانية (ومن يرى كل الأقسام) تفتح باب التقديم وتغلقه وترد على الطلبات؛ رئيس القسم يطّلع على طلبات قسمه فقط.
  */
+
+/** شكل حالة الطلب مع لونها: جديد معيّن، قيد المراجعة نصف دائرة، مقبول دائرة، مرفوض × */
+const APPEAL_SHAPE: Record<AppealStatus, ShapeKind> = { pending: 'diamond', reviewing: 'half', accepted: 'dot', rejected: 'cross' }
 export function AppealsPage() {
   const s = useSession()
   const qc = useQueryClient()
@@ -99,7 +102,7 @@ export function AppealsPage() {
               </div>
             </div>
             {shown.length === 0 ? (
-              <EmptyState icon={<Inbox className="size-6" />} title={all.length ? 'لا توجد طلبات بهذا التصنيف' : 'لم يقدّم الطلبة أي طلب بعد'}>
+              <EmptyState icon={<Inbox className="size-5" />} title={all.length ? 'لا توجد طلبات بهذا التصنيف' : 'لم يقدّم الطلبة أي طلب بعد'}>
                 {!all.length && 'تظهر هنا الطلبات بعد فتح باب التقديم ونشر النتائج في بوابة الطالب.'}
               </EmptyState>
             ) : (
@@ -114,7 +117,7 @@ export function AppealsPage() {
                             <Link to={`/student/${a.student.id}`} className="font-semibold text-ink hover:text-primary-text hover:underline">
                               {a.student.full_name}
                             </Link>
-                            <Badge tone={APPEAL_TONE[a.status]}>{APPEAL_STATUS_LABEL[a.status]}</Badge>
+                            <StatusMark tone={APPEAL_TONE[a.status]} shape={APPEAL_SHAPE[a.status]}>{APPEAL_STATUS_LABEL[a.status]}</StatusMark>
                           </div>
                           <p className="mt-0.5 text-xs text-muted">
                             {s.deptById(a.student.department_id)?.name} — المرحلة {stageShort(a.student.stage)} — {SHIFT_LABEL[a.student.shift]} · قُدّم {fmtDateTime(a.created_at)}
@@ -123,7 +126,7 @@ export function AppealsPage() {
                         <div className="flex flex-wrap gap-2">
                           {link && (
                             <Link to={link} className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-primary-text hover:bg-primary-soft">
-                              <ExternalLink className="size-3.5" />
+                              <ExternalLink className="size-4" />
                               قائمة درجات المادة
                             </Link>
                           )}
@@ -208,7 +211,7 @@ function WindowCard({ canEdit }: { canEdit: boolean }) {
         title={
           <span className="flex items-center gap-2">
             باب التقديم في بوابة الطالب
-            {q.data && <Badge tone={open ? 'success' : 'neutral'}>{open ? 'مفتوح' : 'مغلق'}</Badge>}
+            {q.data && <StatusMark tone={open ? 'success' : 'neutral'} shape={open ? 'square' : 'ring'}>{open ? 'مفتوح' : 'مغلق'}</StatusMark>}
           </span>
         }
         subtitle={

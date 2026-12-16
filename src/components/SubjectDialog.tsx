@@ -279,8 +279,8 @@ export function SubjectDialog({
                 const on = form.teacher_ids.includes(p.id)
                 return (
                   <Fragment key={p.id}>
-                    {i === 0 && firstOther !== 0 && <div className="px-2.5 pt-1 pb-1.5 text-[0.7rem] font-semibold text-muted">تدريسيو القسم</div>}
-                    {i === firstOther && <div className="mt-1 border-t border-line px-2.5 pt-2 pb-1.5 text-[0.7rem] font-semibold text-muted">تدريسيون من أقسام أخرى</div>}
+                    {i === 0 && firstOther !== 0 && <div className="px-2.5 pt-1 pb-1.5 text-caption font-semibold text-muted">تدريسيو القسم</div>}
+                    {i === firstOther && <div className="mt-1 border-t border-line px-2.5 pt-2 pb-1.5 text-caption font-semibold text-muted">تدريسيون من أقسام أخرى</div>}
                     <label className={cx('flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm', on ? 'bg-primary-soft' : 'hover:bg-surface-2')}>
                       <input
                         type="checkbox"

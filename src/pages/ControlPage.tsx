@@ -3,7 +3,7 @@ import { Info, Lock, LockOpen, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
-import { Badge, Button, Callout, Card, CardHeader, PageHeader, Switch, cx } from '../components/ui'
+import { Button, Callout, Card, CardHeader, PageHeader, Switch, cx, StatusMark } from '../components/ui'
 import { backend } from '../data'
 import { canToggleEntry } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
@@ -44,14 +44,12 @@ export function ControlPage() {
     <div className="max-w-4xl">
       <PageHeader title="التحكم بإدخال الدرجات" subtitle="فتح وغلق إدخال الدرجات بضغطة زر — صلاحية مدير النظام والعميد ومعاون العميد" />
 
-      <Card className={cx('mb-6 overflow-hidden', open ? 'border-success/40' : 'border-danger/40')}>
-        <div className={cx('flex flex-col items-center gap-5 px-6 py-8 text-center sm:flex-row sm:text-start', open ? 'bg-success-soft' : 'bg-danger-soft')}>
-          <div className={cx('flex size-20 shrink-0 items-center justify-center rounded-full', open ? 'bg-success text-white' : 'bg-danger text-white')}>
-            {open ? <LockOpen className="size-9" /> : <Lock className="size-9" />}
-          </div>
+      <Card className={cx('mb-6 border-s-[3px]', open ? 'border-s-success' : 'border-s-danger')}>
+        <div className="flex flex-col items-start gap-5 px-6 py-6 sm:flex-row sm:items-center">
+          {open ? <LockOpen className="size-5 shrink-0 text-success" /> : <Lock className="size-5 shrink-0 text-danger" />}
           <div className="flex-1">
-            <div className={cx('text-2xl font-bold', open ? 'text-success' : 'text-danger')}>{open ? 'إدخال الدرجات مفتوح' : 'إدخال الدرجات مغلق'}</div>
-            <p className="mt-1 text-sm text-muted">
+            <div className={cx('font-display text-page font-semibold', open ? 'text-ink' : 'text-danger')}>{open ? 'إدخال الدرجات مفتوح' : 'إدخال الدرجات مغلق'}</div>
+            <p className="mt-1 text-body text-muted">
               {open ? 'التدريسيون ومقررو الأقسام يستطيعون إدخال الدرجات وتعديل القوائم غير المرسلة.' : 'جميع القوائم للعرض فقط لغير الإدارة العليا.'}
             </p>
           </div>
@@ -79,11 +77,11 @@ export function ControlPage() {
                   <div className="font-medium">قسم {d.name}</div>
                   <div className="mt-0.5 text-xs">
                     {effective ? (
-                      <Badge tone="success">مفتوح</Badge>
+                      <StatusMark tone="success" shape="square">مفتوح</StatusMark>
                     ) : !open ? (
-                      <Badge tone="danger">مغلق (الغلق العام مفعل)</Badge>
+                      <StatusMark tone="danger" shape="cross">مغلق (الغلق العام مفعل)</StatusMark>
                     ) : (
-                      <Badge tone="danger">مغلق لهذا القسم</Badge>
+                      <StatusMark tone="danger" shape="cross">مغلق لهذا القسم</StatusMark>
                     )}
                   </div>
                 </div>
@@ -94,7 +92,7 @@ export function ControlPage() {
         </ul>
       </Card>
 
-      <Callout tone="info" icon={<Info className="size-4.5" />} title="ماذا يحدث عند الغلق؟">
+      <Callout tone="info" icon={<Info className="size-4" />} title="ماذا يحدث عند الغلق؟">
         <ul className="mt-1 list-disc space-y-1 ps-5">
           <li>لا يستطيع التدريسيون ومقررو الأقسام إدخال أو تعديل أي درجة، ولا إرسال القوائم.</li>
           <li>يبقى بإمكان مدير النظام والعميد ومعاون العميد التعديل، وتُسجَّل كل التعديلات في سجل العمليات.</li>

@@ -127,10 +127,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
                 'bg-surface border-line text-ink',
               )}
             >
-              {t.kind === 'success' && <CheckCircle2 className="mt-0.5 size-4.5 shrink-0 text-success" />}
-              {t.kind === 'error' && <XCircle className="mt-0.5 size-4.5 shrink-0 text-danger" />}
-              {t.kind === 'info' && <Info className="mt-0.5 size-4.5 shrink-0 text-info" />}
-              {t.kind === 'warning' && <AlertTriangle className="mt-0.5 size-4.5 shrink-0 text-warning" />}
+              {t.kind === 'success' && <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" />}
+              {t.kind === 'error' && <XCircle className="mt-0.5 size-4 shrink-0 text-danger" />}
+              {t.kind === 'info' && <Info className="mt-0.5 size-4 shrink-0 text-info" />}
+              {t.kind === 'warning' && <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />}
               <span className="leading-6">{t.text}</span>
             </div>
           ))}

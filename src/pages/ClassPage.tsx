@@ -52,13 +52,13 @@ export function ClassPage() {
                   <Link to="/departments" className="hover:text-ink">
                     الأقسام
                   </Link>
-                  <ChevronLeft className="size-3" />
+                  <ChevronLeft className="size-4" />
                 </>
               )}
               <Link to={`/departments/${dept.id}`} className="hover:text-ink">
                 {dept.name}
               </Link>
-              <ChevronLeft className="size-3" />
+              <ChevronLeft className="size-4" />
               <span>{stageLabel(stage)}</span>
             </>
           }
