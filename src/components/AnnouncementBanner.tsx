@@ -1,10 +1,13 @@
-import { Megaphone, X } from 'lucide-react'
+import { X } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { isActive, useAnnouncements, useSeenAnnouncements, isForStaff } from '../app/announcements'
 import { useSession } from '../app/session'
-import { cx } from './ui'
+import { Shape, cx } from './ui'
 
-/** شريط بارز أعلى الصفحات لأحدث إعلان مهم أو عاجل لم يقرأه المستخدم */
+/**
+ * الشريط الوحيد أعلى الصفحات: أحدث إعلان مهم أو عاجل لم يقرأه المستخدم (المنطق كما كان).
+ * بقية الإعلانات في مركز الإشعارات؛ فلا يظهر أكثر من شريط واحد في الوقت نفسه.
+ */
 export function AnnouncementBanner() {
   const s = useSession()
   const loc = useLocation()
@@ -20,26 +23,25 @@ export function AnnouncementBanner() {
   if (!a) return null
   const urgent = a.level === 'urgent'
   return (
-    <div
-      role="status"
-      data-announcement-banner
-      className={cx(
-        'no-print border-b px-4 py-2.5 sm:px-6',
-        urgent ? 'border-danger/30 bg-danger text-white' : 'border-gold/40 bg-gradient-to-l from-[var(--gold)] to-[#c99a3c] text-white',
-      )}
-    >
-      <div className="mx-auto flex max-w-[1500px] items-center gap-3">
-        <Megaphone className="size-5 shrink-0" />
-        <div className="min-w-0 flex-1 text-sm">
-          <b className="me-2">{urgent ? 'إعلان عاجل:' : 'إعلان مهم:'}</b>
-          <span className="font-semibold">{a.title}</span>
-          {a.body && <span className="ms-2 hidden opacity-90 md:inline">— {a.body.length > 110 ? `${a.body.slice(0, 110)}…` : a.body}</span>}
+    <div role="status" data-announcement-banner className={cx('no-print border-b px-4 py-2 sm:px-6 lg:px-8', urgent ? 'border-danger/30 bg-danger-soft' : 'border-line bg-surface-2')}>
+      <div className="mx-auto flex max-w-[1500px] items-center gap-3 text-meta">
+        <span className={cx('flex shrink-0 items-center gap-1.5 font-semibold', urgent ? 'text-danger' : 'text-gold-text')}>
+          <Shape kind={urgent ? 'triangle' : 'diamond'} size={9} className={urgent ? 'text-danger' : 'text-gold'} />
+          {urgent ? 'إعلان عاجل:' : 'إعلان مهم:'}
+        </span>
+        <div className="min-w-0 flex-1 truncate">
+          <span className="font-medium text-ink">{a.title}</span>
+          {a.body && <span className="ms-2 hidden text-muted md:inline">— {a.body.length > 110 ? `${a.body.slice(0, 110)}…` : a.body}</span>}
         </div>
-        {unread.length > 1 && <span dir="ltr" title="إعلانات أخرى غير مقروءة" className="hidden rounded-full bg-white/25 px-2 py-0.5 text-xs font-bold sm:inline">+{unread.length - 1}</span>}
-        <Link to="/announcements" className="shrink-0 rounded-md bg-white/20 px-3 py-1 text-xs font-semibold hover:bg-white/30">
+        {unread.length > 1 && (
+          <span dir="ltr" title="إعلانات أخرى غير مقروءة" className="hidden shrink-0 text-caption text-muted tabular-nums sm:inline">
+            +{unread.length - 1}
+          </span>
+        )}
+        <Link to="/announcements" className="shrink-0 font-medium text-primary-text hover:underline">
           عرض
         </Link>
-        <button className="shrink-0 rounded-md p-1 hover:bg-white/20" aria-label="إخفاء الإعلان" onClick={() => markSeen([a.id])}>
+        <button className="shrink-0 rounded-md p-1 text-muted hover:bg-surface-3 hover:text-ink" aria-label="إخفاء الإعلان" onClick={() => markSeen([a.id])}>
           <X className="size-4" />
         </button>
       </div>

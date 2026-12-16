@@ -120,7 +120,7 @@ export function Skeleton({ className }: { className?: string }) {
 
 export function LoadingBlock({ label = 'جارٍ التحميل…' }: { label?: string }) {
   return (
-    <div role="status" aria-live="polite" className="px-5 py-10">
+    <div role="status" className="px-5 py-10">
       <div className="mx-auto flex max-w-md flex-col gap-3">
         <Skeleton className="w-3/4" />
         <Skeleton />
