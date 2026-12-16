@@ -240,20 +240,24 @@ describe('student result', () => {
     expect(s.status).toBe('carry')
     expect(s.statusText).toBe('مكمل في: المادة ب، المادة ج')
   })
-  it('marks راسب (not مكمل) even before round 2 when failing three subjects or more', () => {
+  it('before round 2 any number of failed subjects = مكمل (CLAUDE.md T8); three settled failures after round 2 = راسب', () => {
     const four = [...subs, { name: 'المادة د', units: 1 }]
     const s = summarizeStudent(four, [R(30), R(40), R(45), R(90)], settings, 'annual')
-    expect(s).toMatchObject({ status: 'fail', statusText: 'راسب', finalFailed: ['المادة أ', 'المادة ب', 'المادة ج'] })
-    expect(summarizeStudent(four, [R(30), R(40), R(45), R(90)], settings, 'term').status).toBe('fail')
+    expect(s).toMatchObject({ status: 'carry', finalFailed: ['المادة أ', 'المادة ب', 'المادة ج'] })
+    expect(summarizeStudent(four, [R(30), R(40), R(45), R(90)], settings, 'term').status).toBe('carry')
+    const settled = (t: number) => R(t, { needsR2: true, r2Complete: true, finalPassed: false })
+    expect(summarizeStudent(four, [settled(30), settled(40), settled(45), R(90)], settings, 'annual')).toMatchObject({ status: 'fail', statusText: 'راسب' })
+    // ثبت رسوبه في 3 مواد ومادة رابعة ما زالت بانتظار دورها الثاني: النتيجة لا تتغير
+    expect(summarizeStudent([...four, { name: 'هـ', units: 1 }], [settled(30), settled(40), settled(45), R(90), R(20)], settings, 'annual').status).toBe('fail')
     // الحد قابل للضبط من الإعدادات
-    expect(summarizeStudent(four, [R(30), R(40), R(45), R(90)], { ...settings, max_failed_subjects: 3 }).status).toBe('carry')
+    expect(summarizeStudent(four, [settled(30), settled(40), settled(45), R(90)], { ...settings, max_failed_subjects: 3 }).status).toBe('pass_carry')
   })
   it('does not count subjects postponed with an excuse as failures before round 2', () => {
     const four = [...subs, { name: 'المادة د', units: 1 }]
     const postponed = R(null, { needsR2: true, finalPassed: false, finalSpecial: 'postponed', special: 'postponed' })
     expect(summarizeStudent(four, [postponed, postponed, R(40), R(45)], settings, 'annual').status).toBe('carry')
     const absent = R(null, { needsR2: true, finalPassed: false, finalSpecial: 'absent', special: 'absent' })
-    expect(summarizeStudent(four, [absent, R(40), R(45), R(90)], settings, 'annual').status).toBe('fail')
+    expect(summarizeStudent(four, [absent, R(40), R(45), R(90)], settings, 'annual').status).toBe('carry')
   })
   it('re-evaluates the student after round 2 even if he was راسب after round 1', () => {
     const four = [...subs, { name: 'المادة د', units: 1 }]

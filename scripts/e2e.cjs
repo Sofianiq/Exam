@@ -575,12 +575,14 @@ async function main() {
   assert((await page.locator('[data-health="dup_name"]').count()) === healthBefore, 'duplicate cleared after the fix')
   log('data health check: read-only scan with severity, explanation and a link to fix (duplicate student detected and cleared)')
 
-  // الطلبة المحمّلون: طالب راسب في مادة بعد الدور الثاني وناجح في البقية
+  // الطلبة المحمّلون: طالب راسب في مادة بعد الدور الثاني وناجح في البقية (الفصلان معاً: النتيجة السنوية وحدها تحدد التحميل)
   const dbBefore = await page.evaluate(() => localStorage.getItem('exam.demo.db'))
   const loadName = await page.evaluate(() => {
     const db = JSON.parse(localStorage.getItem('exam.demo.db'))
     const y = db.settings.current_year_id
-    const cls = db.subjects.filter((x) => x.year_id === y && x.term === 1 && x.stage === 2 && x.shift === 'morning' && x.department_id === 'd-rad')
+    const cls = db.subjects
+      .filter((x) => x.year_id === y && x.stage === 2 && x.shift === 'morning' && x.department_id === 'd-rad')
+      .sort((a, b) => a.term - b.term)
     const st = db.students.find((x) => x.department_id === 'd-rad' && x.stage === 2 && x.shift === 'morning' && x.year_id === y && x.status === 'active')
     cls.forEach((sub, i) => {
       let g = db.grades.find((x) => x.subject_id === sub.id && x.student_id === st.id)

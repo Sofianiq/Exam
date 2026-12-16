@@ -35,7 +35,7 @@ export function buildClassResults(subjects: Subject[], students: Student[], grad
   const rows: StudentResultRow[] = students.map((st) => {
     const gs = subs.map((sub) => gmap.get(`${sub.id}|${st.id}`))
     const results = subs.map((sub, i) => computeRow(sub, gs[i], settings))
-    return { student: st, grades: gs, results, summary: summarizeStudent(meta, results, settings, scope), rank: null }
+    return { student: st, grades: gs, results, summary: summarizeStudent(meta, results, settings, scope, st.stage), rank: null }
   })
   const active = rows.filter((r) => r.student.status === 'active')
   // التسلسل للناجحين فقط (ناجح، ناجح بعد الدور الثاني، ناجح بالتحميل) كما في النظام السابق
@@ -108,6 +108,7 @@ export function buildStudentReport(subjects: Subject[], grades: Grade[], student
       list.map((x) => x.result),
       settings,
       scope,
+      subjects[0]?.stage,
     )
   const sections = ([1, 2] as Term[])
     .map((term) => {
@@ -177,6 +178,7 @@ export function buildVerifiedReport(v: VerifiedResult): { sections: VerifiedSect
       list.map((x) => x.result),
       v.settings,
       scope,
+      v.student.stage,
     )
   const sections = ([1, 2] as Term[])
     .map((term) => {

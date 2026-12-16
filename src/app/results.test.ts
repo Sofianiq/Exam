@@ -114,9 +114,13 @@ describe('result slip (labels only)', () => {
 
   it('marks راسب in the annual result when failing three subjects or more across both terms', () => {
     const four = [...subs, subject('d', 'حاسوب', 2, 2)]
-    // مادتان في الفصل الأول ومادة في الثاني: كل فصل وحده «مكمل»، والنتيجة السنوية (مجموع الفصلين) «راسب»
-    const r = buildStudentReport(four, [grade('a', 10, 20), grade('b', 10, 20), grade('c', 10, 30), grade('d', 25, 50)], 'st', settings)
-    expect(r.sections.map((s) => s.summary.status)).toEqual(['carry', 'carry'])
+    // قبل الدور الثاني: «مكمل» مهما كان عدد المواد (CLAUDE.md T8)
+    const before = buildStudentReport(four, [grade('a', 10, 20), grade('b', 10, 20), grade('c', 10, 30), grade('d', 25, 50)], 'st', settings)
+    expect(before.annual.status).toBe('carry')
+    // بعد الدور الثاني: مادتان في الفصل الأول ومادة في الثاني ← كل فصل وحده «ناجح بالتحميل»، والنتيجة السنوية (مجموع الفصلين) «راسب»
+    const r2 = { r2_final_theory: 20 }
+    const r = buildStudentReport(four, [grade('a', 10, 20, r2), grade('b', 10, 20, r2), grade('c', 10, 30, r2), grade('d', 25, 50)], 'st', settings)
+    expect(r.sections.map((s) => s.summary.status)).toEqual(['pass_carry', 'pass_carry'])
     expect(r.annual).toMatchObject({ status: 'fail', statusText: 'راسب', finalFailed: ['تشريح', 'فسلجة', 'كيمياء'] })
     const m = slipModel(student, r, 0)
     expect(m).toMatchObject({ status: 'fail', statusText: 'راسب', failedTitle: 'المواد الراسب فيها', failed: ['تشريح', 'فسلجة', 'كيمياء'] })

@@ -47,13 +47,11 @@ describe('carried students', () => {
     ])
   })
 
-  it('uses the completed term while the year is not complete yet', () => {
+  it('does not use a single term to list a student as carried (CLAUDE.md section 4)', () => {
+    // الفصل الثاني لم يُرصد بعد: النتيجة السنوية غير مكتملة فلا يُدرج أحد
     const onlyFirst = grades.filter((x) => x.subject_id === 'a' || x.subject_id === 'b')
-    const r = buildCarriedReport(subs, studs, onlyFirst, settings)
-    // جعفر: في الفصل الأول وحده مادتان فقط = محمّل بهما (يصبح راسباً حين يضيف الفصل الثاني مادة ثالثة)
-    expect(r.students.map((c) => [c.student.full_name, c.basis, c.subjects.map((x) => x.subject.name)])).toEqual([
-      ['أحمد', 1, ['مادة a']],
-      ['جعفر', 1, ['مادة a', 'مادة b']],
-    ])
+    expect(buildCarriedReport(subs, studs, onlyFirst, settings).students).toEqual([])
+    // صف ليست له إلا مواد فصل واحد: لا نتيجة سنوية بعد
+    expect(buildCarriedReport(subs.slice(0, 2), studs, grades, settings).students).toEqual([])
   })
 })

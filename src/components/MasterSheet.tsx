@@ -208,7 +208,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
                 size="sm"
                 value={show}
                 onChange={setShow}
-                options={(['all', 'pass', 'pass_carry', 'carry', 'fail', 'incomplete'] as MsShow[])
+                options={(['all', 'pass', 'pass_carry', 'carry', 'fail', 'undecided', 'incomplete'] as MsShow[])
                   .filter((f) => f === 'all' || f === show || countOf(f) > 0)
                   .map((f) => ({ value: f, label: `${MS_SHOW_LABEL[f]} (${f === 'all' ? rows.length : countOf(f)})` }))}
               />
@@ -232,6 +232,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
               {countOf('pass_carry') > 0 && <Kpi label="منهم ناجحون بالتحميل" value={`${countOf('pass_carry')} طالب`} tone="text-success" />}
               <Kpi label="مكملون (دور ثانٍ)" value={`${carry} طالب`} tone="text-warning" />
               <Kpi label="راسبون" value={`${failCount} طالب`} tone="text-danger" />
+              {countOf('undecided') > 0 && <Kpi label="بانتظار قرار اللجنة (مرحلة رابعة: لا تحميل)" value={`${countOf('undecided')} طالب`} tone="text-warning" />}
               {countOf('incomplete') > 0 && <Kpi label="نتيجتهم غير مكتملة" value={`${countOf('incomplete')} طالب`} />}
               <Kpi label="أعلى معدل" value={top[0] ? fmtNum(top[0].summary.average) : '—'} />
               <Kpi label="مجموع وحدات الفصل" value={`${totalUnits}`} />

@@ -2,8 +2,8 @@ import type { Grade, Settings, Student, Subject, Term } from '../lib/types'
 import { buildClassResults } from './results'
 
 /**
- * الطلبة المحمّلون: الطالب «ناجح بالتحميل» ومواده المحمّلة (الراسب فيها بعد الدور الثاني) مع فصل كل مادة.
- * تُعتمد النتيجة السنوية حين تكتمل؛ وقبل اكتمالها (الفصل الثاني لم يُرصد بعد) تُعتمد نتيجة الفصل المكتمل.
+ * الطلبة المحمّلون: الطالب «ناجح بالتحميل» ومواده المحمّلة (غير المجتازة بعد الدور الثاني) مع فصل كل مادة.
+ * تُعتمد النتيجة السنوية (الفصلان معاً) فقط: نتيجة الفصل الواحد لا تحدد حالة الطالب في القوائم (CLAUDE.md القسم 4).
  */
 
 export interface CarriedSubject {
@@ -44,32 +44,17 @@ export function buildCarriedReport(subjects: Subject[], students: Student[], gra
     const list = studentsByClass.get(k)
     if (!list?.length) continue
     const classGrades = subs.flatMap((s) => gradesBySubject.get(s.id) ?? [])
+    // لا نتيجة سنوية قبل وجود مواد الفصلين معاً
+    if (!subs.some((s) => s.term === 1) || !subs.some((s) => s.term === 2)) continue
     const annual = buildClassResults(subs, list, classGrades, settings)
-    const terms = ([1, 2] as Term[]).map((t) => ({ t, res: buildClassResults(subs.filter((s) => s.term === t), list, classGrades, settings) }))
-    annual.rows.forEach((row) => {
+    annual.rows.forEach((row, i) => {
       const pick = (res: typeof annual, i: number) =>
         res.subjects.flatMap((subject, j) => {
           const r = res.rows[i].results[j]
           if (!(r.complete || r.overridden) || r.finalPassed !== false) return []
           return [{ subject, term: subject.term, final: r.finalTotal, special: r.finalSpecial ? r.finalSpecial : null }]
         })
-      const i = annual.rows.indexOf(row)
-      if (row.summary.status === 'pass_carry') {
-        const present = [...new Set(subs.map((s) => s.term))]
-        out.push({ student: row.student, subjects: pick(annual, i), basis: present.length > 1 ? 'annual' : present[0], average: row.summary.average })
-        return
-      }
-      // السنة غير مكتملة بعد: نتيجة الفصل المكتمل «ناجح بالتحميل»
-      if (row.summary.status === 'incomplete' || row.summary.status === 'none') {
-        const carried = terms.filter(({ res }) => res.subjects.length && res.rows[i].summary.status === 'pass_carry')
-        if (carried.length)
-          out.push({
-            student: row.student,
-            subjects: carried.flatMap(({ res }) => pick(res, i)),
-            basis: carried.length === 1 ? carried[0].t : 'annual',
-            average: carried[carried.length - 1].res.rows[i].summary.average,
-          })
-      }
+      if (row.summary.status === 'pass_carry') out.push({ student: row.student, subjects: pick(annual, i), basis: 'annual', average: row.summary.average })
     })
   }
   out.sort(
