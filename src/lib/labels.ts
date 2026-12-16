@@ -1,3 +1,4 @@
+import type { ResultStatus } from './calc'
 import type { AppealStatus, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from './types'
 
 export const ROLE_LABEL: Record<Role, string> = {
@@ -90,3 +91,15 @@ export const APPEAL_STATUS_LABEL: Record<AppealStatus, string> = {
 }
 
 export const TITLES = ['أ.د.', 'أ.م.د.', 'م.د.', 'م.م.', 'م.', 'د.', 'أ.']
+
+/** التسمية المختصرة لنتيجة الطالب في القوائم (نُقلت حرفياً من صفحة النتائج لتُستعمل في أكثر من مكان) */
+export const RESULT_SHORT: Record<ResultStatus, string> = {
+  pass: 'ناجح',
+  pass_r2: 'ناجح (د2)',
+  pass_carry: 'ناجح بالتحميل',
+  carry: 'مكمل',
+  fail: 'راسب',
+  incomplete: 'غير مكتملة',
+  none: 'لم تُرصد',
+  undecided: 'بانتظار قرار اللجنة',
+}

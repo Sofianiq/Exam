@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<title>لوحة الاتجاه</title>
+<script src="directions.js"></script>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; background: #F3F3F0; color: #17191A; font: 400 15px/1.7 var(--ui), system-ui, sans-serif; }
+.board { width: 1680px; padding: 48px 56px 56px; }
+.over { font-size: 13px; color: #5C6260; }
+h1 { margin: 4px 0 0; font: 600 72px/1.15 var(--display), serif; }
+.latin { font-size: 15px; color: #5C6260; direction: ltr; text-align: right; }
+.idea { max-width: 1060px; margin-top: 14px; font-size: 17px; line-height: 1.9; }
+h2 { margin: 40px 0 14px; padding-top: 12px; border-top: 2px solid #17191A; font-size: 20px; font-weight: 600; display: flex; gap: 14px; align-items: baseline; }
+h2 small { font-size: 13px; font-weight: 400; color: #5C6260; }
+.modes { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.mode h3 { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
+.sw { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px 8px; }
+.sw div { font-size: 12px; line-height: 1.4; }
+.sw i { display: block; height: 44px; border: 1px solid rgba(0, 0, 0, 0.14); margin-bottom: 5px; }
+.sw b { display: block; font-weight: 500; }
+.sw code { display: block; text-align: right; font: 400 12px/1.4 'IBM Plex Mono', monospace; color: #5C6260; }
+table.cr { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12.5px; }
+.cr td { padding: 4px 6px; border-bottom: 1px solid #DDDDD8; }
+.cr td.r { font: 500 12.5px/1.4 'IBM Plex Mono', monospace; text-align: left; direction: ltr; white-space: nowrap; }
+.cr .chip { display: inline-block; padding: 1px 8px; border-radius: 4px; font-weight: 500; }
+.fonts { display: grid; gap: 4px; }
+.font { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 24px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid #DDDDD8; }
+.font b { display: block; font-weight: 600; font-size: 16px; }
+.font small { display: block; font-size: 13px; color: #5C6260; }
+.font .sample { font-size: 40px; line-height: 1.35; }
+.weights { display: flex; gap: 28px; margin-top: 4px; font-size: 20px; }
+.weights span small { display: inline; font: 400 12px 'IBM Plex Mono', monospace; color: #5C6260; margin-inline-start: 6px; }
+.payload { margin-top: 10px; font-size: 13.5px; color: #3E4442; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: start; }
+figure { margin: 0; }
+figure img { display: block; width: 100%; border: 1px solid #CFCFC9; background: #fff; }
+figcaption { font-size: 13px; color: #3E4442; margin-top: 6px; }
+.phones { display: grid; grid-template-columns: 210px 210px minmax(0, 1fr); gap: 24px; align-items: start; }
+.notes { font-size: 14px; line-height: 1.9; }
+.notes ul { margin: 0; padding-inline-start: 18px; }
+.foot { margin-top: 36px; font-size: 12.5px; color: #5C6260; }
+</style>
+</head>
+<body>
+<div class="board" id="b"></div>
+<script>
+const q = new URLSearchParams(location.search)
+const key = q.get('key')
+const img = q.get('img')
+const d = window.DIRECTIONS[key]
+const keys = Object.keys(window.DIRECTIONS)
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+document.body.style.setProperty('--display', `'${d.fonts[0].family}'`)
+document.body.style.setProperty('--ui', `'${(d.fonts.find((f) => /الواجهة/.test(f.role)) || d.fonts[0]).family}'`)
+
+// تباين WCAG 2.1
+const lum = (hex) => {
+  const c = hex.replace('#', '').match(/../g).map((x) => parseInt(x, 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05) }
+const PAIRS = [
+  ['ink', 'paper', 'الحبر على الخلفية'], ['ink2', 'paper', 'حبر ثانٍ على الخلفية'], ['ink3', 'paper', 'حبر ثالث على الخلفية'], ['ink3', 'surface', 'حبر ثالث على السطح'],
+  ['primary', 'surface', 'الأساسي نصاً'], ['onPrimary', 'primary', 'نص الزر الأساسي'], ['approved', 'surface', 'معتمدة'], ['submitted', 'surface', 'بانتظار التدقيق'],
+  ['returned', 'surface', 'معادة'], ['fail', 'surface', 'راسب / ضعيف'], ['pending', 'surface', 'بانتظار القرار'], ['goldInk', 'surface', 'الذهبي نصاً'],
+]
+function mode(name, t) {
+  const sw = d.swatches.map(([k, l]) => `<div><i style="background:${t[k]}"></i><b>${esc(l)}</b><code dir="ltr">${t[k]}</code></div>`).join('')
+  const rows = []
+  for (let i = 0; i < PAIRS.length; i += 2) {
+    rows.push('<tr>' + PAIRS.slice(i, i + 2).map(([f, b, l]) => { const r = ratio(t[f], t[b]); return `<td><span class="chip" style="background:${t[b]};color:${t[f]}">${esc(l)}</span></td><td class="r">${r.toFixed(2)} ${r >= 4.5 ? 'AA' : r >= 3 ? 'AA كبير' : '✗'}</td>` }).join('') + '</tr>')
+  }
+  return `<div class="mode"><h3>${name}</h3><div class="sw">${sw}</div><table class="cr">${rows.join('')}</table></div>`
+}
+// الأرقام مع % داخل نص عربي تُعزل يساراً لتظهر 51.3% لا %51.3
+const ltrNums = (s) => (/[\u0600-\u06FF]/.test(s) ? esc(s).replace(/\d[\d.,]*%?/g, (m) => `<span dir="ltr">${m}</span>`) : `<span dir="ltr">${esc(s)}</span>`)
+const fonts = d.fonts
+  .map((f) => {
+    const ws = f.weights.split('·').map((w) => w.trim())
+    return `<div class="font"><div><b>${esc(f.family)}</b><small>${esc(f.role)}</small><small>الأوزان: ${esc(f.weights)}</small></div><div><div class="sample" style="font-family:'${f.family}';font-weight:${ws[ws.length - 1]}">${ltrNums(f.sample)}</div><div class="weights" style="font-family:'${f.family}'">${ws.map((w) => `<span style="font-weight:${w}">لجنة 0123456789<small>${w}</small></span>`).join('')}</div></div></div>`
+  })
+  .join('')
+const fig = (file, cap) => `<figure><img src="file://${img}/${key}/${file}.png"><figcaption>${cap}</figcaption></figure>`
+document.getElementById('b').innerHTML = `
+  <div class="over">المرحلة 1 — اتجاه تصميمي ${keys.indexOf(key) + 1} من ${keys.length} · نماذج ثابتة بالبيانات التجريبية الحقيقية (لا أرقام مختلقة)</div>
+  <h1>${esc(d.name)}</h1><div class="latin">${esc(d.latin)}</div>
+  <p class="idea">${esc(d.idea)}</p>
+  <h2>الألوان<small>القيم الفعلية · نسب التباين محسوبة وفق WCAG 2.1 (AA للنص العادي ≥ 4.5)</small></h2>
+  <div class="modes">${mode('الوضع الفاتح', d.light)}${mode('الوضع الداكن', d.dark)}</div>
+  <h2>الخطوط<small>من حزم ‎@fontsource (ترخيص OFL-1.1) تُضمَّن محلياً للعمل دون اتصال</small></h2>
+  <div class="fonts">${fonts}</div>
+  <div class="payload">${esc(q.get('payload') || '')}</div>
+  <h2>الوضع الفاتح<small>الدخول · لوحة المتابعة (العميد) · جدول الدرجات (التدريسي)</small></h2>
+  <div class="grid3">${fig('login-light', 'شاشة الدخول')}${fig('dashboard-light', 'لوحة المتابعة')}${fig('grades-light', 'جدول إدخال الدرجات')}</div>
+  <h2>الوضع الداكن</h2>
+  <div class="grid3">${fig('login-dark', 'شاشة الدخول')}${fig('dashboard-dark', 'لوحة المتابعة')}${fig('grades-dark', 'جدول إدخال الدرجات')}</div>
+  <h2>الهاتف<small>عرض 390px</small></h2>
+  <div class="phones">${fig('dashboard-light-phone', 'لوحة المتابعة')}${fig('grades-light-phone', 'جدول الدرجات')}
+    <div class="notes"><ul><li>لا تمرير أفقي للصفحة؛ الجدول وحده يتمرر وعمود الاسم ثابت.</li><li>أهداف اللمس 44–48px في الأزرار والخلايا.</li><li>شريط إجراء ثابت أسفل جدول الدرجات (حالة الحفظ + الإرسال).</li><li>السنة الدراسية والإشعارات وحالة الإدخال ووسم «وضع تجريبي» تبقى ظاهرة أعلى الشاشة.</li></ul></div></div>
+  <div class="foot">المصدر: docs/redesign/mockups/${key}.html — تُعاد بالأمر node scripts/visual/render_mockups.cjs · إعداد وتطوير: م.م سفيان محمد</div>`
+</script>
+</body>
+</html>

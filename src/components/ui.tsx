@@ -12,19 +12,30 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { STATUS_LABEL } from '../lib/labels'
+import type { ResultStatus } from '../lib/calc'
 import type { SubjectStatus } from '../lib/types'
+
+/*
+ * مكوّنات واجهة «السجلّ» — المرجع: docs/design-system.md وصفحة /#/design.
+ * القواعد: مقاسات الخط من السلم السبعي (caption…display)، والأوزان 400/500/600،
+ * والزوايا 4–8px، والأيقونات 16 أو 20 بسُمك 1.5، والحركة 120–200ms، والحالة شكلٌ مع لون لا لونٌ وحده.
+ * الواجهة البرمجية لكل مكوّن كما كانت، فلا تتغير أي صفحة تستعملها في سلوكها.
+ */
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ')
 
+/* ---------- الأزرار ---------- */
+
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-soft' | 'gold' | 'success'
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-primary text-on-primary hover:bg-primary-hover shadow-sm',
-  secondary: 'bg-surface border border-line-strong text-ink hover:bg-surface-2',
+  primary: 'bg-primary text-on-primary hover:bg-primary-hover',
+  secondary: 'border border-line-strong bg-surface text-ink hover:bg-surface-2',
   ghost: 'text-muted hover:bg-surface-2 hover:text-ink',
-  danger: 'bg-danger text-white hover:opacity-90 shadow-sm',
+  danger: 'bg-danger text-on-danger hover:opacity-90',
   'danger-soft': 'text-danger hover:bg-danger-soft',
-  gold: 'bg-gold text-white hover:opacity-90 shadow-sm',
-  success: 'bg-success text-white hover:opacity-90 shadow-sm',
+  // الذهبي خيطٌ لا خلفيةٌ لنص أبيض (تباين الأبيض على الذهبي 3.2:1 فقط)
+  gold: 'border border-gold bg-surface text-gold-text hover:bg-gold-soft',
+  success: 'bg-success text-on-success hover:opacity-90',
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -44,17 +55,18 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       className={cx(
-        'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition whitespace-nowrap select-none',
-        'disabled:opacity-50 disabled:cursor-not-allowed',
-        size === 'sm' && 'h-8 px-3 text-xs',
-        size === 'md' && 'h-10 px-4 text-sm',
-        size === 'lg' && 'h-11 px-5 text-base',
+        'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium',
+        'transition-colors duration-[120ms] ease-out-quick [&_svg]:size-4 [&_svg]:shrink-0',
+        'disabled:cursor-not-allowed disabled:opacity-50',
+        size === 'sm' && 'h-8 px-3 text-meta',
+        size === 'md' && 'h-10 px-4 text-body',
+        size === 'lg' && 'h-11 px-5 text-lead',
         VARIANTS[variant],
         className,
       )}
       {...rest}
     >
-      {loading ? <Loader2 className="size-4 animate-spin" /> : icon}
+      {loading ? <Loader2 className="animate-spin" /> : icon}
       {children}
     </button>
   )
@@ -72,7 +84,8 @@ export function IconButton({
       title={label}
       aria-label={label}
       className={cx(
-        'inline-flex size-9 items-center justify-center rounded-lg text-muted transition hover:bg-surface-2 hover:text-ink disabled:opacity-40',
+        'inline-flex size-9 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick',
+        'hover:bg-surface-2 hover:text-ink disabled:opacity-40 [&_svg]:size-5',
         className,
       )}
       {...rest}
@@ -82,18 +95,43 @@ export function IconButton({
   )
 }
 
+/** مفتاح لوحة المفاتيح كما يُكتب في التلميحات ودليل الاختصارات */
+export function Kbd({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <kbd
+      dir="ltr"
+      className={cx('inline-flex min-w-6 items-center justify-center rounded-sm border border-line border-b-2 bg-surface px-1.5 font-code text-caption text-muted', className)}
+    >
+      {children}
+    </kbd>
+  )
+}
+
+/* ---------- التحميل ---------- */
+
 export function Spinner({ className }: { className?: string }) {
   return <Loader2 className={cx('size-5 animate-spin text-primary', className)} />
 }
 
+/** سطر هيكلي يحجز مكان المحتوى أثناء التحميل */
+export function Skeleton({ className }: { className?: string }) {
+  return <span aria-hidden="true" className={cx('block h-3 animate-pulse rounded-sm bg-surface-3', className)} />
+}
+
 export function LoadingBlock({ label = 'جارٍ التحميل…' }: { label?: string }) {
   return (
-    <div className="flex items-center justify-center gap-3 py-16 text-muted">
-      <Spinner />
-      <span className="text-sm">{label}</span>
+    <div role="status" aria-live="polite" className="px-5 py-10">
+      <div className="mx-auto flex max-w-md flex-col gap-3">
+        <Skeleton className="w-3/4" />
+        <Skeleton />
+        <Skeleton className="w-1/2" />
+      </div>
+      <p className="mt-5 text-center text-meta text-muted">{label}</p>
     </div>
   )
 }
+
+/* ---------- البطاقات والعناوين ---------- */
 
 export function Card({ className, children, ...rest }: { className?: string; children: ReactNode } & React.HTMLAttributes<HTMLDivElement>) {
   return (
@@ -105,12 +143,12 @@ export function Card({ className, children, ...rest }: { className?: string; chi
 
 export function CardHeader({ title, subtitle, actions, icon }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; icon?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-      <div className="flex items-center gap-2.5 min-w-0">
-        {icon && <span className="text-primary-text">{icon}</span>}
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
+      <div className="flex min-w-0 items-center gap-2">
+        {icon && <span className="text-faint [&_svg]:size-4">{icon}</span>}
         <div className="min-w-0">
-          <h3 className="font-semibold text-ink truncate">{title}</h3>
-          {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
+          <h3 className="truncate text-lead font-semibold text-ink">{title}</h3>
+          {subtitle && <p className="mt-0.5 text-meta text-muted">{subtitle}</p>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -122,16 +160,46 @@ export function PageHeader({ title, subtitle, actions, crumbs }: { title: ReactN
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        {crumbs && <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">{crumbs}</div>}
-        <h1 className="text-xl font-bold text-ink sm:text-2xl">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+        {crumbs && <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-meta text-muted print:text-xs">{crumbs}</div>}
+        {/* العنوان بخط Markazi على الشاشة؛ وفي الطباعة كما كان */}
+        <h1 className="font-display text-page font-semibold text-ink print:font-sans print:text-2xl print:font-bold">{title}</h1>
+        {subtitle && <p className="mt-1 text-body text-muted print:text-sm">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2 no-print">{actions}</div>}
+      {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }
 
-type Tone = 'neutral' | 'primary' | 'gold' | 'danger' | 'warning' | 'success' | 'info'
+/* ---------- الحالة: شكلٌ مع لون ---------- */
+
+export type ShapeKind = 'dot' | 'half' | 'triangle' | 'ring' | 'diamond' | 'square' | 'dashed' | 'cross'
+
+/** شكل الحالة (16 أو أصغر): يميّز الحالة لمن لا يميّز الألوان */
+export function Shape({ kind, size = 10, className }: { kind: ShapeKind; size?: number; className?: string }) {
+  const h = size / 2
+  const body = {
+    dot: <circle cx={h} cy={h} r={h - 0.5} fill="currentColor" />,
+    half: (
+      <>
+        <circle cx={h} cy={h} r={h - 0.9} fill="none" stroke="currentColor" strokeWidth="1.4" />
+        <path d={`M${h} 0.5 A${h - 0.5} ${h - 0.5} 0 0 0 ${h} ${size - 0.5} Z`} fill="currentColor" />
+      </>
+    ),
+    triangle: <path d={`M${h} 0.8 L${size - 0.5} ${size - 0.8} L0.5 ${size - 0.8} Z`} fill="currentColor" />,
+    ring: <circle cx={h} cy={h} r={h - 1} fill="none" stroke="currentColor" strokeWidth="1.5" />,
+    diamond: <path d={`M${h} 0.5 L${size - 0.5} ${h} L${h} ${size - 0.5} L0.5 ${h} Z`} fill="currentColor" />,
+    square: <rect x="1" y="1" width={size - 2} height={size - 2} fill="currentColor" />,
+    dashed: <circle cx={h} cy={h} r={h - 1} fill="none" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 1.6" />,
+    cross: <path d={`M1.2 1.2 L${size - 1.2} ${size - 1.2} M${size - 1.2} 1.2 L1.2 ${size - 1.2}`} stroke="currentColor" strokeWidth="2" strokeLinecap="round" />,
+  }[kind]
+  return (
+    <svg aria-hidden="true" width={size} height={size} viewBox={`0 0 ${size} ${size}`} className={cx('shrink-0', className)}>
+      {body}
+    </svg>
+  )
+}
+
+export type Tone = 'neutral' | 'primary' | 'gold' | 'danger' | 'warning' | 'success' | 'info' | 'pending'
 const TONES: Record<Tone, string> = {
   neutral: 'bg-surface-3 text-muted',
   primary: 'bg-primary-soft text-primary-text',
@@ -140,12 +208,51 @@ const TONES: Record<Tone, string> = {
   warning: 'bg-warning-soft text-warning',
   success: 'bg-success-soft text-success',
   info: 'bg-info-soft text-info',
+  pending: 'bg-pending-soft text-pending',
+}
+/** لون النص وحده لكل نبرة (لأشكال الحالة وخطوط البداية) */
+export const TONE_INK: Record<Tone, string> = {
+  neutral: 'text-draft',
+  primary: 'text-primary-text',
+  gold: 'text-gold',
+  danger: 'text-danger',
+  warning: 'text-warning',
+  success: 'text-success',
+  info: 'text-info',
+  pending: 'text-pending',
+}
+/** لون خط البداية وحده (لا الإطار كله) */
+const RULE_START: Record<Tone, string> = {
+  neutral: 'border-s-line-strong',
+  primary: 'border-s-primary',
+  gold: 'border-s-gold',
+  danger: 'border-s-danger',
+  warning: 'border-s-warning',
+  success: 'border-s-success',
+  info: 'border-s-info',
+  pending: 'border-s-pending',
 }
 
 export function Badge({ tone = 'neutral', children, className, icon }: { tone?: Tone; children: ReactNode; className?: string; icon?: ReactNode }) {
   return (
-    <span className={cx('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium whitespace-nowrap', TONES[tone], className)}>
+    <span
+      className={cx(
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium [&_svg]:size-4',
+        TONES[tone],
+        className,
+      )}
+    >
       {icon}
+      {children}
+    </span>
+  )
+}
+
+/** وسم حالة: شكل ملوّن + نص بالحبر، داخل إطار رفيع */
+export function StatusMark({ tone, shape, children, className }: { tone: Tone; shape: ShapeKind; children: ReactNode; className?: string }) {
+  return (
+    <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm border border-line bg-surface px-2 py-0.5 text-caption font-medium text-ink', className)}>
+      <Shape kind={shape} size={9} className={TONE_INK[tone]} />
       {children}
     </span>
   )
@@ -157,51 +264,80 @@ export const STATUS_TONE: Record<SubjectStatus, Tone> = {
   returned: 'warning',
   approved: 'success',
 }
+export const STATUS_SHAPE: Record<SubjectStatus, ShapeKind> = {
+  draft: 'ring',
+  submitted: 'half',
+  returned: 'triangle',
+  approved: 'dot',
+}
+
+/**
+ * مفردات نتيجة الطالب (عرضٌ فقط، والتسميات من labels.ts): ناجح دائرة ممتلئة، ناجح بالتحميل نصف دائرة،
+ * مكمل مثلث، راسب علامة ×، بانتظار قرار اللجنة معيّن، غير مكتملة حلقة متقطعة، لم تُرصد حلقة.
+ */
+export const RESULT_MARK: Record<ResultStatus, { tone: Tone; shape: ShapeKind }> = {
+  pass: { tone: 'success', shape: 'dot' },
+  pass_r2: { tone: 'success', shape: 'dot' },
+  pass_carry: { tone: 'success', shape: 'half' },
+  carry: { tone: 'warning', shape: 'triangle' },
+  fail: { tone: 'danger', shape: 'cross' },
+  undecided: { tone: 'pending', shape: 'diamond' },
+  incomplete: { tone: 'neutral', shape: 'dashed' },
+  none: { tone: 'neutral', shape: 'ring' },
+}
 
 export function StatusBadge({ status }: { status: SubjectStatus }) {
   return (
-    <Badge tone={STATUS_TONE[status]}>
-      <span className={cx('size-1.5 rounded-full', status === 'draft' ? 'bg-faint' : 'bg-current')} />
+    <StatusMark tone={STATUS_TONE[status]} shape={STATUS_SHAPE[status]}>
       {STATUS_LABEL[status]}
-    </Badge>
+    </StatusMark>
   )
 }
+
+/* ---------- الأرقام والتقدم ---------- */
 
 export function ProgressBar({ value, tone = 'primary', className }: { value: number; tone?: 'primary' | 'gold' | 'success'; className?: string }) {
   const v = Math.max(0, Math.min(1, value || 0))
   return (
-    <div className={cx('h-2 w-full overflow-hidden rounded-full bg-surface-3', className)} role="progressbar" aria-valuenow={Math.round(v * 100)} aria-valuemin={0} aria-valuemax={100}>
+    <div className={cx('h-1 w-full overflow-hidden rounded-[2px] bg-surface-3', className)} role="progressbar" aria-valuenow={Math.round(v * 100)} aria-valuemin={0} aria-valuemax={100}>
       <div
-        className={cx('h-full rounded-full transition-all', tone === 'primary' && 'bg-primary', tone === 'gold' && 'bg-gold', tone === 'success' && 'bg-success')}
+        className={cx('h-full transition-[width] duration-200 ease-out-quick', tone === 'primary' && 'bg-primary', tone === 'gold' && 'bg-gold', tone === 'success' && 'bg-success')}
         style={{ width: `${v * 100}%` }}
       />
     </div>
   )
 }
 
-export function StatCard({ label, value, hint, icon, tone = 'primary' }: { label: string; value: ReactNode; hint?: ReactNode; icon?: ReactNode; tone?: Tone }) {
+/**
+ * رقم مع تسميته: «رقمٌ في دفتر» لا بطاقة — بلا مربع أيقونة ملوّن، وخطٌّ محايد عند البداية،
+ * والرقم بخط Markazi. الأيقونة (إن مُرّرت) صغيرة باهتة بجانب التسمية.
+ * خاصية tone مقبولة للتوافق ولا تلوّن شيئاً: اللون للحالة وحدها لا لكل رقم.
+ */
+export function StatCard({ label, value, hint, icon }: { label: string; value: ReactNode; hint?: ReactNode; icon?: ReactNode; tone?: Tone }) {
   return (
-    <div className="card flex items-start gap-3.5 p-4">
-      {icon && <div className={cx('flex size-10 shrink-0 items-center justify-center rounded-lg', TONES[tone])}>{icon}</div>}
-      <div className="min-w-0">
-        <div className="text-xs font-medium text-muted">{label}</div>
-        <div className="mt-0.5 text-2xl font-bold tabular-nums text-ink">{value}</div>
-        {hint && <div className="mt-0.5 text-xs text-muted">{hint}</div>}
+    <div className="min-w-0 border-s-2 border-line-strong py-1 ps-4">
+      <div className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-4 [&_svg]:text-faint">
+        {icon}
+        <span className="truncate">{label}</span>
       </div>
+      <div className="mt-1 font-display text-page leading-none font-medium text-ink tabular-nums">{value}</div>
+      {hint && <div className="mt-1.5 text-caption text-muted">{hint}</div>}
     </div>
   )
 }
 
 export function EmptyState({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-      {icon && <div className="mb-3 flex size-12 items-center justify-center rounded-full bg-surface-2 text-faint">{icon}</div>}
-      <h3 className="font-semibold text-ink">{title}</h3>
-      {children && <p className="mt-1 max-w-md text-sm text-muted">{children}</p>}
+    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+      {icon && <div className="mb-3 text-faint [&_svg]:size-5">{icon}</div>}
+      <h3 className="text-lead font-semibold text-ink">{title}</h3>
+      {children && <p className="mt-1 max-w-md text-body text-muted">{children}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   )
 }
+
+/* ---------- الإدخال ---------- */
 
 export function Segmented<T extends string | number>({
   value,
@@ -217,8 +353,8 @@ export function Segmented<T extends string | number>({
   className?: string
 }) {
   return (
-    <div className={cx('inline-flex rounded-lg border border-line bg-surface-2 p-0.5', className)} role="tablist">
-      {options.map((o) => (
+    <div className={cx('inline-flex overflow-hidden rounded-md border border-line-strong bg-surface', className)} role="tablist">
+      {options.map((o, i) => (
         <button
           key={String(o.value)}
           type="button"
@@ -227,9 +363,10 @@ export function Segmented<T extends string | number>({
           disabled={o.disabled}
           onClick={() => onChange(o.value)}
           className={cx(
-            'rounded-md font-medium transition whitespace-nowrap disabled:opacity-40',
-            size === 'sm' ? 'px-2.5 py-1 text-xs' : 'px-3.5 py-1.5 text-sm',
-            o.value === value ? 'bg-surface text-primary-text shadow-sm' : 'text-muted hover:text-ink',
+            'whitespace-nowrap font-medium transition-colors duration-[120ms] ease-out-quick disabled:opacity-40',
+            i > 0 && 'border-s border-line',
+            size === 'sm' ? 'px-2.5 py-1 text-caption' : 'px-3.5 py-1.5 text-meta',
+            o.value === value ? 'bg-primary-soft text-primary-text' : 'text-muted hover:bg-surface-2 hover:text-ink',
           )}
         >
           {o.label}
@@ -244,7 +381,7 @@ export function Field({ label, hint, error, children, className }: { label?: Rea
     <div className={className}>
       {label && <label className="label">{label}</label>}
       {children}
-      {error ? <p className="mt-1 text-xs text-danger">{error}</p> : hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
+      {error ? <p className="mt-1 text-caption text-danger">{error}</p> : hint ? <p className="mt-1 text-caption text-muted">{hint}</p> : null}
     </div>
   )
 }
@@ -268,7 +405,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttributes<H
 export function Checkbox({ checked, onChange, label, disabled }: { checked: boolean; onChange: (v: boolean) => void; label: ReactNode; disabled?: boolean }) {
   const id = useId()
   return (
-    <label htmlFor={id} className={cx('inline-flex items-center gap-2 text-sm', disabled ? 'opacity-50' : 'cursor-pointer')}>
+    <label htmlFor={id} className={cx('inline-flex items-center gap-2 text-body', disabled ? 'opacity-50' : 'cursor-pointer')}>
       <input id={id} type="checkbox" className="size-4 accent-[var(--primary)]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>
@@ -285,14 +422,21 @@ export function Switch({ checked, onChange, disabled, label }: { checked: boolea
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition disabled:opacity-50',
-        checked ? 'bg-success' : 'bg-line-strong',
+        'relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-[160ms] ease-out-quick disabled:opacity-50',
+        checked ? 'bg-primary' : 'bg-line-strong',
       )}
     >
-      <span className={cx('inline-block size-5 rounded-full bg-white shadow transition-transform', checked ? '-translate-x-5.5' : '-translate-x-0.5')} />
+      <span
+        className={cx(
+          'inline-block size-5 rounded-full bg-surface shadow-[0_0_0_1px_var(--border-strong)] transition-transform duration-[160ms] ease-out-quick',
+          checked ? '-translate-x-5.5' : '-translate-x-0.5',
+        )}
+      />
     </button>
   )
 }
+
+/* ---------- النوافذ والتنبيهات ---------- */
 
 export function Modal({
   open,
@@ -339,43 +483,47 @@ export function Modal({
   }, [open, dismissable])
   if (!open) return null
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4 no-print" onMouseDown={(e) => e.target === e.currentTarget && dismissable && onClose()}>
+    <div
+      className="no-print fixed inset-0 z-50 flex items-end justify-center bg-[rgb(8_16_12/0.5)] p-0 sm:items-center sm:p-4"
+      onMouseDown={(e) => e.target === e.currentTarget && dismissable && onClose()}
+    >
       <div
         ref={panel}
         role="dialog"
         aria-modal="true"
         tabIndex={-1}
         className={cx(
-          'flex max-h-[92vh] w-full flex-col rounded-t-2xl bg-surface shadow-pop outline-none sm:rounded-2xl',
+          'animate-pop flex max-h-[92vh] w-full flex-col rounded-t-lg border border-line bg-surface shadow-pop outline-none sm:rounded-lg',
           size === 'sm' && 'sm:max-w-md',
           size === 'md' && 'sm:max-w-lg',
           size === 'lg' && 'sm:max-w-2xl',
           size === 'xl' && 'sm:max-w-4xl',
         )}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-          <h2 className="font-semibold text-ink">{title}</h2>
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">
+          <h2 className="text-lead font-semibold text-ink">{title}</h2>
           {dismissable && (
             <IconButton label="إغلاق" onClick={onClose} className="-me-2">
-              <X className="size-4.5" />
+              <X />
             </IconButton>
           )}
         </div>
         <div className="overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface-2/50 px-5 py-3 rounded-b-2xl">{footer}</div>}
+        {footer && <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-lg border-t border-line bg-surface px-5 py-3">{footer}</div>}
       </div>
     </div>,
     document.body,
   )
 }
 
+/** تنبيه داخل الصفحة: خط عند البداية بلون النبرة، والنص بالحبر ليبقى مقروءاً */
 export function Callout({ tone = 'info', icon, title, children, className }: { tone?: Tone; icon?: ReactNode; title?: ReactNode; children?: ReactNode; className?: string }) {
   return (
-    <div className={cx('flex gap-3 rounded-xl border px-4 py-3 text-sm', TONES[tone], 'border-current/15', className)}>
-      {icon && <div className="mt-0.5 shrink-0">{icon}</div>}
+    <div className={cx('flex gap-3 rounded-md border border-line border-s-[3px] bg-surface px-4 py-3 text-body text-ink', RULE_START[tone], className)}>
+      {icon && <div className={cx('mt-0.5 shrink-0 [&_svg]:size-4', TONE_INK[tone])}>{icon}</div>}
       <div className="min-w-0">
         {title && <div className="font-semibold">{title}</div>}
-        {children && <div className={cx(title ? 'mt-0.5' : null, 'opacity-90')}>{children}</div>}
+        {children && <div className={cx(title ? 'mt-0.5' : null, 'text-muted')}>{children}</div>}
       </div>
     </div>
   )

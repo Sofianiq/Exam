@@ -19,6 +19,7 @@ export const pages = {
   round2: () => import('../pages/Round2Page'),
   carried: () => import('../pages/CarriedPage'),
   appeals: () => import('../pages/AppealsPage'),
+  design: () => import('../pages/DesignPage'),
 }
 
 const BY_PATH: Record<string, () => Promise<unknown>> = {
