@@ -4,82 +4,146 @@
 @import '@fontsource/ibm-plex-sans-arabic/600.css';
 @import '@fontsource/ibm-plex-sans-arabic/700.css';
 
+/* خط العناوين والأرقام الكبيرة (Markazi Text) وخط الرموز (IBM Plex Mono): العربية واللاتينية فقط وبالأوزان المستعملة،
+   ملفات محلية تُضمَّن في البناء فتعمل دون اتصال. الوزن 700 من IBM Plex Sans Arabic باقٍ للمطبوعات وحدها. */
+@font-face {
+  font-family: 'Markazi Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('../node_modules/@fontsource/markazi-text/files/markazi-text-arabic-500-normal.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+@font-face {
+  font-family: 'Markazi Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('../node_modules/@fontsource/markazi-text/files/markazi-text-latin-500-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Markazi Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('../node_modules/@fontsource/markazi-text/files/markazi-text-arabic-600-normal.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+2010-2011, U+204F, U+2E41, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+@font-face {
+  font-family: 'Markazi Text';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url('../node_modules/@fontsource/markazi-text/files/markazi-text-latin-600-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'IBM Plex Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url('../node_modules/@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* ===== الألوان: أخضر الكلية الداكن + ذهبي الشعار ===== */
+/* ===== رموز «السجلّ» (الشاشة) =====
+   ورق دافئ للخلفية، وسطح أبيض للوثائق، وحبر أخضر مسودّ للنص، والأخضر للأفعال والحالة النشطة وحدها،
+   والذهبي خيط رفيع. الأسماء نفسها التي تستعملها الصفحات، والقيم جديدة؛ والمرجع docs/design-system.md.
+   كل نص على خلفيته ≥ 4.5:1 في الوضعين. */
 :root {
-  --bg: #f5f4ef;
-  --surface: #ffffff;
-  --surface-2: #f0eee6;
-  --surface-3: #e8e5da;
-  --border: #e0dccf;
-  --border-strong: #cdc7b5;
-  --text: #17201b;
-  --muted: #5d685f;
-  --faint: #8a938c;
-
-  --primary: #0b5a3a;
-  --primary-hover: #094a30;
-  --primary-soft: #e4f0ea;
-  --primary-text: #0b5a3a;
+  /* الأسطح */
+  --bg: #f4f1e8; /* الورق */
+  --surface: #ffffff; /* الوثيقة */
+  --surface-2: #ece7d9; /* ورق ثانٍ: رؤوس الجداول والتمرير */
+  --surface-3: #e6e0d0; /* مسار الأشرطة والشارات المحايدة */
+  --border: #ded7c6; /* الخط الفاصل */
+  --border-strong: #c3b9a2; /* الخط الفاصل القوي وحدود الحقول */
+  /* الحبر */
+  --text: #14211a;
+  --muted: #475349;
+  --faint: #5f6b62;
+  /* الأساسي: الأفعال والحالة النشطة فقط */
+  --primary: #0d5b3d;
+  --primary-hover: #0a4a31;
+  --primary-soft: #e2ede6;
+  --primary-text: #0d5b3d;
   --on-primary: #ffffff;
+  /* الذهبي: خيط وختم، لا خلفية لنص أبيض */
+  --gold: #a98234;
+  --gold-soft: #f3ebd8;
+  --gold-text: #7a5b1c;
+  /* الحالات (لكلٍّ شكلٌ مع لونه في StatusMark) */
+  --success: #1e6b46; /* معتمدة · ناجح */
+  --success-soft: #e3efe7;
+  --info: #2d5b9a; /* بانتظار التدقيق */
+  --info-soft: #e5ecf6;
+  --warning: #985a0a; /* معادة · مكمل · ناجح ومحمل */
+  --warning-soft: #f5ebda;
+  --danger: #a42a1f; /* راسب · خطأ */
+  --danger-soft: #f8e7e4;
+  --pending: #6a4b8f; /* بانتظار القرار */
+  --pending-soft: #eee8f5;
+  --draft: #5e6660; /* مسودة */
+  --on-danger: #ffffff;
+  --on-success: #ffffff;
 
-  --gold: #b7882a;
-  --gold-soft: #f6edd8;
-  --gold-text: #8a6417;
-
-  --danger: #b42318;
-  --danger-soft: #fdecea;
-  --warning: #a35b06;
-  --warning-soft: #fdf1df;
-  --success: #08754a;
-  --success-soft: #e3f4ea;
-  --info: #1f4fae;
-  --info-soft: #e7eefb;
-
+  /* القائمة الجانبية الحالية حتى إعادة بناء الهيكل في المرحلة 3 */
   --sidebar-from: #0a4430;
   --sidebar-to: #0d5a3d;
-  --ring: #0b5a3a55;
-  --shadow: 0 1px 2px rgb(23 32 27 / 0.06), 0 2px 8px rgb(23 32 27 / 0.05);
-  --shadow-lg: 0 10px 30px rgb(23 32 27 / 0.16);
+  --ring: rgb(13 91 61 / 0.28);
+  --shadow: 0 1px 0 rgb(20 33 26 / 0.04);
+  --shadow-lg: 0 12px 32px -8px rgb(20 33 26 / 0.2), 0 2px 6px rgb(20 33 26 / 0.06);
   color-scheme: light;
 }
 
 .dark {
-  --bg: #0d1310;
-  --surface: #141c18;
-  --surface-2: #19231e;
-  --surface-3: #212d27;
-  --border: #27342d;
+  --bg: #0e1512;
+  --surface: #151e1a;
+  --surface-2: #1a2520;
+  --surface-3: #24302a;
+  --border: #26322c;
   --border-strong: #3a4a41;
-  --text: #e6ece8;
-  --muted: #a1ada5;
-  --faint: #76837b;
-
-  --primary: #1f8a5c;
-  --primary-hover: #26a06b;
-  --primary-soft: #16301f;
-  --primary-text: #5fcf98;
-  --on-primary: #ffffff;
-
-  --gold: #d6ad55;
-  --gold-soft: #2c2412;
-  --gold-text: #e3c072;
-
-  --danger: #f0776c;
-  --danger-soft: #3a1714;
-  --warning: #f2a54a;
-  --warning-soft: #33230d;
-  --success: #4fcf8f;
-  --success-soft: #11291c;
-  --info: #7fa6f5;
-  --info-soft: #152240;
+  --text: #ece7da;
+  --muted: #b9bdb2;
+  --faint: #959c92;
+  --primary: #79c79c;
+  --primary-hover: #8fd4ad;
+  --primary-soft: #1b2f25;
+  --primary-text: #79c79c;
+  --on-primary: #0b1a12;
+  --gold: #b99a55;
+  --gold-soft: #2b2414;
+  --gold-text: #d3b56e;
+  --success: #6fcb97;
+  --success-soft: #15291e;
+  --info: #8fb0e6;
+  --info-soft: #172338;
+  --warning: #e2a24b;
+  --warning-soft: #33250f;
+  --danger: #ec8577;
+  --danger-soft: #3a1b17;
+  --pending: #b79be0;
+  --pending-soft: #271f35;
+  --draft: #a3aaa0;
+  --on-danger: #1f0d0a;
+  --on-success: #0b1a12;
 
   --sidebar-from: #08251a;
   --sidebar-to: #0b3323;
-  --ring: #5fcf9855;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-lg: 0 10px 30px rgb(0 0 0 / 0.5);
+  --ring: rgb(121 199 156 / 0.32);
+  --shadow: 0 1px 0 rgb(0 0 0 / 0.3);
+  --shadow-lg: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.3);
   color-scheme: dark;
 }
 
@@ -192,8 +256,34 @@
   --color-success-soft: var(--success-soft);
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
+  --color-pending: var(--pending);
+  --color-pending-soft: var(--pending-soft);
+  --color-draft: var(--draft);
+  --color-on-danger: var(--on-danger);
+  --color-on-success: var(--on-success);
   --shadow-card: var(--shadow);
   --shadow-pop: var(--shadow-lg);
+  --font-display: 'Markazi Text', 'IBM Plex Sans Arabic', serif;
+  --font-code: 'IBM Plex Mono', ui-monospace, monospace;
+}
+
+/* سلم الخط: سبعة مقاسات فقط، بأسماء خاصة لا تمسّ مقاسات Tailwind التي تعتمد عليها المطبوعات */
+@theme {
+  --text-caption: 0.75rem; /* 12 */
+  --text-caption--line-height: 1.5;
+  --text-meta: 0.8125rem; /* 13 */
+  --text-meta--line-height: 1.55;
+  --text-body: 0.875rem; /* 14 */
+  --text-body--line-height: 1.7;
+  --text-lead: 1rem; /* 16 */
+  --text-lead--line-height: 1.6;
+  --text-title: 1.25rem; /* 20 */
+  --text-title--line-height: 1.4;
+  --text-page: 2rem; /* 32 — Markazi */
+  --text-page--line-height: 1.2;
+  --text-display: 3.5rem; /* 56 — Markazi */
+  --text-display--line-height: 1;
+  --ease-out-quick: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @layer base {
@@ -259,6 +349,67 @@
   }
   .table-base tbody tr:hover td {
     @apply bg-surface-2/60;
+  }
+
+  /* لغة «السجلّ» للأصناف المشتركة — على الشاشة فقط، فتبقى المطبوعات على الأسلوب السابق */
+  @media screen {
+    .card {
+      border-radius: 8px;
+      box-shadow: none;
+    }
+    .field {
+      border-radius: 6px;
+      transition-duration: 120ms;
+    }
+    .field::placeholder {
+      color: var(--faint);
+    }
+    .label {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      margin-bottom: 6px;
+    }
+    .table-base th {
+      font-weight: 500;
+      color: var(--muted);
+      border-bottom-color: var(--border-strong);
+    }
+  }
+}
+
+/* ===== قيود «السجلّ» على مقياس Tailwind — على الشاشة فقط =====
+   أوزان 400/500/600 فقط، وزوايا 4–8px، ولا تباعد حروف في العربية.
+   المطبوعات لا تتأثر لأن هذه الإعادات داخل @media screen. */
+@media screen {
+  :root {
+    --font-weight-bold: 600;
+    --font-weight-extrabold: 600;
+    --font-weight-black: 600;
+    --radius-xl: 8px;
+    --radius-2xl: 8px;
+    --radius-3xl: 8px;
+    --tracking-wide: 0;
+    --tracking-wider: 0;
+    --tracking-widest: 0;
+  }
+  /* أيقونات lucide بسُمك 1.5 */
+  svg.lucide {
+    stroke-width: 1.5;
+  }
+  ::selection {
+    background: var(--primary-soft);
+  }
+}
+
+/* احترام تقليل الحركة: لا انتقالات ولا حركات */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

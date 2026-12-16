@@ -65,7 +65,7 @@ def main():
                     diffs.append(-1)
                     continue
                 d = ImageChops.difference(ia, ib)
-                n = sum(1 for p in d.convert('L').getdata() if p)
+                n = sum(d.convert('L').histogram()[1:])
                 diffs.append(n)
                 if n and diff_dir:
                     box = d.getbbox()
