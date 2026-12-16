@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>السجلّ — نموذج</title>
+<script src="data.js"></script>
+<script src="icons.js"></script>
+<script src="directions.js"></script>
+<script src="common.js"></script>
+<script>applyTokens('sijill', M.theme)
+document.documentElement.style.setProperty('--hatch', `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='7' height='7'><path d='M-1 8 L8 -1' stroke='${M.theme === 'dark' ? '#33433A' : '#E2DBCB'}' stroke-width='1'/></svg>`)}")`)</script>
+<style>
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--paper); color: var(--ink);
+  font: 400 14px/1.7 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums lining-nums; -webkit-font-smoothing: antialiased;
+}
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.display { font-family: 'Markazi Text', serif; }
+.mono { font-family: 'IBM Plex Mono', monospace; }
+.ic { flex: none; }
+.shape { flex: none; display: inline-block; }
+/* سلّم الخط: 12 · 13 · 14 · 16 · 20 · 34 · 72 */
+.t12 { font-size: 12px; line-height: 1.6; }
+.t13 { font-size: 13px; line-height: 1.6; }
+.ink2 { color: var(--ink-2); } .ink3 { color: var(--ink-3); }
+.kbd { font: 500 11px/1 'IBM Plex Mono', monospace; color: var(--ink-2); border: 1px solid var(--rule-strong); border-bottom-width: 2px; border-radius: 4px; padding: 3px 5px; direction: ltr; display: inline-block; }
+
+/* ===== الهيكل ===== */
+.app { display: grid; grid-template-columns: 252px minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; border-inline-end: 1px solid var(--rule); background: var(--paper); }
+.brand { display: flex; align-items: center; gap: 12px; padding: 18px 20px 16px; border-bottom: 1px solid var(--rule); }
+.brand img { width: 38px; height: 38px; }
+.brand b { display: block; font: 600 21px/1.1 'Markazi Text', serif; }
+.brand small { display: block; font-size: 12px; color: var(--ink-3); margin-top: 3px; }
+.nav { flex: 1; overflow: hidden; padding: 6px 0 12px; }
+.nav h6 { margin: 16px 22px 4px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.nav a { position: relative; display: flex; align-items: center; gap: 11px; height: 33px; padding-inline: 22px 18px; color: var(--ink-2); font-size: 13.5px; text-decoration: none; }
+.nav a .ic { color: var(--ink-3); }
+.nav a.on { color: var(--ink); font-weight: 600; background: var(--primary-wash); }
+.nav a.on .ic { color: var(--primary); }
+.nav a.on::before { content: ''; position: absolute; inset-inline-start: 0; top: 6px; bottom: 6px; width: 2px; background: var(--primary); }
+.nav a .n { margin-inline-start: auto; font-size: 12px; font-weight: 600; color: var(--ink); }
+.nav .sub { padding-inline-start: 49px; height: auto; padding-block: 5px; display: block; }
+.nav .sub small { display: block; font-size: 11.5px; color: var(--ink-3); font-weight: 400; }
+.nav .dept { display: flex; align-items: center; gap: 9px; margin: 6px 22px 2px; font-size: 12.5px; font-weight: 600; color: var(--ink-2); }
+.nav .dept i { width: 8px; height: 8px; border-radius: 1px; }
+.side .foot { padding: 14px 22px 16px; border-top: 1px solid var(--rule); font-size: 11.5px; line-height: 1.7; color: var(--ink-3); }
+.side .foot .collapse { display: flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 12.5px; margin-bottom: 10px; }
+
+.top { position: sticky; top: 0; z-index: 5; height: 56px; display: flex; align-items: center; gap: 22px; padding-inline: 36px 28px; border-bottom: 1px solid var(--rule); background: var(--paper); }
+.year { display: flex; align-items: center; gap: 8px; padding: 5px 10px 5px 8px; border: 1px solid var(--rule-strong); border-radius: 6px; background: var(--surface); }
+.year small { font-size: 11.5px; color: var(--ink-3); }
+.year b { font-size: 14.5px; font-weight: 600; }
+.entry { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.entry .shape { color: var(--approved); }
+.pctx { display: flex; align-items: center; justify-content: space-between; padding: 6px 16px; border-bottom: 1px solid var(--rule); background: var(--paper-2); }
+.pctx .entry { font-size: 12.5px; }
+.search { display: flex; align-items: center; gap: 10px; width: 340px; height: 34px; padding-inline: 12px 8px; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); color: var(--ink-3); font-size: 13px; }
+.search .kbd { margin-inline-start: auto; }
+.spacer { flex: 1; }
+.tag { font-size: 11.5px; color: var(--gold-ink); border: 1px solid var(--gold); border-radius: 4px; padding: 1px 8px; }
+.bell { position: relative; display: flex; align-items: center; gap: 4px; color: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+.bell b { color: var(--ink); }
+.me { display: flex; align-items: center; gap: 10px; }
+.me .av { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); box-shadow: 0 0 0 1px var(--gold); font: 600 15px/1 'Markazi Text', serif; color: var(--ink); }
+.me b { display: block; font-size: 13px; font-weight: 600; line-height: 1.3; }
+.me small { display: block; font-size: 11.5px; color: var(--ink-3); line-height: 1.3; }
+
+.strip { display: flex; align-items: center; gap: 14px; padding: 9px 36px; border-bottom: 1px solid var(--rule); background: var(--paper-2); font-size: 13px; }
+.strip .lvl { display: flex; align-items: center; gap: 7px; color: var(--gold-ink); font-weight: 600; white-space: nowrap; }
+.strip .lvl .shape { color: var(--gold); }
+.strip .msg { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.strip .msg b { color: var(--ink); font-weight: 600; }
+.link { color: var(--primary); font-weight: 600; font-size: 13px; white-space: nowrap; }
+.x { color: var(--ink-3); display: flex; }
+
+.main { padding: 26px 40px 56px; max-width: 1250px; }
+.overline { font-size: 12.5px; color: var(--ink-3); }
+h1.page { margin: 2px 0 0; font: 600 36px/1.2 'Markazi Text', serif; letter-spacing: 0; }
+
+/* ملخص الحالة */
+.summary { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 56px; align-items: end; margin-top: 20px; padding-bottom: 26px; border-bottom: 1px solid var(--rule); }
+.kpi small { display: block; font-size: 13px; color: var(--ink-2); }
+.kpi .num { display: block; font: 500 84px/0.95 'Markazi Text', serif; margin: 6px 0 8px; font-variant-numeric: lining-nums tabular-nums; }
+.kpi .num span { font-size: 44px; margin-inline-start: 2px; }
+.kpi .cap { font-size: 13px; color: var(--ink-3); }
+.lists .head { display: flex; align-items: baseline; justify-content: space-between; font-size: 13px; color: var(--ink-2); margin-bottom: 10px; }
+.lists .head b { color: var(--ink); font-weight: 600; }
+.bar { display: flex; height: 12px; gap: 2px; }
+.bar i { display: block; min-width: 3px; }
+.lists .labels { display: flex; flex-wrap: wrap; gap: 6px 26px; margin-top: 12px; font-size: 13px; color: var(--ink-2); }
+.lists .labels span { display: inline-flex; align-items: center; gap: 7px; }
+.lists .labels b { font-size: 15px; color: var(--ink); font-weight: 600; }
+
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 48px; margin-top: 30px; }
+.block > header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.block h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.block h2 .c { font-size: 13px; color: var(--ink-3); font-weight: 500; margin-inline-start: 6px; }
+
+table.ledger { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--rule); }
+.ledger th { font-size: 12px; font-weight: 500; color: var(--ink-3); text-align: start; padding: 9px 14px; border-bottom: 1px solid var(--rule-strong); white-space: nowrap; }
+.ledger th.n, .ledger td.n { text-align: center; width: 64px; }
+.ledger td { padding: 0 14px; height: 50px; border-bottom: 1px solid var(--rule); font-size: 14px; }
+.ledger tr:last-child td { border-bottom: 0; }
+.ledger td.dname { font-weight: 500; white-space: nowrap; }
+.ledger td.dname .db { display: inline-block; width: 3px; height: 18px; vertical-align: -4px; margin-inline-end: 12px; }
+.ledger td.zero { color: var(--ink-3); }
+.ledger td.muted { color: var(--ink-3); font-size: 13px; }
+.done { display: flex; align-items: center; gap: 12px; }
+.done .track { flex: 1; height: 4px; background: var(--rule); }
+.done .track i { display: block; height: 100%; background: var(--primary); }
+.done b { width: 40px; text-align: end; font-weight: 600; }
+
+ol.tasks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule-strong); }
+.tasks li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 12px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.tasks .mk { padding-top: 6px; display: flex; }
+.tasks b { display: block; font-size: 14px; font-weight: 500; line-height: 1.5; }
+.tasks small { display: block; font-size: 12.5px; color: var(--ink-3); margin-top: 1px; }
+.tasks .link { padding-top: 2px; }
+.entryline { display: flex; align-items: center; gap: 10px; margin-top: 18px; padding: 12px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); font-size: 13.5px; }
+.entryline .ic { color: var(--approved); }
+.entryline span { flex: 1; }
+ul.log { list-style: none; margin: 0; padding: 0; }
+.log li { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--rule); font-size: 13px; }
+.log time { color: var(--ink-3); direction: rtl; }
+.log span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.log b { font-weight: 600; color: var(--ink); }
+.log .day { display: block; grid-column: 1 / -1; padding-top: 4px; border: 0; font-size: 12px; color: var(--ink-3); }
+
+/* ===== جدول الدرجات ===== */
+.ctx { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
+.ctx .ic { color: var(--ink-3); opacity: 0.8; }
+.ctx a { color: var(--ink-2); text-decoration: none; }
+.titlebar { display: flex; align-items: center; gap: 18px; margin-top: 4px; }
+.status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; color: var(--ink-2); padding-top: 8px; }
+.status .shape { color: var(--draft); }
+.titlebar .acts { margin-inline-start: auto; display: flex; gap: 8px; align-items: center; }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: 36px; padding-inline: 14px; border-radius: 6px; border: 1px solid var(--rule-strong); background: var(--surface); font-size: 13.5px; font-weight: 500; color: var(--ink); white-space: nowrap; }
+.btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); font-weight: 600; }
+.btn.icon { width: 36px; padding: 0; justify-content: center; }
+dl.meta { display: flex; flex-wrap: wrap; margin: 14px 0 0; padding: 0; font-size: 13px; }
+.meta div { display: flex; gap: 8px; padding-inline: 0 18px; margin-inline-end: 18px; border-inline-end: 1px solid var(--rule); }
+.meta div:last-child { border: 0; }
+.meta dt { color: var(--ink-3); }
+.meta dd { margin: 0; color: var(--ink); font-weight: 500; }
+.toolbar { display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 10px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); font-size: 13px; }
+.field { display: flex; align-items: center; gap: 9px; width: 250px; height: 34px; padding-inline: 11px; border: 1px solid var(--rule-strong); border-radius: 6px; background: var(--surface); color: var(--ink-3); }
+.chip { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding-inline: 12px; border: 1px solid var(--rule-strong); border-radius: 6px; color: var(--ink-2); background: var(--surface); }
+.chip b { color: var(--ink); }
+.segc { display: inline-flex; border: 1px solid var(--rule-strong); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.segc button { height: 32px; padding-inline: 12px; color: var(--ink-2); font-size: 13px; }
+.segc button.on { background: var(--paper-2); color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--primary); }
+.prog { display: flex; align-items: center; gap: 10px; color: var(--ink-2); }
+.prog b { color: var(--ink); }
+.prog .track { width: 90px; height: 4px; background: var(--rule); } .prog .track i { display: block; height: 100%; background: var(--primary); }
+.save { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); }
+.save .shape { color: var(--approved); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 12px 0 10px; font-size: 12.5px; color: var(--ink-3); }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.lg { display: inline-block; width: 22px; height: 14px; border: 1px solid var(--rule-strong); background: var(--surface); position: relative; }
+.lg.miss { border-style: dashed; }
+.lg.err::after { content: ''; position: absolute; inset-inline-start: 0; top: 0; border-top: 6px solid var(--fail); border-inline-end: 6px solid transparent; }
+.lg.err { box-shadow: inset 0 -2px 0 var(--fail); }
+.lg.dirty::after { content: ''; position: absolute; top: 2px; inset-inline-end: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--gold); }
+.lg.calc { background: var(--paper-2); }
+
+.sheet { background: var(--surface); border: 1px solid var(--rule-strong); overflow: hidden; }
+table.grid { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 14px; }
+.grid th { position: sticky; top: 0; background: var(--surface); font-size: 12px; font-weight: 500; color: var(--ink-2); padding: 8px 6px; border-bottom: 1px solid var(--rule); border-inline-start: 1px solid var(--rule); white-space: nowrap; text-align: center; line-height: 1.35; }
+.grid thead tr:first-child th { border-bottom-color: var(--rule); }
+.grid thead tr:last-child th, .grid th[rowspan] { border-bottom: 1px solid var(--rule-strong); }
+.grid th span { display: block; font-size: 11.5px; color: var(--ink-3); font-weight: 400; }
+.grid th.grp { font-weight: 600; color: var(--ink); font-size: 12.5px; }
+.grid th.grp span { display: inline; margin-inline-start: 4px; }
+.grid th:first-child, .grid td:first-child { border-inline-start: 0; }
+.grid td { height: 38px; padding: 0 8px; border-bottom: 1px solid var(--rule); border-inline-start: 1px solid var(--rule); text-align: center; white-space: nowrap; }
+.grid td.c-n { width: 44px; color: var(--ink-3); font-size: 12.5px; }
+.grid td.c-name { text-align: start; font-weight: 500; padding-inline: 14px; min-width: 210px; }
+.grid th.c-name { text-align: start; padding-inline: 14px; }
+.grid td.in { width: 76px; }
+.grid td.sum { background: var(--paper-2); color: var(--ink-2); width: 70px; }
+.grid td.tot { font-weight: 600; width: 92px; }
+.grid td.lab { width: 84px; font-size: 13px; color: var(--ink-2); }
+.grid td.lab.fail { color: var(--fail); font-weight: 600; }
+.grid td.sp { color: var(--ink-3); width: 90px; }
+.grid td.note { min-width: 120px; }
+.grid td.miss { background-image: var(--hatch); background-size: 7px 7px; }
+.grid tr.cur td { background-color: var(--primary-wash); }
+.grid tr.cur td.miss { background: var(--primary-wash); }
+.grid td.focus { outline: 2px solid var(--primary); outline-offset: -2px; background: var(--surface) !important; }
+.grid td.focus::after { content: ''; display: inline-block; width: 1px; height: 18px; background: var(--ink); vertical-align: middle; }
+.grid tr:last-child td { border-bottom: 0; }
+.foot-hint { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-top: 14px; font-size: 12.5px; color: var(--ink-3); }
+.foot-hint span { display: inline-flex; align-items: center; gap: 6px; }
+.bands { margin-inline-start: auto; color: var(--ink-2); }
+.bands b { color: var(--ink); font-weight: 600; }
+
+/* ===== الدخول ===== */
+.login { min-height: 100vh; position: relative; display: grid; grid-template-columns: 1fr 1fr; align-items: center; padding: 48px 72px; }
+.login::before, .login::after { content: ''; position: absolute; pointer-events: none; }
+.login::before { inset: 18px; border: 1px solid var(--gold); }
+.login::after { inset: 23px; border: 0.5px solid color-mix(in srgb, var(--gold) 60%, transparent); }
+.seal { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.rosette { position: relative; width: 420px; height: 420px; display: grid; place-items: center; }
+.rosette svg { position: absolute; inset: 0; }
+.rosette img { position: relative; width: 176px; height: 176px; }
+.seal h1 { margin: 22px 0 0; font: 600 44px/1.15 'Markazi Text', serif; }
+.seal p { margin: 8px 0 0; font-size: 15px; color: var(--ink-2); }
+.panel { justify-self: center; width: 420px; background: var(--surface); border: 1px solid var(--rule-strong); border-radius: 6px; padding: 34px 36px 0; }
+.panel h2 { margin: 0; font: 600 30px/1.2 'Markazi Text', serif; }
+.panel .lead { margin: 6px 0 22px; font-size: 13.5px; color: var(--ink-3); }
+.panel label { display: block; font-size: 13px; font-weight: 500; margin: 16px 0 6px; }
+.inp { display: flex; align-items: center; height: 42px; padding-inline: 12px; border: 1px solid var(--rule-strong); border-radius: 6px; background: var(--surface); }
+.inp.focus { border-color: var(--primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent); }
+.inp .eye { margin-inline-start: auto; color: var(--ink-3); display: flex; }
+.inp .caret { width: 1px; height: 20px; background: var(--ink); }
+.panel .go { width: 100%; height: 44px; margin-top: 24px; justify-content: center; font-size: 15px; }
+.panel .help { font-size: 12.5px; color: var(--ink-3); margin: 14px 0 22px; text-align: center; }
+.drawer { display: flex; align-items: center; gap: 10px; margin: 0 -36px; padding: 13px 36px; border-top: 1px solid var(--rule); font-size: 13px; color: var(--ink-2); }
+.drawer b { color: var(--ink); font-weight: 600; }
+.drawer .ic:last-child { margin-inline-start: auto; color: var(--ink-3); }
+.seal p.feat { font-size: 13px; color: var(--gold-ink); margin-top: 8px; }
+.credit { position: absolute; bottom: 34px; inset-inline: 0; text-align: center; font-size: 12px; color: var(--ink-3); }
+
+/* ===== الهاتف ===== */
+[data-view='phone'] .app { display: block; }
+[data-view='phone'] .side { display: none; }
+[data-view='phone'] .top { height: 52px; gap: 10px; padding-inline: 12px; }
+[data-view='phone'] .main { padding: 16px 16px 120px; }
+[data-view='phone'] .strip { padding: 9px 16px; }
+[data-view='phone'] .summary { grid-template-columns: 1fr; gap: 22px; align-items: start; }
+[data-view='phone'] .cols { grid-template-columns: 1fr; gap: 32px; }
+[data-view='phone'] .ledger .n { display: none; }
+[data-view='phone'] .ledger th, [data-view='phone'] .ledger td { padding-inline: 10px; }
+[data-view='phone'] .ledger td.dname { white-space: normal; }
+[data-view='phone'] .ledger td.muted { font-size: 12.5px; }
+[data-view='phone'] h1.page { font-size: 30px; }
+[data-view='phone'] .titlebar { flex-wrap: wrap; gap: 4px 12px; }
+[data-view='phone'] .titlebar .acts, [data-view='phone'] .legend, [data-view='phone'] .foot-hint .keys { display: none; }
+[data-view='phone'] dl.meta { font-size: 12.5px; row-gap: 2px; flex-direction: column; } [data-view='phone'] .meta div { border: 0; padding: 0; margin: 0; }
+[data-view='phone'] .toolbar { flex-wrap: wrap; gap: 8px; }
+[data-view='phone'] .toolbar .field { width: 100%; height: 44px; }
+[data-view='phone'] .chip, [data-view='phone'] .segc button { height: 44px; }
+[data-view='phone'] .sheet { overflow-x: auto; margin-inline: -16px; border-inline: 0; }
+[data-view='phone'] .grid td { height: 48px; }
+[data-view='phone'] .grid td.c-name, [data-view='phone'] .grid th.c-name { position: sticky; inset-inline-start: 0; z-index: 2; background: var(--surface); min-width: 150px; box-shadow: -1px 0 0 var(--rule-strong); }
+[data-view='phone'] .grid tr.cur td.c-name { background: var(--primary-wash); }
+[data-view='phone'] .grid td.c-n { display: none; } [data-view='phone'] .grid th.c-n { display: none; }
+.actionbar { display: none; }
+[data-view='phone'] .actionbar { display: flex; z-index: 20; position: fixed; inset-inline: 0; bottom: 0; align-items: center; gap: 12px; padding: 12px 16px 18px; background: var(--paper); border-top: 1px solid var(--rule-strong); }
+[data-view='phone'] .actionbar .btn { height: 46px; flex: 1; justify-content: center; }
+.icbtn { display: grid; place-items: center; width: 40px; height: 40px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const { D, S, esc, icon, shape, LIST, year, departments, attention, announcement, notifications, rows, entered, bandList, sheetMeta, lastSaved, guilloche, initial } = M
+const phone = document.documentElement.dataset.view === 'phone'
+
+const NAV_ICON = {
+  'لوحة المتابعة': 'layout-dashboard', 'الإعلانات': 'megaphone', 'الدور الثاني': 'rotate-ccw', 'موادي الدراسية': 'book-open-check',
+  'الأقسام العلمية': 'building-2', 'التدقيق والاعتماد': 'clipboard-check', 'النتائج': 'award', 'الطلبة المحمّلون': 'users-round',
+  'طلبات إعادة النظر': 'message-square-warning', 'البحث عن طالب': 'user-search', 'تقرير الإنجاز': 'file-chart-column',
+  'إحصائيات اللجنة الامتحانية': 'chart-column', 'فحص سلامة البيانات': 'shield-check', 'بوابة الطلبة': 'smartphone',
+  'التحكم بالإدخال': 'lock', 'المستخدمون': 'users', 'سجل العمليات': 'history', 'الإعدادات': 'settings',
+}
+
+function sidebar(items, active, extra = '') {
+  const nav = items
+    .map((it) => (it.section ? `<h6>${esc(it.section)}</h6>` : `<a class="${it.label === active ? 'on' : ''}">${icon(NAV_ICON[it.label] || 'circle', 16)}<span>${esc(it.label)}</span>${it.badge ? `<span class="n">${esc(it.badge)}</span>` : ''}</a>`))
+    .join('')
+  return `<aside class="side">
+    <div class="brand"><img src="../../../public/icon-512.png" alt=""><div><b>اللجنة الامتحانية</b><small>${esc(D.college)}</small></div></div>
+    <nav class="nav">${nav}${extra}</nav>
+    <div class="foot"><div class="collapse">${icon('panel-right-close', 16)} طيّ القائمة</div>${esc(D.university)}<br>إعداد وتطوير: م.م سفيان محمد</div>
+  </aside>`
+}
+
+function topbar(user) {
+  if (phone)
+    return `<header class="top"><span class="icbtn">${icon('menu', 20)}</span><span class="year"><b>${year()}</b>${icon('chevron-down', 14)}</span><span class="spacer"></span><span class="icbtn">${icon('search', 20)}</span><span class="icbtn" title="الوضع الليلي">${icon(M.theme === 'dark' ? 'sun' : 'moon', 20)}</span><span class="bell">${icon('bell', 20)}<b>${M.bell(user)}</b></span><span class="me"><span class="av">${esc(initial(user.name))}</span></span></header><div class="pctx"><span class="entry">${shape('square', 8)} الإدخال مفتوح</span><span class="tag">وضع تجريبي</span></div>`
+  return `<header class="top">
+    <span class="year"><small>السنة الدراسية</small><b>${year()}</b>${icon('chevron-down', 14)}</span>
+    <span class="entry">${shape('square', 9)} الإدخال مفتوح</span>
+    <span class="search">${icon('search', 16)}<span>ابحث عن طالب أو مادة أو صفحة</span><span class="kbd">Ctrl K</span></span>
+    <span class="spacer"></span>
+    <span class="tag">وضع تجريبي</span>
+    <span class="icbtn" title="الوضع الليلي">${icon(M.theme === 'dark' ? 'sun' : 'moon', 18)}</span>
+    <span class="bell">${icon('bell', 18)}<b>${M.bell(user)}</b></span>
+    <span class="me"><span class="av">${esc(initial(user.name))}</span><span><b>${esc(user.title)} ${esc(user.name)}</b><small>${esc(user.roleLabel)}</small></span></span>
+  </header>`
+}
+
+function dashboard() {
+  const u = { ...D.user, roleLabel: 'العميد' }
+  const lc = D.subjectsByStatus
+  const total = D.subjectsTotal
+  const bar = LIST.map((l) => `<i style="flex:${lc[l.key] || 0};background:var(--${l.key === 'draft' ? 'rule-strong' : l.key})"></i>`).join('')
+  const labels = LIST.map((l) => `<span style="color:var(--${l.key})">${shape(l.key, 10)}<b>${lc[l.key] || 0}</b><span class="ink2">${l.label}</span></span>`).join('')
+  const deptRows = departments
+    .map((d) => {
+      const c = `var(--d-${M.deptCode(d)})`
+      if (!d.total)
+        return `<tr><td class="dname"><i class="db" style="background:${c}"></i>${esc(d.name)}</td><td class="muted" colspan="${phone ? 1 : 5}">لم تُضف مواد في هذه السنة الدراسية</td><td><div class="done"><span class="track"></span><b class="ink3">—</b></div></td></tr>`
+      const n = (v) => `<td class="n ${v ? '' : 'zero'}">${v}</td>`
+      return `<tr><td class="dname"><i class="db" style="background:${c}"></i>${esc(d.name)}</td>${n(d.total)}${n(d.st.approved)}${n(d.st.submitted)}${n(d.st.returned)}${n(d.st.draft)}<td><div class="done"><span class="track"><i style="width:${d.pct}%"></i></span><b>${d.pct}%</b></div></td></tr>`
+    })
+    .join('')
+  const kindColor = { submitted: 'submitted', returned: 'returned', diamond: 'pending', dashed: 'gold', draft: 'draft' }
+  const tasks = attention
+    .map((t) => `<li><span class="mk" style="color:var(--${kindColor[t.kind]})">${shape(t.kind, 10)}</span><span><b>${esc(t.title)}</b><small>${esc(t.meta)}</small></span><button class="link">${esc(t.action)}</button></li>`)
+    .join('')
+  const day = M.dd.format(new Date(D.audit[0].at))
+  const log = D.audit
+    .map((a) => `<li><time>${M.tm.format(new Date(a.at))}</time><span><b>${esc(a.label)}</b> · ${esc(a.user)}${a.summary && a.summary !== a.label ? ` — ${esc(a.summary.replace(/ — اعتماد$/, ''))}` : ''}</span></li>`)
+    .join('')
+  const a = announcement
+  return `<div class="app">${sidebar(D.nav, 'لوحة المتابعة')}<div>
+    ${topbar(u)}
+    <div class="strip"><span class="lvl">${shape('diamond', 9)} إعلان مهم</span><span class="msg"><b>${esc(a.title)}</b> — ${esc(a.body)}</span><button class="link">عرض</button><span class="x">${icon('x', 16)}</span></div>
+    <main class="main">
+      <div class="overline">السنة الدراسية ${year()} · ${esc(D.college)}</div>
+      <h1 class="page">لوحة المتابعة</h1>
+      <section class="summary">
+        <div class="kpi"><small>إنجاز إدخال الدرجات</small><span class="num">${M.completion.replace('%', '')}<span>%</span></span><span class="cap">${total} مادة · ${M.stat('الطلبة').value} طالباً · ${M.stat('الأقسام العلمية').value} أقسام</span></div>
+        <div class="lists"><div class="head"><span>حالة القوائم</span><span><b>${total}</b> قائمة</span></div><div class="bar">${bar}</div><div class="labels">${labels}</div></div>
+      </section>
+      <div class="cols">
+        <div>
+          <section class="block"><header><h2>متابعة الأقسام</h2><button class="link">تقرير الإنجاز التفصيلي</button></header>
+            <table class="ledger"><thead><tr><th>القسم</th><th class="n">المواد</th><th class="n">معتمدة</th><th class="n">بانتظار التدقيق</th><th class="n">معادة</th><th class="n">مسودة</th><th style="width:170px">إنجاز الإدخال</th></tr></thead><tbody>${deptRows}</tbody></table>
+          </section>
+          <section class="block" style="margin-top:34px"><header><h2>آخر العمليات</h2><button class="link">السجل الكامل</button></header><ul class="log"><li class="day">${day}</li>${log}</ul></section>
+        </div>
+        <div>
+          <section class="block"><header><h2>يتطلب انتباهاً<span class="c">${attention.length}</span></h2></header><ol class="tasks">${tasks}</ol></section>
+          <div class="entryline">${icon('lock-open', 16)}<span>إدخال الدرجات مفتوح لجميع الأقسام</span><button class="link">إدارة</button></div>
+        </div>
+      </div>
+    </main></div></div>`
+}
+
+function grades() {
+  const u = { ...S.user, roleLabel: `تدريسي — ${sheetMeta.dept}` }
+  const firstMissing = rows.findIndex((r) => r.total === '')
+  const body = rows
+    .map((r, i) => {
+      const miss = r.total === ''
+      const cur = i === firstMissing
+      const cell = (v, k) => `<td class="in ${miss ? 'miss' : ''} ${cur && k === 0 ? 'focus' : ''}">${miss ? '' : esc(v)}</td>`
+      return `<tr class="${cur ? 'cur' : ''}"><td class="c-n">${esc(r.seq)}</td><td class="c-name">${esc(r.name)}</td>${cell(r.cw[0], 0)}${cell(r.cw[1], 1)}<td class="sum">${esc(r.cwSum)}</td>${cell(r.fin[0], 2)}${cell(r.fin[1], 3)}<td class="sum">${esc(r.finSum)}</td><td class="tot">${esc(r.total)}</td><td class="lab ${r.label === 'ضعيف' ? 'fail' : ''}">${esc(r.label)}</td><td class="sp">${esc(r.special)}</td><td class="note"></td></tr>`
+    })
+    .join('')
+  const teaching = `<h6>أقسامي وموادي</h6><div class="dept"><i style="background:var(--d-ans)"></i>${esc(sheetMeta.dept)}</div>${S.teaching.map((t) => `<a class="sub ${t.active ? 'on' : ''}">${esc(t.name)}<small>${esc(t.meta)}</small></a>`).join('')}`
+  const navItems = S.nav.map((l) => ({ label: l, badge: M.teacherBadge(l) }))
+  const ctx = [year(), sheetMeta.dept, sheetMeta.stage, sheetMeta.shift, sheetMeta.term].map((x, i, a) => `<a>${esc(x)}</a>${i < a.length - 1 ? icon('chevron-left', 13) : ''}`).join('')
+  return `<div class="app">${sidebar(navItems, '', teaching)}<div>
+    ${topbar(u)}
+    <main class="main">
+      <nav class="ctx">${phone ? `${icon('chevron-right', 13)}<a>موادي الدراسية</a>` : ctx}</nav>
+      <div class="titlebar"><h1 class="page">${esc(S.title)}</h1><span class="status">${shape('draft', 10)} مسودة</span>
+        <div class="acts"><button class="btn">${icon('printer', 16)} طباعة</button><button class="btn">${icon('file-spreadsheet', 16)} Excel</button><button class="btn primary">${icon('send', 16)} إرسال إلى اللجنة</button></div></div>
+      <dl class="meta"><div><dt>التدريسي</dt><dd>${esc(sheetMeta.teacher)}</dd></div><div><dt>السعي</dt><dd>40 = نظري 25 + عملي 15</dd></div><div><dt>الامتحان النهائي</dt><dd>60 = عملي 25 + نظري 35</dd></div><div><dt>الطلبة</dt><dd>${S.counts.students}</dd></div></dl>
+      <div class="toolbar">
+        <span class="field">${icon('search', 16)} بحث باسم الطالب</span>
+        <span class="chip">الناقص فقط <b>${rows.length - entered}</b></span>
+        ${phone ? '' : `<span class="segc"><button class="on">مريح</button><button>مضغوط</button></span>`}
+        <span class="spacer"></span>
+        <span class="prog">أُدخلت درجات <b>${entered}</b> من ${rows.length}<span class="track"><i style="width:${(entered / rows.length) * 100}%"></i></span></span>
+        ${phone ? '' : `<span class="save">${shape('approved', 8)} محفوظ · ${esc(lastSaved)}</span>`}
+      </div>
+      <div class="legend"><span><i class="lg miss"></i>درجة ناقصة</span><span><i class="lg err"></i>قيمة تتجاوز الحد (لا تُحفظ)</span><span><i class="lg dirty"></i>عُدّلت ولم تُحفظ بعد</span><span><i class="lg calc"></i>عمود محسوب</span></div>
+      <div class="sheet"><table class="grid">
+        <thead><tr><th rowspan="2" class="c-n">ت</th><th rowspan="2" class="c-name">اسم الطالب</th><th colspan="3" class="grp">السعي الفصلي<span>40</span></th><th colspan="3" class="grp">الامتحان النهائي<span>60</span></th><th rowspan="2">الدرجة النهائية<span>من 100</span></th><th rowspan="2">التقدير</th><th rowspan="2">حالة خاصة</th><th rowspan="2" class="c-note">ملاحظات</th></tr>
+        <tr><th>النظري<span>25</span></th><th>العملي<span>15</span></th><th>المجموع<span>40</span></th><th>العملي<span>25</span></th><th>النظري<span>35</span></th><th>المجموع<span>60</span></th></tr></thead>
+        <tbody>${body}</tbody></table></div>
+      <div class="foot-hint"><span class="keys"><span class="kbd">Enter</span> <span class="kbd">↑</span><span class="kbd">↓</span> للتنقل</span><span class="keys">الصق عموداً من Excel مباشرة</span><span class="keys">«غ» غائب، «ح» محروم، «م» مؤجل</span><span class="keys"><span class="kbd">Ctrl S</span> للحفظ</span><span class="keys"><span class="kbd">?</span> كل الاختصارات</span>
+        <span class="bands">التقديرات حتى الآن: ${bandList.map((b) => `${esc(b.label)} <b>${b.n}</b>`).join(' · ')}</span></div>
+    </main>
+    <div class="actionbar"><span class="save">${shape('approved', 8)} محفوظ · ${esc(lastSaved)}</span><button class="btn primary">${icon('send', 16)} إرسال إلى اللجنة</button></div>
+  </div></div>`
+}
+
+function login() {
+  const L = DATA.login
+  return `<div class="login">
+    <div class="seal"><div class="rosette">${guilloche(420, 'var(--gold)', { layers: [{ R: 0.47, r: 0.071, d: 0.105, w: 0.32, o: 0.7 }, { R: 0.4, r: 0.083, d: 0.125, w: 0.4, o: 0.75 }, { R: 0.33, r: 0.055, d: 0.07, w: 0.4, o: 0.7 }] })}<img src="../../../public/icon-512.png" alt="شعار الكلية"></div>
+      <h1>نظام إدارة اللجنة الامتحانية</h1><p>${esc(D.college)} — ${esc(D.university)}</p><p class="feat">إدخال الدرجات · التدقيق والاعتماد · النتائج والتقارير</p></div>
+    <div class="panel"><h2>تسجيل الدخول</h2><p class="lead">بحساب الكلية الذي سلّمته لك إدارة النظام.</p>
+      <label>اسم المستخدم</label><div class="inp focus"><span class="caret"></span></div>
+      <label>كلمة المرور</label><div class="inp"><span class="eye">${icon('eye', 18)}</span></div>
+      <button class="btn primary go">دخول</button>
+      <p class="help">نسيت كلمة المرور؟ راجع مقرر القسم أو إدارة النظام.</p>
+      <div class="drawer">${icon('flask-conical', 16)}<span>حسابات الوضع التجريبي <b>${L.accounts.length}</b></span>${icon('chevron-down', 16)}</div>
+    </div>
+    <div class="credit">${esc(D.university)} · إعداد وتطوير: م.م سفيان محمد · © 2026 نظام إدارة اللجنة الامتحانية</div>
+  </div>`
+}
+
+const screen = (location.hash || '#dashboard').slice(1)
+document.getElementById('root').innerHTML = screen === 'login' ? login() : screen === 'grades' ? grades() : dashboard()
+</script>
+</body>
+</html>
