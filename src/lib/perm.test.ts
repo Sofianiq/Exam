@@ -35,15 +35,18 @@ describe('gradeEditBlock', () => {
     expect(gradeEditBlock(who('head', 'rad'), subject('approved'), open, open)).toMatch(/معتمدة/)
     expect(gradeEditBlock(who('head', 'rad'), subject('returned'), open, open)).toBeNull()
   })
-  it('never lets the committee edit grades', () => {
-    expect(gradeEditBlock(who('committee'), subject(), open, open)).toMatch(/صلاحية/)
+  it('lets the exam committee enter the final exam anywhere and anytime (like the assistant dean), never the coursework', () => {
+    expect(gradeEditBlock(who('committee'), subject(), open, open)).toBeNull()
+    expect(gradeEditBlock(who('committee'), subject('submitted'), closed, closed)).toBeNull()
+    expect(gradeEditBlockR2(who('committee'), subject('approved'), closed, open)).toBeNull()
+    expect(courseworkEditBlock(who('committee'), cwSubject('draft'), open, open)).toMatch(/التدريسي/)
   })
 })
 
 describe('workflowActions', () => {
-  it('committee approves or returns submitted sheets only', () => {
+  it('committee approves submitted sheets and, like senior management, the lists it enters directly; it never reopens approved ones', () => {
     expect(workflowActions(who('committee'), subject('submitted'), open, open)).toMatchObject({ approve: true, giveBack: true, toDraft: false })
-    expect(workflowActions(who('committee'), subject('draft'), open, open)).toMatchObject({ approve: false, giveBack: false })
+    expect(workflowActions(who('committee'), subject('draft'), open, open)).toMatchObject({ approve: true, giveBack: false })
     expect(workflowActions(who('committee'), subject('approved'), open, open).giveBack).toBe(false)
   })
   it('senior management can reopen approved sheets', () => {

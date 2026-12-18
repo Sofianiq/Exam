@@ -1,11 +1,11 @@
 import { courseworkComponents, courseworkSum, type CourseworkStats } from '../../lib/coursework'
 import { fmtNum } from '../../lib/format'
-import { CW_STATUS_LABEL } from '../../lib/labels'
+import { CW_STATUS_LABEL, SPECIAL_LABEL } from '../../lib/labels'
 import type { Student, Subject } from '../../lib/types'
 import { PrintHeader, PrintSignatures } from '../PrintParts'
 import type { ParsedRow } from './useGradeEditor'
 
-/** قائمة السعي المطبوعة (للتدريسي): درجات السعي ومجموعها فقط، دون أي شيء من الامتحان النهائي */
+/** قائمة السعي المطبوعة (للتدريسي): درجات السعي ومجموعها مع الحالة الخاصة والملاحظات، دون أي شيء من الامتحان النهائي */
 export function CourseworkPrint({
   subject,
   students,
@@ -43,6 +43,9 @@ export function CourseworkPrint({
             </th>
             <th rowSpan={split ? 2 : 1}>اسم الطالب</th>
             {split ? <th colSpan={cw.length + 1}>السعي الفصلي ({subject.coursework_max}%)</th> : <th>السعي الفصلي ({subject.coursework_max})</th>}
+            <th rowSpan={split ? 2 : 1} style={{ width: '24%' }}>
+              ملاحظات
+            </th>
           </tr>
           {split && (
             <tr>
@@ -67,6 +70,7 @@ export function CourseworkPrint({
                 </td>
                 {split && cw.map((c) => <td key={c.key}>{fmtNum(v?.[c.key] ?? null)}</td>)}
                 <td style={{ fontWeight: 700 }}>{fmtNum(courseworkSum(subject, v))}</td>
+                <td className="name">{[v?.special ? SPECIAL_LABEL[v.special] : '', v?.note ?? ''].filter(Boolean).join(' — ')}</td>
               </tr>
             )
           })}
