@@ -514,10 +514,13 @@ export interface PortalCard {
   login_count: number
 }
 
-/** سعي الطالب كما يُنشر: مجموع السعي لكل مادة فقط (دون تفصيل النظري والعملي) */
+/**
+ * سعي الطالب كما يُنشر: مجموع السعي لكل مادة فقط (دون تفصيل النظري والعملي).
+ * pending: لم تعتمد اللجنة سعي المادة بعد، فلا تُنشر درجته ويظهر للطالب «لم يُرصد بعد»
+ */
 export interface PortalCourseworkSnapshot {
   v: 1
-  subjects: { name: string; units: number | null; cw: number | null; max: number }[]
+  subjects: { name: string; units: number | null; cw: number | null; max: number; pending?: true }[]
 }
 
 /** نتيجة الطالب كما تُنشر: التقديرات والحالة فقط (دون درجات) */

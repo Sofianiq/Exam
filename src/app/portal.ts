@@ -17,13 +17,21 @@ import { buildClassResults, buildStudentReport, officialGrade } from './results'
 
 const bySort = (a: Subject, b: Subject) => a.term - b.term || a.sort - b.sort || a.name.localeCompare(b.name, 'ar')
 
-/** السعي: مجموع السعي لكل مادة فقط — لا يُنشر تفصيل النظري والعملي ولا أي درجة امتحان */
+/**
+ * السعي: مجموع السعي لكل مادة فقط — لا يُنشر تفصيل النظري والعملي ولا أي درجة امتحان.
+ * يُنشر سعي المواد التي اعتمدتها اللجنة الامتحانية وحدها؛ وتظهر بقية المواد للطالب «لم يُرصد بعد»
+ * (بلا درجة، مع pending) حتى يُعتمد سعيها ثم يُحدَّث النشر
+ */
 export function courseworkSnapshot(subjects: Subject[], grades: Map<string, Grade>, settings: Settings): PortalCourseworkSnapshot {
   return {
     v: 1,
     subjects: subjects
       .filter((x) => x.coursework_max > 0)
-      .map((x) => ({ name: x.name, units: x.units, cw: computeRow(x, grades.get(x.id), settings).coursework, max: x.coursework_max })),
+      .map((x) =>
+        x.cw_status === 'approved'
+          ? { name: x.name, units: x.units, cw: computeRow(x, grades.get(x.id), settings).coursework, max: x.coursework_max }
+          : { name: x.name, units: x.units, cw: null, max: x.coursework_max, pending: true },
+      ),
   }
 }
 
@@ -79,8 +87,8 @@ export function buildPortalSnapshots(
 }
 
 /**
- * سبب منع النشر (null = جاهز). النتيجة لا تُنشر قبل اعتماد كل قوائم الفصل حتى لا تظهر للطالب ناقصة،
- * والسعي لا يُنشر قبل أن تدققه اللجنة الامتحانية وتعتمده في كل مواد الفصل
+ * سبب منع النشر (null = جاهز). النتيجة لا تُنشر قبل اعتماد كل قوائم الفصل حتى لا تظهر للطالب ناقصة.
+ * السعي يُنشر متى اعتمدت اللجنة سعي مادة واحدة على الأقل (تظهر بقية المواد «لم يُرصد بعد»)
  */
 export function publishBlocker(
   kind: PortalKind,
@@ -94,8 +102,8 @@ export function publishBlocker(
     if (!c || c.subjects === 0) return `لا توجد مواد في ${name}`
     if (kind === 'results' && c.approved < c.subjects) return `${c.subjects - c.approved} من قوائم ${name} لم تُعتمد بعد`
     // قاعدة بيانات أقدم من الإصدار 11 لا تُرجع حالة السعي فلا يُمنع النشر
-    if (kind === 'coursework' && c.cw_subjects != null && (c.cw_approved ?? 0) < c.cw_subjects) {
-      return `سعي ${c.cw_subjects - (c.cw_approved ?? 0)} من مواد ${name} لم تعتمده اللجنة بعد`
+    if (kind === 'coursework' && c.cw_subjects != null && c.cw_subjects > 0 && !c.cw_approved) {
+      return `لم تعتمد اللجنة سعي أي مادة في ${name} بعد`
     }
   }
   return null

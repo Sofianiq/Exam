@@ -124,18 +124,23 @@ describe('DemoBackend', () => {
     await expect(b.saveGrades(draft.id, [{ student_id: students[0].id, r2_final_theory: 30 }])).rejects.toThrow(/اعتماد نتائج الدور الأول/)
   })
 
-  it('publishes coursework to students only after the committee approves it', async () => {
-    const { draft } = await teacherSubject()
+  it('publishes coursework once one subject is approved, never the mark of unapproved coursework', async () => {
+    const { draft, students } = await teacherSubject()
     await login('admin')
     const k = { year_id: draft.year_id, department_id: draft.department_id, stage: draft.stage, shift: draft.shift }
-    const pub = () => b.portalPublish({ ...k, term: draft.term, kind: 'coursework', snapshots: [] })
-    await expect(pub()).rejects.toThrow(/تعتمد اللجنة/)
-    const subs = await b.listSubjects({ ...k, term: draft.term })
-    for (const x of subs) if (x.coursework_max > 0 && x.cw_status !== 'approved') await b.setCourseworkStatus(x.id, 'approved')
+    const subs = (await b.listSubjects({ ...k, term: draft.term })).filter((x) => x.coursework_max > 0)
+    expect(subs.every((x) => x.cw_status !== 'approved')).toBe(true)
+    const snap = (cw: number | null) => [{ student_id: students[0].id, data: { v: 1 as const, subjects: [{ name: draft.name, units: 3, cw, max: 40 }] } }]
+    const pub = (cw: number | null) => b.portalPublish({ ...k, term: draft.term, kind: 'coursework', snapshots: snap(cw) })
+    await expect(pub(null)).rejects.toThrow(/لم تعتمد اللجنة/)
+    const other = subs.find((x) => x.id !== draft.id)!
+    await b.setCourseworkStatus(other.id, 'approved')
     const ov = await b.portalOverview(k.year_id)
     const c = ov.changes.find((x) => x.department_id === k.department_id && x.stage === k.stage && x.shift === k.shift && x.term === draft.term)!
-    expect(c.cw_approved).toBe(c.cw_subjects)
-    await expect(pub()).resolves.toEqual({ students: 0 })
+    expect([c.cw_approved, c.cw_subjects]).toEqual([1, subs.length])
+    // السعي غير المعتمد يُنشر بلا درجة فقط
+    await expect(pub(25)).rejects.toThrow(/لم تعتمده/)
+    await expect(pub(null)).resolves.toEqual({ students: 1 })
   })
 
   it('lets heads add students in paste order and skips duplicates', async () => {

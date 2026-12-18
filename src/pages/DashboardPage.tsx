@@ -196,8 +196,8 @@ function TeacherDashboard() {
         </Callout>
       )}
       {allSent && (
-        <Callout tone="success" icon={<CheckCircle2 />} className="mb-6" title="اكتملت مهمتك">
-          رُفع سعي كل موادك إلى اللجنة الامتحانية. درجات الامتحان النهائي يُدخلها أعضاء اللجنة.
+        <Callout tone="success" icon={<CheckCircle2 />} className="mb-6" title="شكراً لجهودك القيّمة">
+          رُفع سعي كل موادك إلى اللجنة الامتحانية، ونقدّر تعاونك والتزامك.
         </Callout>
       )}
       <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_360px]">

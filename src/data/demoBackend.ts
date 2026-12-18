@@ -628,8 +628,13 @@ export class DemoBackend implements Backend {
     if ((p.kind === 'coursework' && p.term === 0) || ![0, 1, 2].includes(p.term)) fail('بيانات النشر غير صالحة')
     const ids = new Set(this.db.students.filter((st) => sameClass(st, p)).map((st) => st.id))
     if (p.snapshots.some((x) => !ids.has(x.student_id))) fail('النشر يتضمن طالباً ليس من هذا الصف')
-    if (p.kind === 'coursework' && this.db.subjects.some((x) => sameClass(x, p) && x.term === p.term && x.coursework_max > 0 && x.cw_status !== 'approved')) {
-      fail('لا يُنشر السعي قبل أن تعتمد اللجنة الامتحانية سعي كل مواد الفصل')
+    if (p.kind === 'coursework') {
+      // يُنشر السعي متى اعتمدت اللجنة سعي مادة واحدة على الأقل، ولا تُنشر درجة سعي لم تعتمده اللجنة
+      const term = this.db.subjects.filter((x) => sameClass(x, p) && x.term === p.term && x.coursework_max > 0)
+      if (term.length > 0 && !term.some((x) => x.cw_status === 'approved')) fail('لم تعتمد اللجنة الامتحانية سعي أي مادة في هذا الفصل بعد')
+      const pending = new Set(term.filter((x) => x.cw_status !== 'approved').map((x) => x.name))
+      const leaks = p.snapshots.some((x) => 'subjects' in x.data && x.data.subjects.some((sub) => pending.has(sub.name) && sub.cw != null))
+      if (leaks) fail('لا تُنشر درجة سعي لم تعتمده اللجنة الامتحانية')
     }
     const same = (x: { department_id: string; stage: number; shift: string; year_id: string; term: number; kind: string }) =>
       sameClass(x as ClassKey, p) && x.term === p.term && x.kind === p.kind

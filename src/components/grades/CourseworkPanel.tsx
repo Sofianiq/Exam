@@ -112,12 +112,12 @@ export function CourseworkTeacherPanel({ subject, complete, count, canSubmit, bl
               {st === 'approved' ? (
                 <>
                   {subject.cw_reviewed_at && <span className="tabular-nums">{fmtDateTime(subject.cw_reviewed_at)} — </span>}
-                  يُنشر للطلبة في تطبيق الطالب بعد اعتماد سعي كل مواد الفصل.
+                  شكراً لجهودك، وأصبح السعي جاهزاً للنشر للطلبة في تطبيق الطالب.
                 </>
               ) : (
                 <>
                   {subject.cw_submitted_at && <span className="tabular-nums">{fmtDateTime(subject.cw_submitted_at)} — </span>}
-                  انتهت مهمتك في هذه المادة، والسعي بانتظار تدقيق اللجنة واعتماده.
+                  شكراً لجهودك القيّمة في هذه المادة، والسعي الآن بانتظار تدقيق اللجنة واعتماده.
                 </>
               )}
             </p>

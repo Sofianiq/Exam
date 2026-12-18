@@ -158,13 +158,26 @@ describe('student portal snapshots', () => {
     expect(isStalePublication({ term: 2, published_at: '2026-01-01T00:00:00Z' }, [{ ...base, term: 2 as const, changed_at: null }])).toBe(false)
   })
 
-  it('blocks publishing coursework before the committee approves the coursework of every subject', () => {
+  it('publishes coursework once the committee approves the coursework of at least one subject', () => {
     const changes = [
-      { term: 1 as const, subjects: 6, approved: 0, cw_subjects: 5, cw_approved: 3 },
-      { term: 2 as const, subjects: 5, approved: 0, cw_subjects: 5, cw_approved: 5 },
+      { term: 1 as const, subjects: 6, approved: 0, cw_subjects: 5, cw_approved: 0 },
+      { term: 2 as const, subjects: 5, approved: 0, cw_subjects: 5, cw_approved: 2 },
     ]
-    expect(publishBlocker('coursework', 1, changes)).toBe('سعي 2 من مواد الفصل الأول لم تعتمده اللجنة بعد')
+    expect(publishBlocker('coursework', 1, changes)).toBe('لم تعتمد اللجنة سعي أي مادة في الفصل الأول بعد')
     expect(publishBlocker('coursework', 2, changes)).toBeNull()
+  })
+
+  it('publishes only approved coursework; the other subjects go out without a mark («لم يُرصد بعد»)', () => {
+    const subs = [subject('p', 1), subject('q', 1, { cw_status: 'submitted' }), subject('r', 1, { cw_status: 'draft' })]
+    const gs = subs.map((x) => g(x.id, 's1', 20, 12, null, null))
+    const snaps = buildPortalSnapshots('coursework', 1, subs, [student('s1', 1)], gs, settings)
+    const data = snaps[0].data
+    if (!('subjects' in data)) throw new Error('expected a coursework snapshot')
+    expect(data.subjects.map((x) => [x.name, x.cw, x.pending ?? false])).toEqual([
+      ['مادة p', 32, false],
+      ['مادة q', null, true],
+      ['مادة r', null, true],
+    ])
   })
 
   it('a coursework publication goes stale only when the coursework changes, not when the final exam is entered', () => {

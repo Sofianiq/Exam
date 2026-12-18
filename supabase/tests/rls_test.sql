@@ -513,12 +513,21 @@ select t.ok((select (c ->> 'cw_subjects')::int = 1 and (c ->> 'cw_approved')::in
 select t.expect_error(format($$select public.portal_publish(jsonb_build_object('year_id', %L, 'department_id', %L, 'stage', 2, 'shift', 'morning', 'term', 1, 'kind', 'coursework', 'snapshots', '[]'::jsonb))$$, :'y', :'rad'),
                       '%تعتمد اللجنة%');
 select public.set_cw_status(:'su', 'approved');
+-- نشر جزئي: مادة لم يُعتمد سعيها تُنشر بلا درجة («لم يُرصد بعد»)، ولا تُقبل درجتها في النشر
+:as_radhead
+insert into public.subjects (year_id, department_id, stage, shift, term, name, coursework_max, cw_practical_max, practical_max)
+values (:'y', :'rad', 2, 'morning', 1, 'مادة لم يُعتمد سعيها', 40, 0, 0) returning id as spend \gset
+:as_admin
+select t.expect_error(format($$select public.portal_publish(jsonb_build_object('year_id', %L, 'department_id', %L, 'stage', 2, 'shift', 'morning', 'term', 1, 'kind', 'coursework',
+                      'snapshots', jsonb_build_array(jsonb_build_object('student_id', %L, 'data', jsonb_build_object('v', 1, 'subjects',
+                        jsonb_build_array(jsonb_build_object('name', 'مادة لم يُعتمد سعيها', 'cw', 30, 'max', 40)))))))$$, :'y', :'rad', :'st1'), '%لم تعتمده%');
 select t.expect_error(format($$select public.portal_publish(jsonb_build_object('year_id', %L, 'department_id', %L, 'stage', 2, 'shift', 'morning', 'term', 1, 'kind', 'coursework',
                       'snapshots', jsonb_build_array(jsonb_build_object('student_id', gen_random_uuid(), 'data', '{}'::jsonb))))$$, :'y', :'rad'), '%ليس من هذا الصف%');
 select t.ok((public.portal_publish(jsonb_build_object('year_id', :'y', 'department_id', :'rad', 'stage', 2, 'shift', 'morning', 'term', 1, 'kind', 'coursework',
              'exam_url', 'https://exam.example/', 'snapshots', jsonb_build_array(jsonb_build_object('student_id', :'st1',
-               'data', jsonb_build_object('v', 1, 'subjects', jsonb_build_array(jsonb_build_object('name', 'مادة', 'cw', 32, 'max', 40))))))) ->> 'students')::int = 1,
-            'coursework published');
+               'data', jsonb_build_object('v', 1, 'subjects', jsonb_build_array(jsonb_build_object('name', 'مادة', 'cw', 32, 'max', 40),
+                 jsonb_build_object('name', 'مادة لم يُعتمد سعيها', 'cw', null, 'max', 40, 'pending', true))))))) ->> 'students')::int = 1,
+            'coursework published once one subject is approved (the others without a mark)');
 select t.ok((select count(*) = 1 from public.audit_log where action = 'portal.publish') and (select count(*) = 1 from public.audit_log where action = 'portal.accounts'),
             'portal actions audited');
 insert into public.announcements (title, body, audience, department_id) values ('إعلان للطلبة', 'نص', 'students', null);
@@ -622,6 +631,8 @@ reset role;
 set role anon;
 select t.ok((public.portal_appeal_create('bad-token', :'st1', 1::smallint, 'coursework', 'مادة', 'أرجو مراجعة درجة السعي') ->> 'code') = 'session', 'appeal needs a session');
 select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة أخرى', 'أرجو مراجعة درجة السعي') ->> 'code') = 'invalid', 'only a published subject');
+select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة لم يُعتمد سعيها', 'أرجو مراجعة درجة السعي') ->> 'code') = 'invalid',
+            'no appeal on coursework that is not recorded yet');
 select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 2::smallint, 'coursework', 'مادة', 'أرجو مراجعة درجة السعي') ->> 'code') = 'invalid', 'only a published term');
 select t.ok((public.portal_appeal_create(:'ptoken2', gen_random_uuid(), 1::smallint, 'coursework', 'مادة', 'أرجو مراجعة درجة السعي') ->> 'code') = 'invalid', 'only the student’s own record');
 select t.ok((public.portal_appeal_create(:'ptoken2', :'st1', 1::smallint, 'coursework', 'مادة', 'قصير') ->> 'code') = 'weak', 'a clear reason is required');

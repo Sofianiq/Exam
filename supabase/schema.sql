@@ -2041,12 +2041,27 @@ begin
                                and s.year_id = v_year and s.department_id = v_dept and s.stage = v_stage and s.shift = v_shift)) then
     raise exception 'النشر يتضمن طالباً ليس من هذا الصف' using errcode = '22023';
   end if;
-  -- السعي لا يُنشر للطلبة قبل أن تدققه اللجنة الامتحانية وتعتمده في كل مواد الفصل
-  if v_kind = 'coursework' and exists (
-       select 1 from public.subjects s
-       where s.year_id = v_year and s.department_id = v_dept and s.stage = v_stage and s.shift = v_shift
-         and s.term = v_term and s.coursework_max > 0 and s.cw_status <> 'approved') then
-    raise exception 'لا يُنشر السعي قبل أن تعتمد اللجنة الامتحانية سعي كل مواد الفصل' using errcode = '22023';
+  -- السعي يُنشر متى اعتمدت اللجنة الامتحانية سعي مادة واحدة على الأقل في الفصل؛ وتظهر بقية المواد للطالب
+  -- «لم يُرصد بعد» بلا درجة: لا تُقبل في النشر درجةُ سعي لمادة لم تعتمد اللجنة سعيها
+  if v_kind = 'coursework' then
+    if exists (select 1 from public.subjects s
+               where s.year_id = v_year and s.department_id = v_dept and s.stage = v_stage and s.shift = v_shift
+                 and s.term = v_term and s.coursework_max > 0)
+       and not exists (select 1 from public.subjects s
+               where s.year_id = v_year and s.department_id = v_dept and s.stage = v_stage and s.shift = v_shift
+                 and s.term = v_term and s.coursework_max > 0 and s.cw_status = 'approved') then
+      raise exception 'لم تعتمد اللجنة الامتحانية سعي أي مادة في هذا الفصل بعد' using errcode = '22023';
+    end if;
+    if exists (
+         select 1
+         from jsonb_array_elements(coalesce(p->'snapshots', '[]')) x
+         cross join lateral jsonb_array_elements(case when jsonb_typeof(x.value->'data'->'subjects') = 'array'
+                                                      then x.value->'data'->'subjects' else '[]'::jsonb end) e
+         join public.subjects s on s.year_id = v_year and s.department_id = v_dept and s.stage = v_stage
+                               and s.shift = v_shift and s.term = v_term and s.name = e.value->>'name'
+         where s.cw_status <> 'approved' and jsonb_typeof(e.value->'cw') = 'number') then
+      raise exception 'لا تُنشر درجة سعي لم تعتمده اللجنة الامتحانية' using errcode = '22023';
+    end if;
   end if;
   delete from public.portal_snapshots sn using public.students s
    where sn.student_id = s.id and sn.term = v_term and sn.kind = v_kind
@@ -2283,6 +2298,10 @@ begin
   select * into sn from public.portal_snapshots where student_id = st.id and term = p_term and kind = p_kind;
   if not found or not jsonb_path_exists(sn.data, '$.** ? (@.name == $n)', jsonb_build_object('n', v_subject)) then
     return jsonb_build_object('ok', false, 'code', 'invalid', 'error', 'المادة غير موجودة في ما نُشر لك.');
+  end if;
+  -- لا طلب لإعادة النظر في سعي لم يُرصد بعد (لم تعتمده اللجنة أو لم يُدخل)
+  if p_kind = 'coursework' and jsonb_path_exists(sn.data, '$.subjects[*] ? (@.name == $n && @.cw == null)', jsonb_build_object('n', v_subject)) then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'error', 'لم يُرصد سعي هذه المادة بعد؛ يمكنك طلب إعادة النظر بعد نشره.');
   end if;
   if char_length(v_reason) < 10 then
     return jsonb_build_object('ok', false, 'code', 'weak', 'error', 'اكتب سبب الطلب بوضوح (10 أحرف على الأقل).');
