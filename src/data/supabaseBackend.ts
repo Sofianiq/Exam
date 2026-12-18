@@ -140,6 +140,9 @@ export class SupabaseBackend implements Backend {
     })
   }
 
+  /** دور المستخدم الحالي: التدريسي يقرأ سعي مواده فقط بدالة خاصة (لا يقرأ جدول الدرجات) */
+  private role: Profile['role'] | null = null
+
   private async rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
     try {
       return must<T>(await this.sb.rpc(fn, args))
@@ -161,6 +164,7 @@ export class SupabaseBackend implements Backend {
       await this.sb.auth.signOut()
       return null
     }
+    this.role = p.role
     return p
   }
 
@@ -178,6 +182,7 @@ export class SupabaseBackend implements Backend {
       await this.sb.auth.signOut()
       throw new AppError('الحساب غير مفعل. راجع إدارة النظام.')
     }
+    this.role = p.role
     void this.logEvent('auth.login', 'تسجيل دخول')
     return p
   }
@@ -185,6 +190,7 @@ export class SupabaseBackend implements Backend {
   async signOut(): Promise<void> {
     await this.logEvent('auth.logout', 'تسجيل خروج')
     await this.sb.auth.signOut()
+    this.role = null
   }
 
   async changeOwnPassword(current: string, next: string): Promise<void> {
@@ -406,6 +412,10 @@ export class SupabaseBackend implements Backend {
     await this.rpc('set_subject_status', { p_subject_id: id, p_status: status, p_note: note ?? null, p_round: round })
   }
 
+  async setCourseworkStatus(id: string, status: Exclude<SubjectStatus, 'draft'>, note?: string | null): Promise<void> {
+    await this.rpc('set_cw_status', { p_subject_id: id, p_status: status, p_note: note ?? null })
+  }
+
   // ---------- الخطة الدراسية ----------
   async listCurriculum(departmentId: string): Promise<CurriculumItem[]> {
     const rows = await fetchAll<CurriculumItem>((a, b) =>
@@ -573,6 +583,23 @@ export class SupabaseBackend implements Backend {
     // دفعات صغيرة تُجلب بالتوازي (بدل صفحات متتالية) وبالأعمدة المطلوبة فقط دون السجل الأصلي للنظام السابق
     const chunks: string[][] = []
     for (let i = 0; i < subjectIds.length; i += GRADE_CHUNK) chunks.push(subjectIds.slice(i, i + GRADE_CHUNK))
+    if (this.role === 'teacher') {
+      try {
+        const parts = await parallel(chunks, 6, (chunk) =>
+          fetchAll<CourseworkRow>((a, b) =>
+            this.sb.rpc('my_coursework_grades', { p_subject_ids: chunk }).order('subject_id').order('student_id').range(a, b),
+          ),
+        )
+        return parts.flat().map(courseworkGrade)
+      } catch (e) {
+        // قاعدة بيانات لم تُحدَّث بعد إلى الإصدار 11: يُقرأ الجدول ويُحذف منه كل ما عدا السعي
+        if (!(e instanceof AppError) || !/تحديث قاعدة البيانات|schema/.test(e.message)) throw e
+      }
+      const parts = await parallel(chunks, 6, (chunk) =>
+        fetchAll<Grade>((a, b) => this.sb.from('grades').select(GRADE_COLUMNS).in('subject_id', chunk).order('subject_id').order('student_id').range(a, b)),
+      )
+      return parts.flat().map((g) => courseworkGrade(normalizeGrade(g)))
+    }
     const parts = await parallel(chunks, 6, (chunk) =>
       fetchAll<Grade>((a, b) => this.sb.from('grades').select(GRADE_COLUMNS).in('subject_id', chunk).order('subject_id').order('student_id').range(a, b)),
     )
@@ -594,6 +621,8 @@ export class SupabaseBackend implements Backend {
       n_r2_needed: r.n_r2_needed ?? 0,
       n_r2_done: r.n_r2_done ?? 0,
       r2_status: r.r2_status ?? 'draft',
+      cw_status: r.cw_status ?? 'draft',
+      n_cw_complete: r.n_cw_complete ?? 0,
     }))
   }
 
@@ -664,6 +693,44 @@ function normalizeSubject(s: Subject): Subject {
     teacher_ids: s.teacher_ids ?? [],
     r2_deduction: num(s.r2_deduction),
     legacy: !!s.legacy,
+    // قبل الإصدار 11 من قاعدة البيانات لا توجد حالة للسعي
+    cw_status: s.cw_status ?? 'draft',
+    cw_note: s.cw_note ?? null,
+    cw_submitted_at: s.cw_submitted_at ?? null,
+    cw_submitted_by: s.cw_submitted_by ?? null,
+    cw_reviewed_at: s.cw_reviewed_at ?? null,
+    cw_reviewed_by: s.cw_reviewed_by ?? null,
+  }
+}
+
+/** سجل السعي كما تعيده الدالة my_coursework_grades */
+interface CourseworkRow {
+  subject_id: string
+  student_id: string
+  cw_theory: number | string | null
+  cw_practical: number | string | null
+  updated_at: string
+}
+
+/** سجل درجة فيه السعي وحده (ما يصل إلى التدريسي): كل ما سواه فارغ */
+function courseworkGrade(g: CourseworkRow | Grade): Grade {
+  return {
+    subject_id: g.subject_id,
+    student_id: g.student_id,
+    cw_theory: num(g.cw_theory as number | null),
+    cw_practical: num(g.cw_practical as number | null),
+    final_practical: null,
+    final_theory: null,
+    special: null,
+    note: null,
+    r2_final_practical: null,
+    r2_final_theory: null,
+    r2_special: null,
+    decision: null,
+    r2_decision: null,
+    final_override: null,
+    updated_at: g.updated_at,
+    updated_by: null,
   }
 }
 

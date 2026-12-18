@@ -60,7 +60,52 @@ export const canWriteSubject = (p: Who | null | undefined, s: Pick<Subject, 'dep
 export const entryOpenFor = (settings: Pick<Settings, 'entry_open'> | null | undefined, dept: Pick<Department, 'entry_open'> | null | undefined) =>
   (settings?.entry_open ?? true) && (dept?.entry_open ?? true)
 
-/** سبب منع تعديل الدرجات أو null إذا كان التعديل مسموحاً */
+/**
+ * التدريسي يُدخل السعي فقط ويرفعه إلى اللجنة الامتحانية. درجات الامتحان النهائي (والدور الثاني والحالات الخاصة)
+ * يُدخلها أعضاء اللجنة: مقرر القسم والإدارة العليا، ولا يراها التدريسي أصلاً (مطابق لقاعدة البيانات)
+ */
+export const isTeacherOnly = (p: Who | null | undefined) => p?.role === 'teacher'
+export const TEACHER_FINAL_BLOCK = 'درجات الامتحان النهائي يُدخلها أعضاء اللجنة الامتحانية، ومهمة التدريسي إدخال السعي فقط'
+export const TEACHER_R2_BLOCK = 'درجات الدور الثاني يُدخلها أعضاء اللجنة الامتحانية، ومهمة التدريسي إدخال السعي فقط'
+
+/** سبب منع تعديل السعي أو null: يُقفل على الجميع عدا الإدارة العليا متى رُفع أو اعتُمد، أو أُرسلت القائمة النهائية أو اعتُمدت */
+export function courseworkEditBlock(
+  p: Who | null | undefined,
+  s: Pick<Subject, 'department_id' | 'teacher_ids' | 'status' | 'cw_status'>,
+  settings: Pick<Settings, 'entry_open'> | null | undefined,
+  dept: Pick<Department, 'entry_open'> | null | undefined,
+): string | null {
+  if (!p) return 'غير مسجل الدخول'
+  if (!canWriteSubject(p, s)) return 'ليست لديك صلاحية على درجات هذه المادة'
+  if (isSuper(p)) return null
+  if (!(settings?.entry_open ?? true)) return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'
+  if (!(dept?.entry_open ?? true)) return 'إدخال الدرجات مغلق لهذا القسم'
+  if (s.cw_status === 'submitted') return 'السعي مرفوع إلى اللجنة الامتحانية ولا يمكن تعديله إلا بإذن مدير النظام'
+  if (s.cw_status === 'approved') return 'السعي معتمد من اللجنة الامتحانية ولا يمكن تعديله'
+  if (s.status === 'submitted') return 'القائمة مرسلة إلى اللجنة الامتحانية ولا يمكن تعديلها'
+  if (s.status === 'approved') return 'القائمة معتمدة ولا يمكن تعديلها'
+  return null
+}
+
+/** إعادة فتح السعي للتدريسي بعد رفعه أو اعتماده: لمدير النظام وحده */
+export const canReopenCoursework = (p: Who | null | undefined) => p?.role === 'admin'
+
+/** إجراءات السعي المتاحة للمستخدم: رفعه إلى اللجنة، اعتماده، إعادة فتحه للتدريسي */
+export function courseworkActions(
+  p: Who | null | undefined,
+  s: Pick<Subject, 'department_id' | 'teacher_ids' | 'status' | 'cw_status' | 'coursework_max'>,
+  settings: Pick<Settings, 'entry_open'> | null | undefined,
+  dept: Pick<Department, 'entry_open'> | null | undefined,
+) {
+  const has = s.coursework_max > 0
+  return {
+    submit: has && !canReview(p) && (s.cw_status === 'draft' || s.cw_status === 'returned') && courseworkEditBlock(p, s, settings, dept) == null,
+    approve: has && canReview(p) && (s.cw_status === 'submitted' || (isSuper(p) && (s.cw_status === 'draft' || s.cw_status === 'returned'))),
+    reopen:
+      has && canReopenCoursework(p) && (s.cw_status === 'submitted' || s.cw_status === 'approved') && s.status !== 'submitted' && s.status !== 'approved',
+  }
+}
+
 /** تُحجب الدرجات عن التدريسي عند غلق الإدخال (إن فُعّل ذلك في الإعدادات): تنتهي مهمته بتسليم الدرجات */
 export const gradesHiddenFor = (
   p: Who | null | undefined,
@@ -68,6 +113,7 @@ export const gradesHiddenFor = (
   dept: Pick<Department, 'entry_open'> | null | undefined,
 ) => p?.role === 'teacher' && !!settings?.hide_grades_when_closed && !entryOpenFor(settings, dept)
 
+/** سبب منع تعديل درجات الامتحان النهائي للدور الأول والحالات الخاصة والملاحظات أو null إذا كان التعديل مسموحاً */
 export function gradeEditBlock(
   p: Who | null | undefined,
   s: Pick<Subject, 'department_id' | 'teacher_ids' | 'status'>,
@@ -76,6 +122,7 @@ export function gradeEditBlock(
 ): string | null {
   if (!p) return 'غير مسجل الدخول'
   if (!canWriteSubject(p, s)) return 'ليست لديك صلاحية على درجات هذه المادة'
+  if (isTeacherOnly(p)) return TEACHER_FINAL_BLOCK
   if (isSuper(p)) return null
   if (!(settings?.entry_open ?? true)) return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'
   if (!(dept?.entry_open ?? true)) return 'إدخال الدرجات مغلق لهذا القسم'
@@ -93,6 +140,7 @@ export function gradeEditBlockR2(
 ): string | null {
   if (!p) return 'غير مسجل الدخول'
   if (!canWriteSubject(p, s)) return 'ليست لديك صلاحية على درجات هذه المادة'
+  if (isTeacherOnly(p)) return TEACHER_R2_BLOCK
   if (s.status !== 'approved') return 'يجب اعتماد نتائج الدور الأول قبل إدخال درجات الدور الثاني'
   if (isSuper(p)) return null
   if (!(settings?.entry_open ?? true)) return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'

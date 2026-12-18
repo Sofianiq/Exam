@@ -2,6 +2,7 @@
 import type * as ExcelJS from 'exceljs'
 import type { ClassResults } from '../app/results'
 import { componentsOf, type RowResult, type SheetStats } from './calc'
+import { courseworkComponents, courseworkSum, type CourseworkStats } from './coursework'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from './labels'
 import type { GradeValues, Settings, Student, Subject } from './types'
 
@@ -224,6 +225,83 @@ export async function exportSubjectXlsx(e: SubjectExport) {
   const ws = newSheet(wb, safeSheetName(e.subject.name, new Set()))
   writeSubjectSheet(ws, e)
   await downloadWorkbook(wb, `درجات ${e.subject.name} - ${e.deptName} - ${e.yearLabel}.xlsx`)
+}
+
+export interface CourseworkExport {
+  settings: Settings
+  deptName: string
+  yearLabel: string
+  subject: Subject
+  teachers: string
+  students: Student[]
+  values: Record<string, Partial<GradeValues> | undefined>
+  stats: CourseworkStats
+}
+
+/** قائمة السعي في Excel (للتدريسي): درجات السعي ومجموعها فقط */
+export async function exportCourseworkXlsx(e: CourseworkExport) {
+  const wb = await workbook()
+  const ws = newSheet(wb, safeSheetName(e.subject.name, new Set()))
+  const s = e.subject
+  const cw = courseworkComponents(s)
+  const split = cw.length > 1
+  const cols = 2 + cw.length + (split ? 1 : 0) + 1
+  ws.columns = [{ width: 5 }, { width: 34 }, ...Array.from({ length: cols - 3 }, () => ({ width: 13 })), { width: 22 }]
+
+  titleRow(ws, 1, cols, `${e.settings.university_name} — ${e.settings.college_name}`)
+  titleRow(ws, 2, cols, `قسم ${e.deptName}`, 12, LIGHT, GREEN)
+  titleRow(ws, 3, cols, `قائمة السعي الفصلي لمادة: ${s.name}`, 12, LIGHT, 'FF000000')
+  infoRow(ws, 4, cols, [
+    ['التدريسي', e.teachers || '—'],
+    ['العام الدراسي', e.yearLabel],
+  ])
+  infoRow(ws, 5, cols, [
+    ['المرحلة', `${stageShort(s.stage)} — ${SHIFT_LONG[s.shift]}`],
+    ['الفصل', TERM_LABEL[s.term]],
+  ])
+  ws.mergeCells(6, 1, 7, 1)
+  headerCell(ws.getCell(6, 1), 'ت')
+  ws.mergeCells(6, 2, 7, 2)
+  headerCell(ws.getCell(6, 2), 'اسم الطالب')
+  let col = 3
+  if (split) {
+    ws.mergeCells(6, col, 6, col + cw.length)
+    headerCell(ws.getCell(6, col), `السعي الفصلي (${s.coursework_max}%)`)
+    cw.forEach((c) => headerCell(ws.getCell(7, col++), `${c.label}\n(${c.max})`))
+    headerCell(ws.getCell(7, col++), `المجموع\n(${s.coursework_max})`)
+  } else {
+    ws.mergeCells(6, col, 7, col)
+    headerCell(ws.getCell(6, col++), `السعي الفصلي\n(${s.coursework_max})`)
+  }
+  ws.mergeCells(6, col, 7, col)
+  headerCell(ws.getCell(6, col), 'ملاحظات')
+  ws.getRow(6).height = 22
+  ws.getRow(7).height = 32
+
+  e.students.forEach((st, i) => {
+    const r = 8 + i
+    const v = e.values[st.id]
+    const zebra = i % 2 === 1
+    let c = 1
+    bodyCell(ws.getCell(r, c++), i + 1, { zebra })
+    bodyCell(ws.getCell(r, c++), st.full_name, { left: true, zebra })
+    if (split) cw.forEach((k) => bodyCell(ws.getCell(r, c++), v?.[k.key] ?? null, { zebra }))
+    bodyCell(ws.getCell(r, c++), courseworkSum(s, v), { bold: true, zebra })
+    bodyCell(ws.getCell(r, c++), st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : '', { left: true, zebra })
+  })
+
+  let r = 8 + e.students.length + 1
+  titleRow(ws, r++, cols, 'إحصائيات السعي', 11, LIGHT, GREEN)
+  infoRow(ws, r++, cols, [
+    ['عدد الطلبة', String(e.stats.count)],
+    ['أُدخل سعيهم', String(e.stats.complete)],
+  ])
+  infoRow(ws, r++, cols, [
+    ['أعلى / أدنى', e.stats.max == null ? '—' : `${e.stats.max} / ${e.stats.min}`],
+    ['معدل السعي', e.stats.avg == null ? '—' : String(e.stats.avg)],
+  ])
+  signatures(ws, r + 1, cols, ['توقيع التدريسي', 'رئيس القسم'])
+  await downloadWorkbook(wb, `سعي ${s.name} - ${e.deptName} - ${e.yearLabel}.xlsx`)
 }
 
 export interface MasterExport {

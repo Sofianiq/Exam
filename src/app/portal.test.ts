@@ -55,6 +55,12 @@ const subject = (id: string, term: 1 | 2, extra: Partial<Subject> = {}): Subject
   r2_submitted_at: null,
   r2_reviewed_at: null,
   r2_reviewed_by: null,
+  cw_status: 'approved',
+  cw_note: null,
+  cw_submitted_at: null,
+  cw_submitted_by: null,
+  cw_reviewed_at: null,
+  cw_reviewed_by: null,
   ...extra,
 })
 const student = (id: string, seq: number, extra: Partial<Student> = {}): Student => ({
@@ -150,6 +156,23 @@ describe('student portal snapshots', () => {
     expect(isStalePublication({ term: 0, published_at: '2026-07-01T00:00:00Z' }, changes)).toBe(false)
     expect(isStalePublication(undefined, changes)).toBe(false)
     expect(isStalePublication({ term: 2, published_at: '2026-01-01T00:00:00Z' }, [{ ...base, term: 2 as const, changed_at: null }])).toBe(false)
+  })
+
+  it('blocks publishing coursework before the committee approves the coursework of every subject', () => {
+    const changes = [
+      { term: 1 as const, subjects: 6, approved: 0, cw_subjects: 5, cw_approved: 3 },
+      { term: 2 as const, subjects: 5, approved: 0, cw_subjects: 5, cw_approved: 5 },
+    ]
+    expect(publishBlocker('coursework', 1, changes)).toBe('سعي 2 من مواد الفصل الأول لم تعتمده اللجنة بعد')
+    expect(publishBlocker('coursework', 2, changes)).toBeNull()
+  })
+
+  it('a coursework publication goes stale only when the coursework changes, not when the final exam is entered', () => {
+    const c = { department_id: 'd', stage: 1, shift: 'morning' as const, term: 1 as const, subjects: 3, approved: 0, cw_subjects: 3, cw_approved: 3 }
+    const changes = [{ ...c, changed_at: '2026-02-01T00:00:00Z', cw_changed_at: '2026-01-05T00:00:00Z' }]
+    expect(isStalePublication({ term: 1, kind: 'coursework', published_at: '2026-01-10T00:00:00Z' }, changes)).toBe(false)
+    expect(isStalePublication({ term: 1, kind: 'results', published_at: '2026-01-10T00:00:00Z' }, changes)).toBe(true)
+    expect(isStalePublication({ term: 1, kind: 'coursework', published_at: '2026-01-01T00:00:00Z' }, changes)).toBe(true)
   })
 
   it('builds the direct sign-in link for the card QR code', () => {

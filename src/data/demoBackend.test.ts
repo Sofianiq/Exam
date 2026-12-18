@@ -35,6 +35,8 @@ describe('DemoBackend', () => {
     await b.saveGrades(draft.id, [{ student_id: students[0].id, cw_theory: 20, cw_practical: 12, final_practical: 20, final_theory: 30, special: null, note: null, r2_final_practical: null, r2_final_theory: null, r2_special: null }])
     const g = await b.getGrades([draft.id])
     expect(g).toHaveLength(1)
+    // التدريسي يُدخل السعي فقط: تُهمل درجات الامتحان النهائي في طلبه
+    expect(g[0]).toMatchObject({ cw_theory: 20, cw_practical: 12, final_practical: null, final_theory: null })
     await expect(
       b.saveGrades(draft.id, [{ student_id: students[1].id, cw_theory: 26, cw_practical: null, final_practical: null, final_theory: null, special: null, note: null, r2_final_practical: null, r2_final_theory: null, r2_special: null }]),
     ).rejects.toThrow(/بين 0 و 25/)
@@ -55,22 +57,85 @@ describe('DemoBackend', () => {
     await expect(b.saveGrades(draft.id, [row])).resolves.toBeTruthy()
   })
 
-  it('runs the submit → return → approve workflow', async () => {
+  it('runs the coursework workflow: the teacher submits, it locks, only the system admin reopens, the committee approves', async () => {
     const { draft, students } = await teacherSubject()
+    const row = { student_id: students[0].id, cw_theory: 10 }
+    await b.saveGrades(draft.id, [row])
+    await expect(b.setSubjectStatus(draft.id, 'submitted')).rejects.toThrow(/أعضاء اللجنة/)
+    await b.setCourseworkStatus(draft.id, 'submitted')
+    await expect(b.saveGrades(draft.id, [{ ...row, cw_theory: 11 }])).rejects.toThrow(/مدير النظام/)
+    await expect(b.setCourseworkStatus(draft.id, 'approved')).rejects.toThrow(/اللجنة/)
+    for (const u of ['committee', 'dean', 'rad.head']) {
+      await login(u)
+      await expect(b.setCourseworkStatus(draft.id, 'returned', 'x')).rejects.toThrow(/مدير النظام/)
+    }
+    await login('admin')
+    await expect(b.setCourseworkStatus(draft.id, 'returned')).rejects.toThrow(/ملاحظة/)
+    await b.setCourseworkStatus(draft.id, 'returned', 'راجع السعي')
+    await login('rad01')
+    expect((await b.getSubject(draft.id))!).toMatchObject({ cw_status: 'returned', cw_note: 'راجع السعي' })
+    await b.saveGrades(draft.id, [{ ...row, cw_theory: 11 }])
+    await b.setCourseworkStatus(draft.id, 'submitted')
+    await login('committee')
+    await b.setCourseworkStatus(draft.id, 'approved')
+    await login('rad01')
+    await expect(b.saveGrades(draft.id, [{ ...row, cw_theory: 12 }])).rejects.toThrow(/معتمد/)
+    await login('admin')
+    const log = await b.listAudit({ action_prefix: 'subject.cw_' })
+    expect(log.map((x) => x.action).sort()).toEqual(['subject.cw_approved', 'subject.cw_returned', 'subject.cw_submitted', 'subject.cw_submitted'])
+  })
+
+  it('runs the final-list workflow: the head enters the final exam and submits, the committee returns and approves', async () => {
+    const { draft, students } = await teacherSubject()
+    await login('rad.head')
+    const row = { student_id: students[0].id, final_practical: 20, final_theory: 30 }
+    await b.saveGrades(draft.id, [row])
     await b.setSubjectStatus(draft.id, 'submitted')
-    const row = { student_id: students[0].id, cw_theory: 10, cw_practical: null, final_practical: null, final_theory: null, special: null, note: null, r2_final_practical: null, r2_final_theory: null, r2_special: null }
-    await expect(b.saveGrades(draft.id, [row])).rejects.toThrow(/مرسلة/)
+    await expect(b.saveGrades(draft.id, [{ ...row, final_theory: 31 }])).rejects.toThrow(/مرسلة/)
     await login('committee')
     await expect(b.setSubjectStatus(draft.id, 'returned')).rejects.toThrow(/ملاحظة/)
     await b.setSubjectStatus(draft.id, 'returned', 'راجع الدرجات')
-    await login('rad01')
-    await b.saveGrades(draft.id, [row])
+    await login('rad.head')
+    await b.saveGrades(draft.id, [{ ...row, final_theory: 31 }])
     await b.setSubjectStatus(draft.id, 'submitted')
     await login('committee')
     await b.setSubjectStatus(draft.id, 'approved')
+    // اعتماد القائمة النهائية اعتماد لسعيها
+    expect((await b.getSubject(draft.id))!.cw_status).toBe('approved')
     await login('dean')
-    await expect(b.saveGrades(draft.id, [{ ...row, cw_theory: 11 }])).rejects.toThrow(/سبب/)
-    await expect(b.saveGrades(draft.id, [{ ...row, cw_theory: 11 }], 'تصحيح')).resolves.toBeTruthy()
+    await expect(b.saveGrades(draft.id, [{ student_id: students[0].id, cw_theory: 11 }])).rejects.toThrow(/سبب/)
+    await expect(b.saveGrades(draft.id, [{ student_id: students[0].id, cw_theory: 11 }], 'تصحيح')).resolves.toBeTruthy()
+  })
+
+  it('hides the final exam from teachers and keeps the fields entered by others', async () => {
+    const { draft, students } = await teacherSubject()
+    await login('rad.head')
+    await b.saveGrades(draft.id, [{ student_id: students[0].id, final_practical: 20, final_theory: 30 }])
+    await login('rad01')
+    await b.saveGrades(draft.id, [{ student_id: students[0].id, cw_theory: 20, cw_practical: 12, final_theory: 0, special: 'absent' }])
+    const [g] = await b.getGrades([draft.id])
+    expect(g).toMatchObject({ cw_theory: 20, cw_practical: 12, final_practical: null, final_theory: null, special: null })
+    const p = (await b.listProgress('y-2026')).find((x) => x.subject_id === draft.id)!
+    expect(p.n_complete + p.n_pass + p.n_fail).toBe(0)
+    await login('rad.head')
+    const [h] = await b.getGrades([draft.id])
+    expect(h).toMatchObject({ cw_theory: 20, cw_practical: 12, final_practical: 20, final_theory: 30, special: null })
+    expect((await b.listProgress('y-2026')).find((x) => x.subject_id === draft.id)!.n_cw_complete).toBe(1)
+    await expect(b.saveGrades(draft.id, [{ student_id: students[0].id, r2_final_theory: 30 }])).rejects.toThrow(/اعتماد نتائج الدور الأول/)
+  })
+
+  it('publishes coursework to students only after the committee approves it', async () => {
+    const { draft } = await teacherSubject()
+    await login('admin')
+    const k = { year_id: draft.year_id, department_id: draft.department_id, stage: draft.stage, shift: draft.shift }
+    const pub = () => b.portalPublish({ ...k, term: draft.term, kind: 'coursework', snapshots: [] })
+    await expect(pub()).rejects.toThrow(/تعتمد اللجنة/)
+    const subs = await b.listSubjects({ ...k, term: draft.term })
+    for (const x of subs) if (x.coursework_max > 0 && x.cw_status !== 'approved') await b.setCourseworkStatus(x.id, 'approved')
+    const ov = await b.portalOverview(k.year_id)
+    const c = ov.changes.find((x) => x.department_id === k.department_id && x.stage === k.stage && x.shift === k.shift && x.term === draft.term)!
+    expect(c.cw_approved).toBe(c.cw_subjects)
+    await expect(pub()).resolves.toEqual({ students: 0 })
   })
 
   it('lets heads add students in paste order and skips duplicates', async () => {
@@ -117,7 +182,7 @@ describe('DemoBackend', () => {
     const failer = students.find((st) => computeRow(draftR2, byStudent.get(st.id), settings).needsR2)!
     const row = (id: string, extra: object) => ({ ...byStudent.get(id)!, student_id: id, ...extra })
     await expect(b.saveGrades(draftR2.id, [row(passer.id, { r2_final_theory: 20 })])).rejects.toThrow(/ناجح في الدور الأول/)
-    await expect(b.saveGrades(draftR2.id, [row(failer.id, { cw_theory: 0 })])).rejects.toThrow(/معتمدة/)
+    await expect(b.saveGrades(draftR2.id, [row(failer.id, { cw_theory: 0 })])).rejects.toThrow(/معتمد/)
     await expect(b.saveGrades(draftR2.id, [row(failer.id, { r2_special: 'absent' })])).resolves.toBeTruthy()
     await b.setSubjectStatus(draftR2.id, 'submitted', null, 2)
     await expect(b.saveGrades(draftR2.id, [row(failer.id, { r2_special: null })])).rejects.toThrow(/الدور الثاني مرسلة/)

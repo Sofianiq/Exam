@@ -78,14 +78,25 @@ export function buildPortalSnapshots(
   })
 }
 
-/** سبب منع النشر (null = جاهز). النتيجة لا تُنشر قبل اعتماد كل قوائم الفصل حتى لا تظهر للطالب ناقصة */
-export function publishBlocker(kind: PortalKind, term: PortalTerm, changes: Pick<PortalChange, 'term' | 'subjects' | 'approved'>[]): string | null {
+/**
+ * سبب منع النشر (null = جاهز). النتيجة لا تُنشر قبل اعتماد كل قوائم الفصل حتى لا تظهر للطالب ناقصة،
+ * والسعي لا يُنشر قبل أن تدققه اللجنة الامتحانية وتعتمده في كل مواد الفصل
+ */
+export function publishBlocker(
+  kind: PortalKind,
+  term: PortalTerm,
+  changes: Pick<PortalChange, 'term' | 'subjects' | 'approved' | 'cw_subjects' | 'cw_approved'>[],
+): string | null {
   const terms = term === 0 ? [1, 2] : [term]
   for (const t of terms) {
     const c = changes.find((x) => x.term === t)
     const name = t === 1 ? 'الفصل الأول' : 'الفصل الثاني'
     if (!c || c.subjects === 0) return `لا توجد مواد في ${name}`
     if (kind === 'results' && c.approved < c.subjects) return `${c.subjects - c.approved} من قوائم ${name} لم تُعتمد بعد`
+    // قاعدة بيانات أقدم من الإصدار 11 لا تُرجع حالة السعي فلا يُمنع النشر
+    if (kind === 'coursework' && c.cw_subjects != null && (c.cw_approved ?? 0) < c.cw_subjects) {
+      return `سعي ${c.cw_subjects - (c.cw_approved ?? 0)} من مواد ${name} لم تعتمده اللجنة بعد`
+    }
   }
   return null
 }
@@ -105,15 +116,22 @@ export function portalLoginUrl(portalUrl: string | null | undefined, loginId: st
   return `${base}${base.endsWith('/') ? '' : '/'}#/login?u=${encodeURIComponent(loginId)}${code ? `&c=${encodeURIComponent(code)}` : ''}`
 }
 
-/** آخر تغيير في درجات الفصل (أو الفصلين للنتيجة السنوية) كما يعيده ملخص البوابة */
-export function changedAtOf(term: PortalTerm, changes: PortalChange[]): string | null {
+/**
+ * آخر تغيير في درجات الفصل (أو الفصلين للنتيجة السنوية) كما يعيده ملخص البوابة.
+ * للسعي: آخر تعديل على السعي أو اعتماده فقط، فلا يُعدّ السعي المنشور قديماً لأن اللجنة أدخلت الامتحان النهائي بعده
+ */
+export function changedAtOf(term: PortalTerm, changes: PortalChange[], kind: PortalKind = 'results'): string | null {
   const terms = term === 0 ? [1, 2] : [term]
-  return changes.filter((c) => terms.includes(c.term)).reduce<string | null>((m, c) => (c.changed_at && (!m || c.changed_at > m) ? c.changed_at : m), null)
+  const at = (c: PortalChange) => (kind === 'coursework' && c.cw_changed_at !== undefined ? c.cw_changed_at : c.changed_at)
+  return changes.filter((c) => terms.includes(c.term)).reduce<string | null>((m, c) => {
+    const x = at(c)
+    return x && (!m || x > m) ? x : m
+  }, null)
 }
 
 /** هل تغيّرت الدرجات بعد آخر نشر؟ (يحتاج الطلبة إلى «تحديث النشر» ليروا الجديد) */
-export function isStalePublication(pub: { term: PortalTerm; published_at: string } | undefined, changes: PortalChange[]): boolean {
+export function isStalePublication(pub: { term: PortalTerm; published_at: string; kind?: PortalKind } | undefined, changes: PortalChange[]): boolean {
   if (!pub) return false
-  const at = changedAtOf(pub.term, changes)
+  const at = changedAtOf(pub.term, changes, pub.kind)
   return !!at && at > pub.published_at
 }

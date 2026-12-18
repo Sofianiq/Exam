@@ -6,7 +6,8 @@ import { useProgress, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { useToast } from '../components/feedback'
 import { PrintHeader, PrintSignatures } from '../components/PrintParts'
-import { Button, Card, LoadingBlock, PageHeader, ProgressBar, Segmented, Select, StatusBadge } from '../components/ui'
+import { CourseworkBadge } from '../components/grades/CourseworkPanel'
+import { Button, Card, LoadingBlock, PageHeader, ProgressBar, Segmented, Select, StatusBadge, cx } from '../components/ui'
 import { backend } from '../data'
 import { displayName, fmtNum, fmtPct, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, STATUS_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
@@ -35,7 +36,7 @@ export function ProgressPage() {
         a.term - b.term ||
         a.sort - b.sort,
     )
-  const empty: SubjectProgress = { subject_id: '', year_id: '', department_id: '', stage: 1, shift: 'morning', term: 1, status: 'draft', n_students: 0, n_complete: 0, n_pass: 0, n_fail: 0, n_special: 0, avg_total: null, r2_status: 'draft', n_r2_needed: 0, n_r2_done: 0 }
+  const empty: SubjectProgress = { subject_id: '', year_id: '', department_id: '', stage: 1, shift: 'morning', term: 1, status: 'draft', n_students: 0, n_complete: 0, n_pass: 0, n_fail: 0, n_special: 0, avg_total: null, r2_status: 'draft', n_r2_needed: 0, n_r2_done: 0, cw_status: 'draft', n_cw_complete: 0 }
   const prog = (id: string) => pmap.get(id) ?? empty
 
   const teacherRows = useMemoTeachers(list, prog)
@@ -166,7 +167,10 @@ export function ProgressPage() {
                         <td className="text-center text-sm tabular-nums">{graded ? fmtPct(p.n_pass / graded) : '—'}</td>
                         <td className="text-center text-sm tabular-nums">{fmtNum(p.avg_total) || '—'}</td>
                         <td>
-                          <StatusBadge status={x.status} />
+                          <div className="flex flex-col items-start gap-1">
+                            <StatusBadge status={x.status} />
+                            {x.coursework_max > 0 && <CourseworkBadge status={x.cw_status} prefix="السعي: " />}
+                          </div>
                         </td>
                       </tr>
                     )
@@ -239,17 +243,40 @@ interface TeacherRow {
   submitted: number
   returned: number
   approved: number
+  /** مواد التدريسي التي فيها سعي، والتي رفع سعيها إلى اللجنة (أو اعتُمد) */
+  cwTotal: number
+  cwSent: number
 }
 
-function useMemoTeachers(list: { id: string; teacher_ids: string[]; status: string }[], prog: (id: string) => SubjectProgress): TeacherRow[] {
+function useMemoTeachers(
+  list: { id: string; teacher_ids: string[]; status: string; coursework_max: number; cw_status: string }[],
+  prog: (id: string) => SubjectProgress,
+): TeacherRow[] {
   const s = useSession()
   const map = new Map<string, TeacherRow & { cells: number; done: number }>()
   for (const x of list) {
     const ids = x.teacher_ids.length ? x.teacher_ids : ['—']
     for (const id of ids) {
-      const row = map.get(id) ?? { id, name: id === '—' ? 'غير محدد' : displayName(s.profileById(id)) || '—', subjects: 0, ratio: 0, draft: 0, submitted: 0, returned: 0, approved: 0, cells: 0, done: 0 }
+      const row = map.get(id) ?? {
+        id,
+        name: id === '—' ? 'غير محدد' : displayName(s.profileById(id)) || '—',
+        subjects: 0,
+        ratio: 0,
+        draft: 0,
+        submitted: 0,
+        returned: 0,
+        approved: 0,
+        cwTotal: 0,
+        cwSent: 0,
+        cells: 0,
+        done: 0,
+      }
       const p = prog(x.id)
       row.subjects++
+      if (x.coursework_max > 0) {
+        row.cwTotal++
+        if (x.cw_status === 'submitted' || x.cw_status === 'approved') row.cwSent++
+      }
       row.cells += p.n_students
       row.done += p.n_complete
       row[x.status as 'draft' | 'submitted' | 'returned' | 'approved']++
@@ -268,6 +295,7 @@ function TeacherTable({ rows, print }: { rows: TeacherRow[]; print?: boolean }) 
             <th>التدريسي</th>
             <th>المواد</th>
             <th className={print ? '' : 'min-w-36'}>نسبة الإكمال</th>
+            <th>رفع السعي</th>
             <th>مسودة</th>
             <th>بانتظار التدقيق</th>
             <th>معادة</th>
@@ -288,6 +316,9 @@ function TeacherTable({ rows, print }: { rows: TeacherRow[]; print?: boolean }) 
                     <span className="w-12 text-xs tabular-nums">{fmtPct(r.ratio)}</span>
                   </div>
                 )}
+              </td>
+              <td className={print ? 'text-center tabular-nums' : cx('text-center tabular-nums', r.cwTotal > 0 && r.cwSent === r.cwTotal ? 'font-semibold text-success' : 'text-ink')}>
+                {r.cwSent}/{r.cwTotal}
               </td>
               <td className="text-center tabular-nums">{r.draft}</td>
               <td className="text-center tabular-nums">{r.submitted}</td>

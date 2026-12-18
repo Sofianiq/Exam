@@ -47,7 +47,9 @@ export function useNavItems() {
 
   // عدد القوائم بانتظار التدقيق من قائمة المواد المشتركة (خفيفة) بدل تقرير الإنجاز
   const reviewQ = useSubjects({ year_id: s.yearId }, canReview(profile))
-  const pendingReview = reviewQ.data?.filter((p) => p.status === 'submitted' || (p.status === 'approved' && p.r2_status === 'submitted')).length ?? 0
+  // يشمل السعي المرفوع من التدريسيين بانتظار اعتماده
+  const pendingReview =
+    reviewQ.data?.filter((p) => p.status === 'submitted' || (p.status === 'approved' && p.r2_status === 'submitted') || p.cw_status === 'submitted').length ?? 0
   const annQ = useAnnouncements()
   const { seen } = useSeenAnnouncements(profile.id)
   const unreadAnn = (annQ.data ?? []).filter((a) => isActive(a) && isForStaff(a) && !seen.has(a.id)).length
@@ -60,7 +62,8 @@ export function useNavItems() {
   const items: NavItem[] = [{ to: '/', label: 'لوحة المتابعة', icon: LayoutDashboard, end: true }]
   items.push({ to: '/announcements', label: 'الإعلانات', icon: Megaphone, badge: unreadAnn })
   if (profile.role === 'teacher') items.push({ to: '/my-subjects', label: 'موادي الدراسية', icon: BookOpenCheck })
-  items.push({ to: '/round2', label: 'الدور الثاني', icon: RotateCcw })
+  // الدور الثاني امتحان نهائي يُدخله أعضاء اللجنة، فلا يظهر للتدريسي
+  if (profile.role !== 'teacher') items.push({ to: '/round2', label: 'الدور الثاني', icon: RotateCcw })
   const R = 'الأقسام والنتائج'
   if (canViewAll(profile)) items.push({ section: R, to: '/departments', label: 'الأقسام العلمية', icon: Building2 })
   if (profile.role === 'head' && profile.department_id) items.push({ section: R, to: `/departments/${profile.department_id}`, label: 'قسمي', icon: Building2 })

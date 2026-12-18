@@ -20,6 +20,13 @@ interface Props {
   onPasteRows?: (count: number) => void
   /** الطلبة الذين عُدّلت درجاتهم ولم تُحفظ بعد (للإشارة في الجدول) */
   dirtyIds?: ReadonlySet<string>
+  /**
+   * قفل كل جزء على حدة: السعي (يقفل متى رُفع إلى اللجنة) والامتحان النهائي مع الحالة الخاصة والملاحظات.
+   * إن لم يُحدَّد فـ readOnly يقفل الجدول كله
+   */
+  lock?: { coursework: boolean; final: boolean }
+  /** قائمة التدريسي: أعمدة السعي ومجموعه فقط، بلا امتحان نهائي ولا تقدير ولا حالة خاصة */
+  courseworkOnly?: boolean
 }
 
 interface Layout {
@@ -29,6 +36,9 @@ interface Layout {
   showCwSum: boolean
   showFinSum: boolean
   courseworkMax: number
+  cwOnly: boolean
+  lockCw: boolean
+  lockFin: boolean
 }
 
 /** معالجات ثابتة المرجع (تقرأ أحدث القيم من مرجع) حتى لا يُعاد رسم كل الصفوف عند الكتابة في صف واحد */
@@ -39,13 +49,25 @@ interface Handlers {
   commitSpecial: (studentId: string, key: GradeComponent, raw: string, max: number) => void
 }
 
-export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnly, highlightMissing, onChange, onPasteRows, dirtyIds }: Props) {
+export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnly, highlightMissing, onChange, onPasteRows, dirtyIds, lock, courseworkOnly = false }: Props) {
+  const lockCw = lock ? lock.coursework : readOnly
+  const lockFin = lock ? lock.final : readOnly
   const layout = useMemo<Layout>(() => {
-    const comps = componentsOf(subject)
-    const cw = comps.filter((c) => c.group === 'coursework')
-    const fin = comps.filter((c) => c.group === 'final')
-    return { comps, cw, fin, showCwSum: cw.length > 1, showFinSum: fin.length > 1, courseworkMax: subject.coursework_max }
-  }, [subject])
+    const all = componentsOf(subject)
+    const cw = all.filter((c) => c.group === 'coursework')
+    const fin = courseworkOnly ? [] : all.filter((c) => c.group === 'final')
+    return {
+      comps: [...cw, ...fin],
+      cw,
+      fin,
+      showCwSum: cw.length > 1,
+      showFinSum: fin.length > 1,
+      courseworkMax: subject.coursework_max,
+      cwOnly: courseworkOnly,
+      lockCw,
+      lockFin,
+    }
+  }, [subject, courseworkOnly, lockCw, lockFin])
   const { cw, fin, showCwSum, showFinSum } = layout
   const tableRef = useRef<HTMLTableElement>(null)
   const headRef = useRef<HTMLTableRowElement>(null)
@@ -91,6 +113,8 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
         focusCell(to[0], to[1])
       },
       commitSpecial: (id, key, raw, max) => {
+        // قائمة التدريسي لا تقبل الحالات الخاصة (تبقى القيمة ظاهرة مع رسالة الخطأ)
+        if (latest.current.layout.cwOnly) return
         const p = parseGradeInput(raw, max)
         if (p.kind === 'special') latest.current.onChange(id, { [key]: '', special: p.code })
       },
@@ -107,8 +131,10 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
           cells.forEach((raw, dc) => {
             const comp = lay.comps[c + dc]
             if (!comp) return
+            // لا يُلصق في جزء مقفل (السعي المرفوع، أو الامتحان النهائي لمن لا يملكه)
+            if (comp.group === 'coursework' ? lay.lockCw : lay.lockFin) return
             const p = parseGradeInput(raw, comp.max)
-            if (p.kind === 'special') {
+            if (p.kind === 'special' && !lay.cwOnly) {
               patch.special = p.code
               patch[comp.key] = ''
             } else {
@@ -123,15 +149,16 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
     }
   }, [])
 
+  // قائمة التدريسي: أعمدة السعي بعرض ثابت ويأخذ اسم الطالب ما بقي (لا تتمدد خانات الأرقام على عرض الصفحة)
   const head = (c: ComponentDef) => (
-    <th key={c.key} className="px-1 py-2 text-center text-caption font-medium text-muted">
+    <th key={c.key} className={cx('px-1 py-2 text-center text-caption font-medium text-muted', courseworkOnly && 'w-40')}>
       {c.group === 'coursework' ? (cw.length > 1 ? c.label.replace('السعي ', '') : 'الدرجة') : fin.length > 1 ? c.label.replace(' النهائي', '') : 'الدرجة'}
       <span className="block font-normal tabular-nums text-faint">({c.max})</span>
     </th>
   )
 
   return (
-    <table ref={tableRef} className="grade-grid w-full min-w-[860px] text-sm">
+    <table ref={tableRef} className={cx('grade-grid w-full text-sm', courseworkOnly ? 'min-w-[520px]' : 'min-w-[860px]')}>
       <thead>
         <tr ref={headRef}>
           <th rowSpan={2} className="sticky-col start-0 w-11 px-2 py-2 text-center text-caption font-medium text-muted">ت</th>
@@ -146,18 +173,22 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
               الامتحان النهائي ({100 - subject.coursework_max}%)
             </th>
           )}
-          <th rowSpan={2} className="grid-group w-20 px-2 py-2 text-center text-meta font-semibold text-ink">
-            الدرجة النهائية
-            <span className="block font-normal text-faint">(100)</span>
-          </th>
-          <th rowSpan={2} className="w-20 px-2 py-2 text-center text-caption font-medium text-muted">التقدير</th>
-          <th rowSpan={2} className="w-24 px-2 py-2 text-center text-caption font-medium text-muted">حالة خاصة</th>
-          <th rowSpan={2} className="min-w-32 px-2 py-2 text-start text-caption font-medium text-muted">ملاحظات</th>
+          {!courseworkOnly && (
+            <>
+              <th rowSpan={2} className="grid-group w-20 px-2 py-2 text-center text-meta font-semibold text-ink">
+                الدرجة النهائية
+                <span className="block font-normal text-faint">(100)</span>
+              </th>
+              <th rowSpan={2} className="w-20 px-2 py-2 text-center text-caption font-medium text-muted">التقدير</th>
+              <th rowSpan={2} className="w-24 px-2 py-2 text-center text-caption font-medium text-muted">حالة خاصة</th>
+              <th rowSpan={2} className="min-w-32 px-2 py-2 text-start text-caption font-medium text-muted">ملاحظات</th>
+            </>
+          )}
         </tr>
         <tr>
           {cw.map(head)}
           {showCwSum && (
-            <th className="px-1 py-2 text-center text-caption font-medium text-muted">
+            <th className={cx('px-1 py-2 text-center text-caption font-medium text-muted', courseworkOnly && 'w-28')}>
               المجموع<span className="block font-normal tabular-nums text-faint">({subject.coursework_max})</span>
             </th>
           )}
@@ -179,7 +210,6 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
             d={drafts[st.id]}
             p={parsed[st.id]}
             layout={layout}
-            readOnly={readOnly}
             highlightMissing={highlightMissing}
             dirty={!!dirtyIds?.has(st.id)}
             h={handlers}
@@ -197,7 +227,6 @@ interface RowProps {
   d: DraftRow | undefined
   p: ParsedRow | undefined
   layout: Layout
-  readOnly: boolean
   highlightMissing: boolean
   dirty: boolean
   h: Handlers
@@ -211,8 +240,8 @@ const sumCell = (v: number | null, max: number) => (
 )
 
 /** صف طالب واحد — لا يُعاد رسمه إلا إذا تغيرت درجاته أو حالته */
-const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, readOnly, highlightMissing, dirty, h }: RowProps) {
-  const { cw, fin, showCwSum, showFinSum, courseworkMax } = layout
+const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, highlightMissing, dirty, h }: RowProps) {
+  const { cw, fin, showCwSum, showFinSum, courseworkMax, cwOnly, lockCw, lockFin } = layout
   const res = p?.result
   const inactive = st.status !== 'active'
   const fail = res?.total != null && res.passed === false
@@ -221,6 +250,7 @@ const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, readOnly, high
     const err = p?.errors[c.key]
     const val = d?.[c.key] ?? ''
     const missing = highlightMissing && !p?.values.special && val.trim() === '' && !inactive
+    const locked = c.group === 'coursework' ? lockCw : lockFin
     return (
       <td key={c.key} className={cx('p-0.5', err && 'cell-error', missing && 'cell-missing')} title={err}>
         <input
@@ -232,7 +262,7 @@ const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, readOnly, high
           data-r={r}
           data-c={col}
           value={val}
-          disabled={readOnly}
+          disabled={locked}
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => h.change(st.id, { [c.key]: e.target.value })}
           onBlur={(e) => h.commitSpecial(st.id, c.key, e.target.value, c.max)}
@@ -258,48 +288,52 @@ const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, readOnly, high
       {showCwSum && sumCell(res?.coursework ?? null, courseworkMax)}
       {fin.map((c) => cell(c, ci++))}
       {showFinSum && sumCell(res?.finalSum ?? null, 100 - courseworkMax)}
-      <td
-        className={cx('px-2 text-center text-lead font-semibold tabular-nums', fail ? 'text-danger' : 'text-ink')}
-        title={res?.belowFinalMin ? 'لم يبلغ الحد الأدنى في الامتحان النهائي (مادة تقويمية)' : undefined}
-      >
-        {res?.special ? <span className="text-meta text-warning">{SPECIAL_LABEL[res.special]}</span> : fmtNum(res?.total ?? null)}
-        {!!p?.values.decision && (
-          <span className="block text-caption font-medium text-gold-text" title="درجات قرار مضافة إلى المجموع">
-            قرار +{fmtNum(p.values.decision)}
-          </span>
-        )}
-        {res?.overridden && (
-          <span className="block text-caption font-medium text-info" title="الدرجة النهائية مثبتة كما وردت من النظام السابق">
-            النهائية {fmtNum(res.finalTotal)}
-          </span>
-        )}
-      </td>
-      <td className={cx('px-2 text-center text-meta font-medium', fail ? 'text-danger' : 'text-muted')}>{res?.label}</td>
-      <td className="p-0.5">
-        <select
-          aria-label={`حالة خاصة — ${st.full_name}`}
-          className={cx('h-[34px] w-full rounded-sm bg-transparent px-1 text-caption', d?.special ? 'font-semibold text-warning' : 'text-faint')}
-          value={d?.special ?? ''}
-          disabled={readOnly}
-          onChange={(e) => h.change(st.id, { special: e.target.value as SpecialCode | '' })}
-        >
-          <option value="">—</option>
-          {Object.entries(SPECIAL_LABEL).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </td>
-      <td className="p-0.5">
-        <input
-          className="cell-input text-start! px-2 text-caption"
-          aria-label={`ملاحظة — ${st.full_name}`}
-          value={d?.note ?? ''}
-          disabled={readOnly}
-          onChange={(e) => h.change(st.id, { note: e.target.value })}
-        />
-      </td>
+      {!cwOnly && (
+        <>
+          <td
+            className={cx('px-2 text-center text-lead font-semibold tabular-nums', fail ? 'text-danger' : 'text-ink')}
+            title={res?.belowFinalMin ? 'لم يبلغ الحد الأدنى في الامتحان النهائي (مادة تقويمية)' : undefined}
+          >
+            {res?.special ? <span className="text-meta text-warning">{SPECIAL_LABEL[res.special]}</span> : fmtNum(res?.total ?? null)}
+            {!!p?.values.decision && (
+              <span className="block text-caption font-medium text-gold-text" title="درجات قرار مضافة إلى المجموع">
+                قرار +{fmtNum(p.values.decision)}
+              </span>
+            )}
+            {res?.overridden && (
+              <span className="block text-caption font-medium text-info" title="الدرجة النهائية مثبتة كما وردت من النظام السابق">
+                النهائية {fmtNum(res.finalTotal)}
+              </span>
+            )}
+          </td>
+          <td className={cx('px-2 text-center text-meta font-medium', fail ? 'text-danger' : 'text-muted')}>{res?.label}</td>
+          <td className="p-0.5">
+            <select
+              aria-label={`حالة خاصة — ${st.full_name}`}
+              className={cx('h-[34px] w-full rounded-sm bg-transparent px-1 text-caption', d?.special ? 'font-semibold text-warning' : 'text-faint')}
+              value={d?.special ?? ''}
+              disabled={lockFin}
+              onChange={(e) => h.change(st.id, { special: e.target.value as SpecialCode | '' })}
+            >
+              <option value="">—</option>
+              {Object.entries(SPECIAL_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </td>
+          <td className="p-0.5">
+            <input
+              className="cell-input text-start! px-2 text-caption"
+              aria-label={`ملاحظة — ${st.full_name}`}
+              value={d?.note ?? ''}
+              disabled={lockFin}
+              onChange={(e) => h.change(st.id, { note: e.target.value })}
+            />
+          </td>
+        </>
+      )}
     </tr>
   )
 })

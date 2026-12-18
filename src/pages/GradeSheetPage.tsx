@@ -24,6 +24,8 @@ import { classKeyOf, useGrades, useInvalidate, useStudents } from '../app/querie
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
 import { AttendancePrint } from '../components/grades/AttendancePrint'
+import { CourseworkBadge, CourseworkStaffBar, CourseworkTeacherPanel } from '../components/grades/CourseworkPanel'
+import { CourseworkPrint } from '../components/grades/CourseworkPrint'
 import { GradeGrid } from '../components/grades/GradeGrid'
 import { Round2Grid } from '../components/grades/Round2Grid'
 import { SubjectPrint } from '../components/grades/SubjectPrint'
@@ -31,10 +33,11 @@ import { useGradeEditor } from '../components/grades/useGradeEditor'
 import { Button, Callout, Card, Checkbox, Figures, Kbd, LoadingBlock, PageHeader, ProgressBar, Segmented, Shape, StatusBadge, StatusMark, cx } from '../components/ui'
 import { backend } from '../data'
 import { bandCounts, sheetStats } from '../lib/calc'
+import { courseworkComplete, courseworkStats } from '../lib/coursework'
 import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, yearLabel } from '../lib/format'
-import { SHIFT_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
+import { CW_STATUS_LABEL, SHIFT_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { normalizeArabic } from '../lib/parse'
-import { canViewAll, gradeEditBlock, gradeEditBlockR2, gradesHiddenFor, workflowActions } from '../lib/perm'
+import { canViewAll, courseworkActions, courseworkEditBlock, gradeEditBlock, gradeEditBlockR2, gradesHiddenFor, isTeacherOnly, workflowActions } from '../lib/perm'
 import type { Round, Subject, SubjectStatus } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
 
@@ -74,7 +77,9 @@ export function GradeSheetPage() {
   const [highlight, setHighlight] = useState(false)
   const [acting, setActing] = useState(false)
   const [sp, setSp] = useSearchParams()
-  const round: Round = sp.get('round') === '2' ? 2 : 1
+  // التدريسي يُدخل السعي فقط ويرفعه إلى اللجنة؛ الامتحان النهائي (والدور الثاني) لا يصله أصلاً
+  const teacherView = isTeacherOnly(s.profile)
+  const round: Round = !teacherView && sp.get('round') === '2' ? 2 : 1
   const setRound = (r: Round) => {
     const next = new URLSearchParams(sp)
     if (r === 2) next.set('round', '2')
@@ -88,15 +93,23 @@ export function GradeSheetPage() {
     void invalidate('progress', 'audit')
     void qc.invalidateQueries({ queryKey: ['grades'], refetchType: 'none' })
   }, [invalidate, qc])
-  const editor = useGradeEditor({ subject, students: studentsQ.data, grades: gradesQ.data, settings: s.settings, reason, onSaved })
+  const editor = useGradeEditor({ subject, students: studentsQ.data, grades: gradesQ.data, settings: s.settings, reason, onSaved, courseworkOnly: teacherView })
 
   const block = !subject ? 'loading' : round === 1 ? gradeEditBlock(s.profile, subject, s.settings, dept) : gradeEditBlockR2(s.profile, subject, s.settings, dept)
+  const cwBlock = !subject ? 'loading' : courseworkEditBlock(s.profile, subject, s.settings, dept)
   const roundStatus = round === 1 ? subject?.status : subject?.r2_status
   const roundNote = round === 1 ? subject?.status_note : subject?.r2_note
-  const approvedEdit = roundStatus === 'approved' && block == null
+  // تعديل القائمة المعتمدة (أو السعي المعتمد) بصلاحية الإدارة العليا يتطلب ذكر السبب
+  const finNeedsReason = roundStatus === 'approved' && block == null
+  const cwNeedsReason = round === 1 && cwBlock == null && (subject?.cw_status === 'approved' || subject?.status === 'approved')
+  const approvedEdit = finNeedsReason || cwNeedsReason
   // لا يُسمح بالتعديل قبل وصول حالة المادة المحدثة من الخادم
-  const readOnly = block != null || (approvedEdit && !reason) || subjectQ.isPlaceholderData
+  const pending = subjectQ.isPlaceholderData
+  const lockCw = round === 2 || cwBlock != null || (cwNeedsReason && !reason) || pending
+  const lockFin = teacherView || block != null || (finNeedsReason && !reason) || pending
+  const readOnly = round === 2 ? lockFin : lockCw && lockFin
   const actions = subject ? workflowActions(s.profile, subject, s.settings, dept, round) : null
+  const cwActions = subject ? courseworkActions(s.profile, subject, s.settings, dept) : null
 
   const students = useMemo(() => studentsQ.data ?? [], [studentsQ.data])
   const numberOf = useMemo(() => new Map(students.map((st, i) => [st.id, i + 1])), [students])
@@ -105,18 +118,21 @@ export function GradeSheetPage() {
     return students.filter((st) => {
       if (t && !normalizeArabic(st.full_name).includes(t)) return false
       if (onlyMissing) {
-        const r = editor.parsed[st.id]?.result
-        return st.status === 'active' && !r?.complete
+        const p = editor.parsed[st.id]
+        return st.status === 'active' && !(teacherView && subject ? courseworkComplete(subject, p?.values) : p?.result.complete)
       }
       return true
     })
-  }, [students, search, onlyMissing, editor.parsed])
+  }, [students, search, onlyMissing, editor.parsed, teacherView, subject])
 
   const active = students.filter((st) => st.status === 'active')
   const results = active.map((st) => editor.parsed[st.id]?.result).filter((r): r is NonNullable<typeof r> => !!r)
   const stats = sheetStats(results)
   const bands = bandCounts(results.map((r) => r.total), s.settings.grade_scale)
   const incomplete = active.length - stats.complete
+  // السعي: يُحسب من قيمه وحدها (ما يراه التدريسي)
+  const cwStats = subject ? courseworkStats(subject, active.map((st) => editor.parsed[st.id]?.values)) : null
+  const cwIncomplete = cwStats ? cwStats.count - cwStats.complete : 0
   // الدور الثاني: الطلبة غير الناجحين في الدور الأول فقط
   const r2Students = useMemo(
     () => students.filter((st) => st.status === 'active' && editor.parsed[st.id]?.result.complete && editor.parsed[st.id]?.result.needsR2),
@@ -227,6 +243,11 @@ export function GradeSheetPage() {
               <b>تنبيه:</b> يوجد {missingNow} طالب بدرجات ناقصة. يمكنك تسجيل حالة خاصة لهم (غائب/محروم/مؤجل).
             </div>
           )}
+          {round === 1 && subject.coursework_max > 0 && subject.cw_status !== 'approved' && (
+            <div className="rounded-lg bg-info-soft px-3 py-2 text-info">
+              <b>السعي:</b> {CW_STATUS_LABEL[subject.cw_status]} — لم تعتمده اللجنة بعد، ويُعتمد مع اعتماد القائمة.
+            </div>
+          )}
           <p>بعد الإرسال لن تتمكن من تعديل الدرجات إلا إذا أعادت اللجنة القائمة إليك.</p>
         </div>
       ),
@@ -268,11 +289,11 @@ export function GradeSheetPage() {
   const doReturn = async () => {
     const note = await confirm({
       title: roundStatus === 'approved' ? 'إعادة فتح قائمة معتمدة' : 'إعادة القائمة للتعديل',
-      message: 'ستُعاد القائمة إلى التدريسي ليتمكن من التعديل ثم إعادة الإرسال.',
-      input: { label: 'ملاحظة اللجنة (تظهر للتدريسي)', required: true, multiline: true, placeholder: 'مثال: يرجى مراجعة درجات العملي للطلبة…' },
+      message: 'ستُعاد القائمة إلى مقرر القسم ليعدّل درجات الامتحان النهائي ثم يعيد إرسالها.',
+      input: { label: 'ملاحظة اللجنة (تظهر لمقرر القسم)', required: true, multiline: true, placeholder: 'مثال: يرجى مراجعة درجات العملي للطلبة…' },
       confirmText: 'إعادة القائمة',
     })
-    if (typeof note === 'string') await act(() => backend.setSubjectStatus(subject.id, 'returned', note, round), 'تمت إعادة القائمة إلى التدريسي')
+    if (typeof note === 'string') await act(() => backend.setSubjectStatus(subject.id, 'returned', note, round), 'تمت إعادة القائمة للتعديل')
   }
 
   const doDraft = async () => {
@@ -282,6 +303,51 @@ export function GradeSheetPage() {
       confirmText: 'تأكيد',
     })
     if (typeof note === 'string') await act(() => backend.setSubjectStatus(subject.id, 'draft', note, round), 'أُعيدت القائمة إلى مسودة')
+  }
+
+  // ---------- السعي ----------
+  const doSubmitCw = async () => {
+    if (!(await editor.flush())) return toast.error('صحح الخلايا المظللة باللون الأحمر قبل الرفع')
+    setHighlight(true)
+    const ok = await confirm({
+      title: 'رفع السعي إلى اللجنة الامتحانية',
+      message: (
+        <div className="space-y-2">
+          {cwIncomplete > 0 && (
+            <div className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
+              <b>تنبيه:</b> لم يُدخل سعي {cwIncomplete} طالب.
+            </div>
+          )}
+          <p>بعد الرفع يُقفل السعي ولا يمكنك تعديله إلا إذا أعاد مدير النظام فتحه لك.</p>
+        </div>
+      ),
+      confirmText: cwIncomplete > 0 ? 'رفع رغم النقص' : 'رفع السعي',
+    })
+    if (ok) await act(() => backend.setCourseworkStatus(subject.id, 'submitted'), 'تم رفع السعي إلى اللجنة الامتحانية')
+  }
+
+  const doApproveCw = async () => {
+    const ok = await confirm({
+      title: 'اعتماد السعي',
+      message:
+        cwIncomplete > 0 ? (
+          <span className="text-warning">تنبيه: لم يُدخل سعي {cwIncomplete} طالب. هل تريد اعتماد السعي رغم ذلك؟</span>
+        ) : (
+          'بعد الاعتماد يصبح السعي جاهزاً للنشر للطلبة، ولا يُعدَّل إلا من الإدارة العليا مع ذكر السبب.'
+        ),
+      confirmText: 'اعتماد السعي',
+    })
+    if (ok) await act(() => backend.setCourseworkStatus(subject.id, 'approved'), 'تم اعتماد السعي')
+  }
+
+  const doReopenCw = async () => {
+    const note = await confirm({
+      title: 'إعادة فتح السعي للتدريسي',
+      message: 'سيتمكن التدريسي من تعديل السعي ثم رفعه إلى اللجنة من جديد.',
+      input: { label: 'ملاحظة مدير النظام (تظهر للتدريسي)', required: true, multiline: true, placeholder: 'مثال: يرجى تصحيح سعي الطالب…' },
+      confirmText: 'إعادة الفتح',
+    })
+    if (typeof note === 'string') await act(() => backend.setCourseworkStatus(subject.id, 'returned', note), 'أُعيد فتح السعي للتدريسي')
   }
 
   const startApprovedEdit = async () => {
@@ -296,6 +362,21 @@ export function GradeSheetPage() {
 
   const exportExcel = async () => {
     try {
+      if (teacherView) {
+        const { exportCourseworkXlsx } = await import('../lib/excel')
+        await exportCourseworkXlsx({
+          settings: s.settings,
+          deptName: dept?.name ?? '',
+          yearLabel: yearLabel(s.years.find((y) => y.id === subject.year_id)?.label),
+          subject,
+          teachers,
+          students,
+          values: Object.fromEntries(students.map((st) => [st.id, editor.parsed[st.id]?.values])),
+          stats: cwStats!,
+        })
+        void backend.logEvent('report.export', `تصدير Excel (السعي) — ${subject.name}`)
+        return
+      }
       const { exportSubjectXlsx } = await import('../lib/excel')
       await exportSubjectXlsx({
         settings: s.settings,
@@ -350,8 +431,8 @@ export function GradeSheetPage() {
           }
           actions={
             <>
-              <StatusBadge status={subject.status} />
-              {subject.status === 'approved' && r2Students.length > 0 && (
+              {teacherView ? <CourseworkBadge status={subject.cw_status} prefix="السعي: " /> : <StatusBadge status={subject.status} />}
+              {!teacherView && subject.status === 'approved' && r2Students.length > 0 && (
                 <StatusMark tone="gold" shape="diamond">
                   الدور الثاني: {r2Students.length} طالب — <StatusInline status={subject.r2_status} />
                 </StatusMark>
@@ -370,7 +451,7 @@ export function GradeSheetPage() {
           }
         />
 
-        {(subject.status === 'approved' || round === 2 || r2Students.length > 0) && (
+        {!teacherView && (subject.status === 'approved' || round === 2 || r2Students.length > 0) && (
           <div className="mb-3 flex flex-wrap items-center gap-3">
             <Segmented<Round>
               value={round}
@@ -407,6 +488,38 @@ export function GradeSheetPage() {
           </div>
         )}
 
+        {/* السعي: للتدريسي مراحل الرفع وعلامة الاكتمال، ولأعضاء اللجنة حالته مع الاعتماد وإعادة الفتح */}
+        {teacherView && subject.cw_status === 'returned' && subject.cw_note && (
+          <Callout tone="warning" icon={<Undo2 className="size-4" />} title="أعاد مدير النظام فتح السعي لك" className="mb-4">
+            {subject.cw_note}
+            {subject.cw_reviewed_at && <span className="ms-2 text-xs opacity-75">({fmtDateTime(subject.cw_reviewed_at)})</span>}
+          </Callout>
+        )}
+        {teacherView && subject.coursework_max > 0 && cwStats && (
+          <CourseworkTeacherPanel
+            subject={subject}
+            complete={cwStats.complete}
+            count={cwStats.count}
+            canSubmit={!!cwActions?.submit && !pending}
+            blockedBy={(subject.cw_status === 'draft' || subject.cw_status === 'returned') && cwBlock && cwBlock !== 'loading' ? cwBlock : null}
+            acting={acting}
+            onSubmit={() => void doSubmitCw()}
+          />
+        )}
+        {!teacherView && round === 1 && subject.coursework_max > 0 && cwStats && cwActions && (
+          <CourseworkStaffBar
+            subject={subject}
+            complete={cwStats.complete}
+            count={cwStats.count}
+            submittedBy={displayName(s.profileById(subject.cw_submitted_by ?? '')) || null}
+            actions={pending ? { submit: false, approve: false, reopen: false } : cwActions}
+            acting={acting}
+            onSubmit={() => void doSubmitCw()}
+            onApprove={() => void doApproveCw()}
+            onReopen={() => void doReopenCw()}
+          />
+        )}
+
         {/* شريط الحالة والإجراءات */}
         <Card className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-muted">
@@ -414,7 +527,7 @@ export function GradeSheetPage() {
               السعي <b className="font-semibold text-ink tabular-nums">{subject.coursework_max}</b>
               {subject.cw_practical_max > 0 ? <span className="tabular-nums"> ({subject.coursework_max - subject.cw_practical_max}+{subject.cw_practical_max})</span> : ''}
             </span>
-            {subject.practical_max > 0 && (
+            {!teacherView && subject.practical_max > 0 && (
               <>
                 <span className="text-faint">·</span>
                 <span>
@@ -422,17 +535,21 @@ export function GradeSheetPage() {
                 </span>
               </>
             )}
-            <span className="text-faint">·</span>
-            <span>
-              {subject.practical_max > 0 ? 'النظري النهائي' : 'الامتحان النهائي'} <b className="font-semibold text-ink tabular-nums">{subject.final_max}</b>
-            </span>
-            {subject.ministerial && (
+            {!teacherView && (
+              <>
+                <span className="text-faint">·</span>
+                <span>
+                  {subject.practical_max > 0 ? 'النظري النهائي' : 'الامتحان النهائي'} <b className="font-semibold text-ink tabular-nums">{subject.final_max}</b>
+                </span>
+              </>
+            )}
+            {!teacherView && subject.ministerial && (
               <StatusMark tone="gold" shape="diamond">
                 تقويمية (وزارية): يُشترط {subject.final_min ?? '—'} من {subject.final_max} في الامتحان النهائي
               </StatusMark>
             )}
           </div>
-          {round === 1 && (
+          {round === 1 && !teacherView && (
             <div className="flex items-center gap-2 text-meta whitespace-nowrap text-muted">
               <span>
                 مكتمل <b className="font-semibold text-ink tabular-nums">{stats.complete}</b> من <span className="tabular-nums">{stats.count}</span>
@@ -444,12 +561,12 @@ export function GradeSheetPage() {
           <div className="ms-auto flex flex-wrap items-center gap-2">
             {actions?.submit && !readOnly && (
               <Button variant="primary" size="sm" icon={<Send className="size-4" />} loading={acting} onClick={() => void doSubmit()}>
-                إرسال إلى اللجنة
+                إرسال القائمة إلى اللجنة
               </Button>
             )}
             {actions?.approve && (
               <Button variant="success" size="sm" icon={<CheckCircle2 className="size-4" />} loading={acting} onClick={() => void doApprove()}>
-                اعتماد
+                اعتماد القائمة
               </Button>
             )}
             {actions?.giveBack && (
@@ -465,21 +582,21 @@ export function GradeSheetPage() {
           </div>
         </Card>
 
-        {roundStatus === 'returned' && roundNote && (
+        {!teacherView && roundStatus === 'returned' && roundNote && (
           <Callout tone="warning" icon={<Undo2 className="size-4" />} title="القائمة معادة من اللجنة الامتحانية" className="mb-4">
             {roundNote}
             {round === 1 && subject.reviewed_at && <span className="ms-2 text-xs opacity-75">({fmtDateTime(subject.reviewed_at)})</span>}
           </Callout>
         )}
-        {block && block !== 'loading' && block !== 'ليست لديك صلاحية على درجات هذه المادة' && (
+        {!teacherView && block && block !== 'loading' && block !== 'ليست لديك صلاحية على درجات هذه المادة' && (
           <Callout tone={roundStatus === 'approved' ? 'success' : 'info'} icon={<Lock className="size-4" />} className="mb-4" title="القائمة للعرض فقط">
             {block}
           </Callout>
         )}
         {approvedEdit && !reason && (
-          <Callout tone="success" icon={<CheckCircle2 className="size-4" />} className="mb-4" title="هذه القائمة معتمدة">
+          <Callout tone="success" icon={<CheckCircle2 className="size-4" />} className="mb-4" title={finNeedsReason ? 'هذه القائمة معتمدة' : 'السعي معتمد من اللجنة الامتحانية'}>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <span>يمكنك بصلاحيتك تعديلها مع تسجيل السبب في سجل العمليات.</span>
+              <span>{finNeedsReason ? 'يمكنك بصلاحيتك تعديلها مع تسجيل السبب في سجل العمليات.' : 'يمكنك بصلاحيتك تعديله مع تسجيل السبب في سجل العمليات.'}</span>
               <Button size="sm" icon={<PencilLine className="size-4" />} onClick={() => void startApprovedEdit()}>
                 تعديل مع ذكر السبب
               </Button>
@@ -497,13 +614,13 @@ export function GradeSheetPage() {
             <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-faint" />
             <input className="field ps-9" placeholder="بحث باسم الطالب…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
-          {round === 1 && <Checkbox checked={onlyMissing} onChange={setOnlyMissing} label={`عرض الناقص فقط (${incomplete})`} />}
+          {round === 1 && <Checkbox checked={onlyMissing} onChange={setOnlyMissing} label={`عرض الناقص فقط (${teacherView ? cwIncomplete : incomplete})`} />}
           {round === 1 && <Checkbox checked={highlight} onChange={setHighlight} label="تظليل الخلايا الناقصة" />}
           {!readOnly && (
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted">
               <Info className="size-4 shrink-0 text-faint" />
               <span>الصق عموداً من Excel مباشرة</span>
-              <span>«غ» غائب، «ح» محروم، «م» مؤجل</span>
+              {!teacherView && <span>«غ» غائب، «ح» محروم، «م» مؤجل</span>}
               <span className="flex items-center gap-1">
                 الأسهم و<Kbd>Enter</Kbd> للتنقل
               </span>
@@ -546,6 +663,8 @@ export function GradeSheetPage() {
               drafts={editor.drafts}
               parsed={editor.parsed}
               readOnly={readOnly}
+              lock={{ coursework: lockCw, final: lockFin }}
+              courseworkOnly={teacherView}
               highlightMissing={highlight}
               dirtyIds={editor.dirtyIds}
               onChange={editor.update}
@@ -566,8 +685,19 @@ export function GradeSheetPage() {
             ]}
           />
         )}
+        {teacherView && cwStats && (
+          <Figures
+            className="mt-4"
+            items={[
+              { label: 'عدد الطلبة', value: cwStats.count },
+              { label: 'أُدخل سعيهم', value: `${cwStats.complete}/${cwStats.count}` },
+              { label: 'أعلى / أدنى', value: cwStats.max == null ? '—' : `${fmtNum(cwStats.max)} / ${fmtNum(cwStats.min)}` },
+              { label: 'معدل السعي', value: cwStats.avg == null ? '—' : fmtNum(cwStats.avg) },
+            ]}
+          />
+        )}
         <Figures
-          className={cx('mt-4', round === 2 && 'hidden')}
+          className={cx('mt-4', (round === 2 || teacherView) && 'hidden')}
           cols="grid-cols-2 sm:grid-cols-4 xl:grid-cols-8"
           items={[
             { label: 'عدد الطلبة', value: stats.count },
@@ -580,7 +710,7 @@ export function GradeSheetPage() {
             { label: 'نسبة النجاح', value: fmtPct(stats.passRate) },
           ]}
         />
-        {round === 1 && stats.graded > 0 && (
+        {round === 1 && !teacherView && stats.graded > 0 && (
           <p className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted">
             <span className="font-medium">توزيع التقديرات:</span>
             {bands.map((b) => (
@@ -595,6 +725,8 @@ export function GradeSheetPage() {
       {printing &&
         (printWhat === 'attendance' ? (
           <AttendancePrint sheets={[{ subject, students: r2Students, teachers }]} />
+        ) : teacherView && cwStats ? (
+          <CourseworkPrint subject={subject} students={students} parsed={editor.parsed} stats={cwStats} teachers={teachers} />
         ) : (
           <SubjectPrint subject={subject} students={students} parsed={editor.parsed} stats={stats} teachers={teachers} />
         ))}

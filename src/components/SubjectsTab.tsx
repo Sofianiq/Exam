@@ -11,6 +11,7 @@ import { canManageDepartment } from '../lib/perm'
 import type { ClassKey, Shift, Subject, Term } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { SubjectDialog } from './SubjectDialog'
+import { CourseworkBadge } from './grades/CourseworkPanel'
 import { Button, Card, Checkbox, EmptyState, Field, IconButton, LoadingBlock, Modal, ProgressBar, Select, StatusBadge, StatusMark } from './ui'
 
 export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term }) {
@@ -151,7 +152,11 @@ export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term
                       </div>
                     </td>
                     <td>
-                      <StatusBadge status={x.status} />
+                      {/* حالة القائمة، وتحتها حالة السعي (يرفعه التدريسي وتعتمده اللجنة) */}
+                      <div className="flex flex-col items-start gap-1">
+                        <StatusBadge status={x.status} />
+                        {x.coursework_max > 0 && <CourseworkBadge status={x.cw_status} prefix="السعي: " />}
+                      </div>
                     </td>
                     {manage && (
                       <td>

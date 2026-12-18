@@ -57,6 +57,12 @@ const subject = (id: string, name: string, units: number, extra: Partial<Subject
   r2_submitted_at: null,
   r2_reviewed_at: null,
   r2_reviewed_by: null,
+  cw_status: 'approved',
+  cw_note: null,
+  cw_submitted_at: null,
+  cw_submitted_by: null,
+  cw_reviewed_at: null,
+  cw_reviewed_by: null,
   ...extra,
 })
 

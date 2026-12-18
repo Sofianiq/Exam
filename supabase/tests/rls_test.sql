@@ -108,13 +108,33 @@ select t.ok((select count(*) from public.subjects) = 0, 't2 sees no RAD subjects
 :as_t1
 select id as st1 from public.students where seq = 1 \gset
 select id as st2 from public.students where seq = 2 \gset
+-- التدريسي يُدخل السعي فقط: تُهمل درجات الامتحان النهائي في طلبه
 select public.save_grades(:'s1', jsonb_build_array(
   jsonb_build_object('student_id', :'st1', 'cw_theory', 20, 'cw_practical', 12, 'final_practical', 20, 'final_theory', 30),
-  jsonb_build_object('student_id', :'st2', 'cw_theory', 10, 'cw_practical', 5, 'final_practical', 10, 'final_theory', 20)));
-select t.ok((select public.grade_total(s, g) from public.subjects s join public.grades g on g.subject_id = s.id
-             where s.id = :'s1' and g.student_id = :'st1') = 82, 'total = 82');
+  jsonb_build_object('student_id', :'st2', 'cw_theory', 10, 'cw_practical', 5)));
+select t.ok((select count(*) = 0 from public.grades), 'teacher cannot read the grades table (final exam hidden)');
+select t.ok((select count(*) = 2 and bool_and(cw_theory is not null) from public.my_coursework_grades(array[:'s1']::uuid[])),
+            'teacher reads the coursework of his subject');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":30}]')$$, :'s1', :'st1'), '%بين 0 و 25%');
+select id as st4 from public.students where seq = 4 \gset
+select t.expect_error(format($$insert into public.grades (subject_id, student_id, final_theory) values (%L, %L, 30)$$, :'s1', :'st4'), '%أعضاء اللجنة%');
+select t.expect_error(format($$select public.set_subject_status(%L, 'submitted')$$, :'s1'), '%أعضاء اللجنة%');
+reset role;
+select t.ok((select cw_theory = 20 and cw_practical = 12 and final_practical is null and final_theory is null and cw_updated_at is not null
+             from public.grades where subject_id = :'s1' and student_id = :'st1'), 'teacher final-exam marks are ignored');
+:as_radhead
+-- مقرر القسم (عضو اللجنة) يُدخل الامتحان النهائي، والحفظ لا يمس السعي الذي لم يُرسل
+select public.save_grades(:'s1', jsonb_build_array(
+  jsonb_build_object('student_id', :'st1', 'final_practical', 20, 'final_theory', 30),
+  jsonb_build_object('student_id', :'st2', 'final_practical', 10, 'final_theory', 20)));
+select t.ok((select public.grade_total(s, g) from public.subjects s join public.grades g on g.subject_id = s.id
+             where s.id = :'s1' and g.student_id = :'st1') = 82, 'total = 82 (teacher coursework + committee final)');
+select t.ok((select cw_theory = 10 and cw_practical = 5 from public.grades where subject_id = :'s1' and student_id = :'st2'),
+            'saving the final exam keeps the coursework');
+select t.ok((select g.cw_updated_at < g.updated_at from public.grades g where subject_id = :'s1' and student_id = :'st2'),
+            'coursework time is not touched by final-exam entry');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","final_theory":36}]')$$, :'s1', :'st1'), '%بين 0 و 35%');
+:as_t1
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":10}]')$$, :'s2', :'st1'), '%صلاحية%');
 select t.expect_error(format($$insert into public.audit_log (action) values ('x')$$), '%permission denied%');
 select t.ok((select count(*) from public.audit_log) = 0, 'teacher cannot read audit');
@@ -156,24 +176,60 @@ select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s
 :as_dean
 select public.set_entry_open(true, :'rad');
 
--- ===== سير العمل: إرسال، إعادة، اعتماد =====
+-- ===== سير عمل السعي: يرفعه التدريسي فيُقفل، وتعتمده اللجنة، ولا يُعاد فتحه إلا بإذن مدير النظام =====
+:as_radhead
+select t.expect_error(format($$update public.subjects set cw_status = 'approved' where id = %L$$, :'s1'), '%أزرار%');
 :as_t1
+select public.set_cw_status(:'s1', 'submitted');
+select t.ok((select cw_status = 'submitted' and cw_submitted_by = :'t1_id' and cw_submitted_at is not null from public.subjects where id = :'s1'),
+            'coursework submitted to the committee');
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":23}]')$$, :'s1', :'st1'), '%مرفوع%');
+select t.expect_error(format($$select public.set_cw_status(%L, 'submitted')$$, :'s1'), '%حالته الحالية%');
+select t.expect_error(format($$select public.set_cw_status(%L, 'approved')$$, :'s1'), '%اللجنة%');
+select t.expect_error(format($$select public.set_cw_status(%L, 'returned', 'x')$$, :'s1'), '%مدير النظام%');
+:as_radhead
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":23}]')$$, :'s1', :'st1'), '%مرفوع%');
+:as_cmt
+select t.expect_error(format($$select public.set_cw_status(%L, 'returned', 'x')$$, :'s1'), '%مدير النظام%');
+:as_dean
+select t.expect_error(format($$select public.set_cw_status(%L, 'returned', 'x')$$, :'s1'), '%مدير النظام%');
+:as_admin
+select t.expect_error(format($$select public.set_cw_status(%L, 'returned')$$, :'s1'), '%ملاحظة%');
+select public.set_cw_status(:'s1', 'returned', 'يرجى مراجعة سعي الطالب الثاني');
+:as_t1
+select t.ok((select cw_status = 'returned' and cw_note like 'يرجى%' from public.subjects where id = :'s1'), 'coursework reopened with a note');
+select public.save_grades(:'s1', format('[{"student_id":"%s","cw_theory":15,"cw_practical":10}]', :'st2')::jsonb);
+select public.set_cw_status(:'s1', 'submitted');
+:as_cmt
+select public.set_cw_status(:'s1', 'approved');
+select t.expect_error(format($$select public.set_cw_status(%L, 'approved')$$, :'s1'), '%مسبقاً%');
+:as_t1
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":23}]')$$, :'s1', :'st1'), '%معتمد%');
+reset role;
+select t.ok((select count(*) filter (where action = 'subject.cw_submitted') = 2 and count(*) filter (where action = 'subject.cw_approved') = 1
+                    and count(*) filter (where action = 'subject.cw_returned') = 1 from public.audit_log), 'coursework workflow audited');
+select t.ok((select cw_status = 'approved' and n_cw_complete = 4 - 2 from public.subject_progress where subject_id = :'s1'),
+            'progress shows the coursework status and completion');
+
+-- ===== سير عمل القائمة النهائية: يرسلها مقرر القسم وتدققها اللجنة وتعتمدها =====
+:as_radhead
+select public.save_grades(:'s1', format('[{"student_id":"%s","final_practical":15,"final_theory":20}]', :'st2')::jsonb);
 select public.set_subject_status(:'s1', 'submitted');
-select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":21}]')$$, :'s1', :'st1'), '%مرسلة%');
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","final_theory":21}]')$$, :'s1', :'st1'), '%مرسلة%');
 select t.expect_error(format($$select public.set_subject_status(%L, 'approved')$$, :'s1'), '%اللجنة%');
 :as_cmt
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":21}]')$$, :'s1', :'st1'), '%صلاحية%');
 select t.expect_error(format($$select public.set_subject_status(%L, 'returned')$$, :'s1'), '%ملاحظة%');
 select public.set_subject_status(:'s1', 'returned', 'يرجى مراجعة درجة الطالب الثاني');
-:as_t1
+:as_radhead
 select t.ok((select status = 'returned' and status_note like 'يرجى%' from public.subjects where id = :'s1'), 'returned with note');
-select public.save_grades(:'s1', format('[{"student_id":"%s","cw_theory":15,"cw_practical":10,"final_practical":15,"final_theory":20}]', :'st2')::jsonb);
+select public.save_grades(:'s1', format('[{"student_id":"%s","final_practical":15,"final_theory":21}]', :'st2')::jsonb);
 select public.set_subject_status(:'s1', 'submitted');
 :as_cmt
 select public.set_subject_status(:'s1', 'approved');
 select t.expect_error(format($$select public.set_subject_status(%L, 'returned', 'x')$$, :'s1'), '%الإدارة العليا%');
-:as_t1
-select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":21}]')$$, :'s1', :'st1'), '%معتمدة%');
+:as_radhead
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","final_theory":21}]')$$, :'s1', :'st1'), '%معتمدة%');
 :as_dean
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":22,"cw_practical":12,"final_practical":20,"final_theory":30}]')$$, :'s1', :'st1'), '%سبب%');
 select public.save_grades(:'s1', format('[{"student_id":"%s","cw_theory":22,"cw_practical":12,"final_practical":20,"final_theory":30}]', :'st1')::jsonb, 'تصحيح خطأ في الجمع');
@@ -208,7 +264,8 @@ select t.ok((select public.grade_r2_total(s, g) from public.subjects s join publ
 select public.save_grades(:'s2', format('[{"student_id":"%s","special":"absent","cw_theory":20,"r2_final_theory":40}]', :'st2')::jsonb);
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":25,"final_theory":60,"r2_final_theory":50}]')$$, :'s2', :'st1'), '%ناجح في الدور الأول%');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":10,"final_theory":20,"r2_final_theory":80}]')$$, :'s2', :'st3'), '%بين 0 و 70%');
-select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":12,"final_theory":20,"r2_final_theory":50}]')$$, :'s2', :'st3'), '%معتمدة%');
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":12,"final_theory":20,"r2_final_theory":50}]')$$, :'s2', :'st3'), '%معتمد%');
+select t.ok((select cw_status = 'approved' from public.subjects where id = :'s2'), 'approving the final list approves its coursework');
 select t.ok((select n_r2_needed = 2 and n_r2_done = 2 and r2_status = 'draft' from public.subject_progress where subject_id = :'s2'),
             'progress counts round-2 students');
 select t.expect_error(format($$update public.subjects set r2_status = 'approved' where id = %L$$, :'s2'), '%أزرار%');
@@ -252,7 +309,9 @@ insert into public.subjects (year_id, department_id, stage, shift, term, name, u
 values (:'y', :'rad', 2, 'morning', 2, 'مادة وزارية', 3, array[:'t1_id']::uuid[], 40, 0, 0, true, 30) returning id as sm \gset
 select t.expect_error(format($$update public.subjects set final_min = 70 where id = %L$$, :'sm'), '%final_min%');
 :as_t1
-select public.save_grades(:'sm', format('[{"student_id":"%s","cw_theory":35,"final_theory":29},{"student_id":"%s","cw_theory":20,"final_theory":30}]', :'st1', :'st2')::jsonb);
+select public.save_grades(:'sm', format('[{"student_id":"%s","cw_theory":35},{"student_id":"%s","cw_theory":20}]', :'st1', :'st2')::jsonb);
+:as_radhead
+select public.save_grades(:'sm', format('[{"student_id":"%s","final_theory":29},{"student_id":"%s","final_theory":30}]', :'st1', :'st2')::jsonb);
 reset role;
 select t.ok((select public.grade_total(s, g) = 64 and public.grade_passed(s, g) = false
              from public.subjects s join public.grades g on g.subject_id = s.id where s.id = :'sm' and g.student_id = :'st1'),
@@ -262,23 +321,30 @@ select t.ok((select public.grade_passed(s, g) from public.subjects s join public
 select t.ok((select n_pass = 1 and n_fail = 1 and n_r2_needed >= 1 from public.subject_progress where subject_id = :'sm'),
             'progress counts the ministerial failure');
 :as_t1
+select public.set_cw_status(:'sm', 'submitted');
+:as_radhead
 select public.set_subject_status(:'sm', 'submitted');
 :as_cmt
 select public.set_subject_status(:'sm', 'approved');
 :as_t1
-select public.save_grades(:'sm', format('[{"student_id":"%s","cw_theory":35,"final_theory":29,"r2_final_theory":31}]', :'st1')::jsonb);
-select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":20,"final_theory":30,"r2_final_theory":40}]')$$, :'sm', :'st2'), '%ناجح في الدور الأول%');
+-- الدور الثاني امتحان نهائي: لا يُدخله التدريسي
+select public.save_grades(:'sm', format('[{"student_id":"%s","cw_theory":35,"r2_final_theory":31}]', :'st1')::jsonb);
+reset role;
+select t.ok((select r2_final_theory is null from public.grades where subject_id = :'sm' and student_id = :'st1'), 'teacher cannot enter second-round marks');
+:as_radhead
+select public.save_grades(:'sm', format('[{"student_id":"%s","r2_final_theory":31}]', :'st1')::jsonb);
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","r2_final_theory":40}]')$$, :'sm', :'st2'), '%ناجح في الدور الأول%');
 reset role;
 select t.ok((select public.grade_r2_total(s, g) = 56 and public.grade_r2_passed(s, g) from public.subjects s join public.grades g on g.subject_id = s.id
              where s.id = :'sm' and g.student_id = :'st1'), 'ministerial failure may sit the second round (35 + 31 = 66 − 10)');
 
 -- ===== حجب الدرجات عن التدريسي عند غلق الإدخال =====
 :as_t1
-select t.ok((select count(*) > 0 from public.grades where subject_id = :'sm'), 'teacher sees grades while entry is open');
+select t.ok((select count(*) > 0 from public.my_coursework_grades(array[:'sm']::uuid[])), 'teacher sees coursework while entry is open');
 :as_asst
 select public.set_entry_open(false, :'rad');
 :as_t1
-select t.ok((select count(*) = 0 from public.grades), 'teacher sees no grades after entry is closed');
+select t.ok((select count(*) = 0 from public.my_coursework_grades(array[:'sm', :'s1']::uuid[])), 'teacher sees no grades after entry is closed');
 select t.ok((select coalesce(sum(n_complete), 0) = 0 from public.subject_progress), 'teacher progress reveals no grades');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":20}]')$$, :'sm', :'st2'), '%مغلق%');
 :as_radhead
@@ -286,7 +352,7 @@ select t.ok((select count(*) > 0 from public.grades where subject_id = :'sm'), '
 :as_admin
 update public.settings set hide_grades_when_closed = false where id = 1;
 :as_t1
-select t.ok((select count(*) > 0 from public.grades where subject_id = :'sm'), 'hiding can be switched off in settings');
+select t.ok((select count(*) > 0 from public.my_coursework_grades(array[:'sm']::uuid[])), 'hiding can be switched off in settings');
 :as_admin
 update public.settings set hide_grades_when_closed = true where id = 1;
 :as_asst
@@ -344,7 +410,9 @@ select t.ok((select count(*) >= 2 from public.audit_log where action = 'user.dep
 insert into public.subjects (year_id, department_id, stage, shift, term, name, teacher_ids, coursework_max, cw_practical_max, practical_max)
 values (:'y', :'rad', 2, 'morning', 1, 'مادة غير معتمدة', array[:'t1_id']::uuid[], 30, 0, 0) returning id as su \gset
 :as_t1
-select public.save_grades(:'su', format('[{"student_id":"%s","cw_theory":25,"final_theory":60}]', :'st1')::jsonb);
+select public.save_grades(:'su', format('[{"student_id":"%s","cw_theory":25}]', :'st1')::jsonb);
+:as_radhead
+select public.save_grades(:'su', format('[{"student_id":"%s","final_theory":60}]', :'st1')::jsonb);
 reset role;
 select verify_code as vc from public.students where id = :'st1' \gset
 select t.ok(length(:'vc') = 16, 'every student has a 16-character verification code');
@@ -438,6 +506,13 @@ select t.expect_error($$select count(*) from public.portal_accounts$$, '%permiss
 :as_admin
 select t.expect_error(format($$select public.portal_publish(jsonb_build_object('year_id', %L, 'department_id', %L, 'stage', 2, 'shift', 'morning', 'term', 0, 'kind', 'coursework', 'snapshots', '[]'::jsonb))$$, :'y', :'rad'),
                       '%غير صالحة%');
+select t.ok((select (c ->> 'cw_subjects')::int = 1 and (c ->> 'cw_approved')::int = 0 and c ? 'cw_changed_at'
+             from jsonb_array_elements(public.portal_overview(:'y') -> 'changes') c
+             where c ->> 'department_id' = :'rad' and (c ->> 'stage')::int = 2 and c ->> 'shift' = 'morning' and (c ->> 'term')::int = 1),
+            'overview counts the approved coursework of each term');
+select t.expect_error(format($$select public.portal_publish(jsonb_build_object('year_id', %L, 'department_id', %L, 'stage', 2, 'shift', 'morning', 'term', 1, 'kind', 'coursework', 'snapshots', '[]'::jsonb))$$, :'y', :'rad'),
+                      '%تعتمد اللجنة%');
+select public.set_cw_status(:'su', 'approved');
 select t.expect_error(format($$select public.portal_publish(jsonb_build_object('year_id', %L, 'department_id', %L, 'stage', 2, 'shift', 'morning', 'term', 1, 'kind', 'coursework',
                       'snapshots', jsonb_build_array(jsonb_build_object('student_id', gen_random_uuid(), 'data', '{}'::jsonb))))$$, :'y', :'rad'), '%ليس من هذا الصف%');
 select t.ok((public.portal_publish(jsonb_build_object('year_id', :'y', 'department_id', :'rad', 'stage', 2, 'shift', 'morning', 'term', 1, 'kind', 'coursework',
