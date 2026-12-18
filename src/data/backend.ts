@@ -91,6 +91,8 @@ export interface Backend {
   deleteSubject(id: string): Promise<void>
   copySubjects(from: ClassKey & { term: Term }, to: ClassKey & { term: Term }, withTeachers: boolean): Promise<number>
   setSubjectStatus(id: string, status: SubjectStatus, note?: string | null, round?: Round): Promise<void>
+  /** السعي: رفعه إلى اللجنة (submitted) / اعتماده (approved) / إعادة فتحه للتدريسي بإذن مدير النظام (returned مع ملاحظة) */
+  setCourseworkStatus(id: string, status: Exclude<SubjectStatus, 'draft'>, note?: string | null): Promise<void>
 
   listCurriculum(departmentId: string): Promise<CurriculumItem[]>
   saveCurriculum(c: CurriculumInput): Promise<void>
@@ -136,6 +138,7 @@ export interface Backend {
   saveAnnouncement(a: AnnouncementInput): Promise<void>
   deleteAnnouncement(id: string): Promise<void>
 
+  /** درجات المواد (حسب الصلاحية). التدريسي يتسلّم السعي فقط: درجات الامتحان النهائي لا تصله أصلاً */
   getGrades(subjectIds: string[]): Promise<Grade[]>
   saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string>
 

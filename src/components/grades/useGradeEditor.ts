@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { backend } from '../../data'
 import { componentsOf, computeRow, R2_OF, type RowResult } from '../../lib/calc'
+import { CW_KEYS, INPUT_KEYS } from '../../lib/coursework'
 import { parseGradeInput } from '../../lib/parse'
 import type { Grade, GradeComponent, GradeRowInput, GradeValues, R2Component, Settings, SpecialCode, Student, Subject } from '../../lib/types'
 
@@ -62,7 +63,11 @@ export const toDraft = (g?: Grade): DraftRow =>
 
 const sameDraft = (a: DraftRow, b: DraftRow) => (Object.keys(b) as (keyof DraftRow)[]).every((k) => a[k] === b[k])
 
-export function parseDraft(subject: Subject, d: DraftRow, settings: Settings): ParsedRow {
+/** رسالة الحالة الخاصة في وضع السعي: الغياب والحرمان والتأجيل تسجّلها اللجنة الامتحانية لا التدريسي */
+export const CW_SPECIAL_ERROR = 'الغياب والحرمان والتأجيل تسجّلها اللجنة الامتحانية؛ أدخل درجة السعي رقماً'
+
+/** courseworkOnly: قائمة التدريسي (السعي فقط) — لا تُقبل فيها الحالات الخاصة */
+export function parseDraft(subject: Subject, d: DraftRow, settings: Settings, courseworkOnly = false): ParsedRow {
   const values: GradeValues = {
     cw_theory: null,
     cw_practical: null,
@@ -81,6 +86,7 @@ export function parseDraft(subject: Subject, d: DraftRow, settings: Settings): P
   for (const c of componentsOf(subject)) {
     const r = parseGradeInput(d[c.key], c.max)
     if (r.kind === 'number') values[c.key] = r.value
+    else if (r.kind === 'special' && courseworkOnly) errors[c.key] = CW_SPECIAL_ERROR
     else if (r.kind === 'special') values.special = values.special ?? r.code
     else if (r.kind === 'error') errors[c.key] = r.message
     // الدور الثاني لمكونات الامتحان النهائي فقط
@@ -102,11 +108,17 @@ interface Options {
   settings: Settings
   reason: string | null
   onSaved: () => void
+  /** قائمة التدريسي: السعي فقط، ويُحفظ السعي وحده */
+  courseworkOnly?: boolean
 }
 
-export function useGradeEditor({ subject, students, grades, settings, reason, onSaved }: Options) {
+export function useGradeEditor({ subject, students, grades, settings, reason, onSaved, courseworkOnly = false }: Options) {
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({})
+  const draftsRef = useRef(drafts)
+  draftsRef.current = drafts
   const dirty = useRef(new Map<string, number>())
+  // الصف كما كان قبل أول تعديل لم يُحفظ: يُرسل عند الحفظ ما تغيّر عنه فقط، فلا يمحو ما أدخله غيره في الحقول الأخرى
+  const base = useRef(new Map<string, DraftRow>())
   const version = useRef(0)
   const [dirtyCount, setDirtyCount] = useState(0)
   const [saving, setSaving] = useState(false)
@@ -138,26 +150,31 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
   }, [grades, students])
 
   // يُعاد تحليل الصف المعدَّل فقط (ذاكرة لكل مسودة)، فتبقى نتائج بقية الصفوف بنفس المرجع ولا تُعاد رسمها
-  const parseCache = useRef<{ subject?: Subject; settings?: Settings; map: WeakMap<DraftRow, ParsedRow> }>({ map: new WeakMap() })
+  const parseCache = useRef<{ subject?: Subject; settings?: Settings; cwOnly?: boolean; map: WeakMap<DraftRow, ParsedRow> }>({ map: new WeakMap() })
+  const parseRow = useCallback(
+    (d: DraftRow): ParsedRow => {
+      const cache = parseCache.current
+      if (cache.subject !== subject || cache.settings !== settings || cache.cwOnly !== courseworkOnly) {
+        cache.subject = subject
+        cache.settings = settings
+        cache.cwOnly = courseworkOnly
+        cache.map = new WeakMap()
+      }
+      let p = cache.map.get(d)
+      if (!p) {
+        p = parseDraft(subject!, d, settings, courseworkOnly)
+        cache.map.set(d, p)
+      }
+      return p
+    },
+    [subject, settings, courseworkOnly],
+  )
   const parsed = useMemo(() => {
     const out: Record<string, ParsedRow> = {}
     if (!subject) return out
-    const cache = parseCache.current
-    if (cache.subject !== subject || cache.settings !== settings) {
-      cache.subject = subject
-      cache.settings = settings
-      cache.map = new WeakMap()
-    }
-    for (const [id, d] of Object.entries(drafts)) {
-      let p = cache.map.get(d)
-      if (!p) {
-        p = parseDraft(subject, d, settings)
-        cache.map.set(d, p)
-      }
-      out[id] = p
-    }
+    for (const [id, d] of Object.entries(drafts)) out[id] = parseRow(d)
     return out
-  }, [drafts, subject, settings])
+  }, [drafts, subject, parseRow])
   const parsedRef = useRef(parsed)
   parsedRef.current = parsed
 
@@ -165,19 +182,42 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
     if (!subject) return true
     if (inflight.current) await inflight.current
     const snapshot = new Map(dirty.current)
+    const keys = courseworkOnly ? CW_KEYS : INPUT_KEYS
     const rows: GradeRowInput[] = []
+    const sent = new Map<string, DraftRow>()
+    let unchanged = 0
     for (const id of snapshot.keys()) {
       const p = parsedRef.current[id]
       if (!p || Object.keys(p.errors).length) continue
-      rows.push({ student_id: id, ...p.values })
+      // الحقول التي غيّرها المستخدم فقط (مقارنة بالصف قبل تعديله)
+      const before = base.current.get(id)
+      const bv = before ? parseRow(before).values : null
+      const row: GradeRowInput = { student_id: id }
+      for (const k of keys) if (!bv || (bv[k] ?? null) !== (p.values[k] ?? null)) (row as Record<string, unknown>)[k] = p.values[k] ?? null
+      sent.set(id, draftsRef.current[id])
+      if (Object.keys(row).length === 1) {
+        // أُعيدت القيم كما كانت: لا شيء يُحفظ
+        dirty.current.delete(id)
+        base.current.delete(id)
+        unchanged++
+        continue
+      }
+      rows.push(row)
     }
-    if (rows.length === 0) return snapshot.size === 0
+    if (unchanged) setDirtyCount(dirty.current.size)
+    if (rows.length === 0) return dirty.current.size === 0
     setSaving(true)
     const run = (async () => {
       try {
         const at = await backend.saveGrades(subject.id, rows, reason)
         for (const r of rows) {
-          if (dirty.current.get(r.student_id) === snapshot.get(r.student_id)) dirty.current.delete(r.student_id)
+          if (dirty.current.get(r.student_id) === snapshot.get(r.student_id)) {
+            dirty.current.delete(r.student_id)
+            base.current.delete(r.student_id)
+          } else {
+            // عُدّل الصف أثناء الحفظ: ما حُفظ الآن هو الأساس للتعديل التالي
+            base.current.set(r.student_id, sent.get(r.student_id)!)
+          }
         }
         setDirtyCount(dirty.current.size)
         setLastSaved(at)
@@ -194,7 +234,7 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
     })()
     inflight.current = run
     return run
-  }, [subject, reason, onSaved])
+  }, [subject, reason, onSaved, courseworkOnly, parseRow])
 
   const saveRef = useRef(save)
   saveRef.current = save
@@ -213,6 +253,7 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
 
   const update = useCallback(
     (studentId: string, patch: Partial<DraftRow>) => {
+      if (!dirty.current.has(studentId)) base.current.set(studentId, draftsRef.current[studentId] ?? EMPTY)
       setDrafts((prev) => ({ ...prev, [studentId]: { ...(prev[studentId] ?? EMPTY), ...patch } }))
       dirty.current.set(studentId, ++version.current)
       setDirtyCount(dirty.current.size)

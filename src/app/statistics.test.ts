@@ -59,6 +59,12 @@ const subject = (id: string, department_id: string, term: 1 | 2, extra: Partial<
   r2_submitted_at: null,
   r2_reviewed_at: null,
   r2_reviewed_by: null,
+  cw_status: 'approved',
+  cw_note: null,
+  cw_submitted_at: null,
+  cw_submitted_by: null,
+  cw_reviewed_at: null,
+  cw_reviewed_by: null,
   ...extra,
 })
 const student = (id: string, department_id: string, seq: number, extra: Partial<Student> = {}): Student => ({

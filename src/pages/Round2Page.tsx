@@ -68,6 +68,20 @@ export function Round2Page() {
   // قوائم الحضور: للمواد التي اعتُمد دورها الأول (طلبتها معروفون) ضمن التصفية الحالية
   const attRows = scoped.filter((r) => r.state !== 'waiting_r1')
 
+  // الدور الثاني امتحان نهائي يُدخله أعضاء اللجنة الامتحانية: لا مهمة للتدريسي فيه
+  if (s.profile.role === 'teacher') {
+    return (
+      <div>
+        <PageHeader title="الدور الثاني" />
+        <Card>
+          <EmptyState icon={<RotateCcw />} title="لا مهمة لك في الدور الثاني">
+            درجات الدور الثاني امتحان نهائي يُدخلها أعضاء اللجنة الامتحانية. مهمة التدريسي إدخال السعي ورفعه إلى اللجنة من «موادي الدراسية».
+          </EmptyState>
+        </Card>
+      </div>
+    )
+  }
+
   return (
     <div>
       <div className="no-print space-y-6">
@@ -109,7 +123,7 @@ export function Round2Page() {
         ) : rows.length === 0 ? (
           <Card>
             <EmptyState icon={<CheckCircle2 className="size-5 text-success" />} title="لا يوجد دور ثانٍ حالياً">
-              لا توجد {s.profile.role === 'teacher' ? 'في موادك ' : ''}مواد فيها طلبة غير ناجحين في الدور الأول.
+              لا توجد مواد فيها طلبة غير ناجحين في الدور الأول.
             </EmptyState>
           </Card>
         ) : (

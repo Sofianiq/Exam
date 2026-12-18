@@ -58,7 +58,7 @@ export interface DemoDB {
   sessionUserId: string | null
 }
 
-export const DEMO_VERSION = 9
+export const DEMO_VERSION = 10
 export const DEMO_PASSWORD = '123456'
 
 function mulberry32(seed: number) {
@@ -106,6 +106,9 @@ interface SubjectSeed {
   /** حالة قائمة الدور الثاني ونسبة من أُدخلت درجاتهم من المكملين */
   r2Status?: SubjectStatus
   r2Fill?: number
+  /** حالة السعي (افتراضياً: معتمد للقوائم المرسلة والمعتمدة، ومرفوع للمكتملة، وقيد الإدخال لغيرها) */
+  cwStatus?: SubjectStatus
+  cwNote?: string
 }
 
 // الخطط الدراسية الرسمية لكل الأقسام — نفس بيانات supabase/schema.sql (المصدر: scripts/plans_data.py)
@@ -238,6 +241,8 @@ export function createDemoDB(): DemoDB {
       const coursework_max = seed.ministerial ? 40 : seed.theoryOnly ? 30 : 40
       const cw_practical_max = seed.theoryOnly || seed.ministerial ? 0 : 15
       const practical_max = seed.theoryOnly || seed.ministerial ? 0 : 25
+      // السعي يرفعه التدريسي فتعتمده اللجنة، ثم يُدخل أعضاء اللجنة الامتحان النهائي
+      const cwStatus: SubjectStatus = seed.cwStatus ?? (seed.status !== 'draft' ? 'approved' : seed.fill === 1 ? 'submitted' : 'draft')
       const subj: Subject = {
         id: demoId('sb'),
         year_id: 'y-2026',
@@ -267,6 +272,12 @@ export function createDemoDB(): DemoDB {
         r2_submitted_at: seed.r2Status && seed.r2Status !== 'draft' ? iso(60 * 3) : null,
         r2_reviewed_at: seed.r2Status === 'approved' ? iso(60 * 2) : null,
         r2_reviewed_by: seed.r2Status === 'approved' ? 'u-cmt' : null,
+        cw_status: cwStatus,
+        cw_note: seed.cwNote ?? null,
+        cw_submitted_at: cwStatus !== 'draft' ? iso(60 * 30 + idx * 30) : null,
+        cw_submitted_by: cwStatus !== 'draft' ? (seed.teachers[0] ?? null) : null,
+        cw_reviewed_at: cwStatus === 'approved' || cwStatus === 'returned' ? iso(60 * 25 + idx * 20) : null,
+        cw_reviewed_by: cwStatus === 'approved' ? 'u-cmt' : cwStatus === 'returned' ? 'u-admin' : null,
       }
       subjects.push(subj)
       const filled = Math.round(cls.length * seed.fill)
@@ -290,6 +301,13 @@ export function createDemoDB(): DemoDB {
           r2_special: null,
           updated_at: iso(60 * 24 + i),
           updated_by: seed.teachers[0] ?? null,
+          cw_updated_at: iso(60 * 24 + i),
+        }
+        // السعي ما زال بيد التدريسي: لم يُدخل أعضاء اللجنة الامتحان النهائي بعد (تُسحب القيم بعد توليدها ليبقى تسلسل البيانات ثابتاً)
+        if (cwStatus === 'draft' || cwStatus === 'returned') {
+          g.final_practical = null
+          g.final_theory = null
+          g.special = null
         }
         // الدور الثاني للمكملين (السعي ثابت، أداء أفضل قليلاً في الامتحان الثاني)
         if (seed.r2Fill && computeRow(subj, g, settings).needsR2 && rand() < seed.r2Fill) {
@@ -311,7 +329,16 @@ export function createDemoDB(): DemoDB {
     { name: 'التشريح الشعاعي للصدر والبطن', term: 1, teachers: ['u-rad2'], status: 'approved', fill: 1 },
     { name: 'تقنيات التصوير الشعاعي للأطراف السفلى', term: 1, teachers: ['u-rad1'], status: 'submitted', fill: 1 },
     { name: 'أجهزة الأشعة التقليدية', term: 1, teachers: ['u-rad2'], status: 'returned', fill: 1, note: 'يرجى مراجعة درجات العملي النهائي للطلبة من 10 إلى 15' },
-    { name: 'حقوق الإنسان والديمقراطية', term: 1, teachers: ['u-gen1'], theoryOnly: true, status: 'draft', fill: 0.6 },
+    {
+      name: 'حقوق الإنسان والديمقراطية',
+      term: 1,
+      teachers: ['u-gen1'],
+      theoryOnly: true,
+      status: 'draft',
+      fill: 0.6,
+      cwStatus: 'returned',
+      cwNote: 'أُعيد فتح السعي لإكمال درجات بقية الطلبة ثم إعادة رفعه',
+    },
     { name: 'اللغة الإنجليزية', term: 1, teachers: ['u-gen1'], theoryOnly: true, status: 'draft', fill: 0 },
     { name: 'التشريح الشعاعي للرأس والأطراف العليا', term: 2, teachers: ['u-rad1'], status: 'draft', fill: 0 },
     { name: 'تقنيات التصوير الشعاعي للأطراف العليا', term: 2, teachers: ['u-rad2'], status: 'draft', fill: 0 },

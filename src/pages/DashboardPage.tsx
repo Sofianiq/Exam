@@ -1,21 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
-import { DatabaseBackup, Lock, LockOpen, RotateCcw, Undo2 } from 'lucide-react'
+import { CheckCircle2, DatabaseBackup, Lock, LockOpen, Undo2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { isActive, useAnnouncements } from '../app/announcements'
 import { BACKUP_EVERY_DAYS, backupAgeDays, backupAgeText, backupDue } from '../app/backup'
 import { useBackupDownload, useLastBackup } from '../app/useBackup'
-import { completionOf, studentCount, useProgress, useSubjects } from '../app/queries'
+import { completionOf, studentCount, useCourseworkDone, useProgress, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { SubjectCard } from '../components/SubjectCard'
 import { AnnouncementCard } from '../components/AnnouncementCard'
 import { Button, Callout, EmptyState, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, STATUS_TONE, StatusBar, StatusMark, buttonClass, cx } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime, fmtPct, yearLabel } from '../lib/format'
-import { ACTION_LABEL, ROLE_LABEL, STATUS_LABEL } from '../lib/labels'
+import { ACTION_LABEL, CW_STATUS_LABEL, ROLE_LABEL, STATUS_LABEL } from '../lib/labels'
 import { canEditSettings, canSeeAudit, canToggleEntry, canViewAll, entryOpenFor, gradesHiddenFor } from '../lib/perm'
-import type { Subject, SubjectProgress, SubjectStatus } from '../lib/types'
-import { round2Rows } from '../app/round2'
+import type { SubjectProgress, SubjectStatus } from '../lib/types'
 
 /*
  * لوحة المتابعة بلغة «السجلّ». البيانات والاستعلامات والشروط كما كانت؛ تغيّر العرض فقط:
@@ -161,35 +160,48 @@ function TeacherDashboard() {
   const subjectsQ = useSubjects({ year_id: s.yearId, teacher_id: s.profile.id })
   const progressQ = useProgress(s.yearId)
   const pmap = useMemo(() => new Map(progressQ.data?.map((p) => [p.subject_id, p])), [progressQ.data])
-  const subjects = subjectsQ.data ?? []
-  const count = (st: string) => subjects.filter((x) => x.status === st).length
-  const returned = subjects.filter((x) => x.status === 'returned')
-  // تسميات الأرقام كما كانت في بطاقات لوحة التدريسي
-  const TEACHER_LABEL: Partial<Record<SubjectStatus, string>> = { draft: 'قيد الإدخال', submitted: 'بانتظار التدقيق', approved: 'معتمدة', returned: STATUS_LABEL.returned }
+  const subjects = useMemo(() => subjectsQ.data ?? [], [subjectsQ.data])
+  // مهمة التدريسي السعي: يُحسب اكتماله من السعي الذي يصله، وتُعدّ المواد حسب حالة سعيها
+  const cwDone = useCourseworkDone(subjects)
+  const withCw = subjects.filter((x) => x.coursework_max > 0)
+  const count = (st: SubjectStatus) => withCw.filter((x) => x.cw_status === st).length
+  const returned = withCw.filter((x) => x.cw_status === 'returned')
+  const sent = count('submitted') + count('approved')
+  const allSent = withCw.length > 0 && sent === withCw.length
 
   return (
     <div>
       <DashboardHeader />
       <EntryNotice />
-      <section className="card mb-6 grid gap-6 p-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-12 sm:p-6">
+      <section className="card mb-6 grid gap-6 p-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-12 sm:p-6" data-teacher-summary>
         <div>
-          <div className="font-display text-display font-medium text-ink tabular-nums">{subjects.length}</div>
-          <div className="mt-2 text-body font-medium text-ink">موادي هذه السنة</div>
+          <div className="font-display text-display font-medium text-ink tabular-nums">
+            {sent}
+            <span className="text-title font-normal text-muted"> / {withCw.length}</span>
+          </div>
+          <div className="mt-2 text-body font-medium text-ink">مادة رُفع سعيها إلى اللجنة</div>
         </div>
         <StatusBar
-          parts={(['draft', 'submitted', 'returned', 'approved'] as SubjectStatus[])
+          parts={(['draft', 'returned', 'submitted', 'approved'] as SubjectStatus[])
             .filter((k) => k !== 'returned' || count('returned') > 0)
-            .map((k) => ({ label: TEACHER_LABEL[k], value: count(k), tone: STATUS_TONE[k], shape: STATUS_SHAPE[k] }))}
+            .map((k) => ({ label: CW_STATUS_LABEL[k], value: count(k), tone: STATUS_TONE[k], shape: STATUS_SHAPE[k] }))}
         />
       </section>
-      <Round2Notice subjects={subjects} progress={progressQ.data ?? []} />
       {returned.length > 0 && (
         <Callout tone="warning" icon={<Undo2 />} className="mb-6">
-          <b className="font-semibold text-ink">لديك {returned.length} قائمة معادة للتعديل من اللجنة الامتحانية.</b> راجع الملاحظات المرفقة ثم أعد الإرسال.
+          <b className="font-semibold text-ink">
+            أعاد مدير النظام فتح السعي في {returned.length === 1 ? 'مادة واحدة' : returned.length === 2 ? 'مادتين' : `${returned.length} مواد`}.
+          </b>{' '}
+          راجع الملاحظة المرفقة ثم أعد رفع السعي إلى اللجنة.
+        </Callout>
+      )}
+      {allSent && (
+        <Callout tone="success" icon={<CheckCircle2 />} className="mb-6" title="شكراً لجهودك القيّمة">
+          رُفع سعي كل موادك إلى اللجنة الامتحانية، ونقدّر تعاونك والتزامك.
         </Callout>
       )}
       <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_360px]">
-        <Section title="موادي الدراسية">
+        <Section title="موادي الدراسية" subtitle="أدخل السعي لكل مادة ثم ارفعه إلى اللجنة الامتحانية">
           {subjectsQ.isLoading ? (
             <LoadingBlock />
           ) : subjects.length === 0 ? (
@@ -199,7 +211,7 @@ function TeacherDashboard() {
           ) : (
             <div className="divide-y divide-line">
               {subjects.map((x) => (
-                <SubjectCard key={x.id} subject={x} progress={pmap.get(x.id)} />
+                <SubjectCard key={x.id} subject={x} progress={pmap.get(x.id)} coursework={{ done: cwDone.get(x.id) ?? 0 }} />
               ))}
             </div>
           )}
@@ -207,27 +219,6 @@ function TeacherDashboard() {
         <LatestAnnouncements />
       </div>
     </div>
-  )
-}
-
-/** تذكير التدريسي بقوائم الدور الثاني التي تنتظر إدخال درجاتها، مع رابط إلى صفحة الدور الثاني */
-function Round2Notice({ subjects, progress }: { subjects: Subject[]; progress: SubjectProgress[] }) {
-  const rows = round2Rows(subjects, progress).filter((r) => r.state === 'todo' || r.state === 'returned' || r.state === 'ready')
-  if (rows.length === 0) return null
-  const students = rows.reduce((a, r) => a + (r.needed - r.done), 0)
-  return (
-    <Link
-      to="/round2"
-      className="mb-6 flex flex-wrap items-center gap-3 rounded-md border border-line border-s-[3px] border-s-gold bg-surface px-4 py-3 text-body text-ink transition-colors hover:bg-surface-2"
-      data-round2-notice
-    >
-      <RotateCcw className="size-4 shrink-0 text-gold" />
-      <span className="flex-1">
-        <b className="font-semibold">الدور الثاني:</b> {rows.length === 1 ? 'مادة واحدة' : rows.length === 2 ? 'مادتان' : `${rows.length} مواد`} من موادك{' '}
-        {students > 0 ? `فيها ${students === 1 ? 'طالب واحد' : students === 2 ? 'طالبان' : `${students} طلبة`} بانتظار إدخال ${students === 1 ? 'درجته' : 'درجاتهم'}` : 'أُدخلت درجاتها وتنتظر الإرسال إلى اللجنة'}.
-      </span>
-      <span className="font-medium text-primary-text">فتح صفحة الدور الثاني ←</span>
-    </Link>
   )
 }
 

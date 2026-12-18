@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { backend, type SubjectFilter } from '../data'
+import { courseworkComplete } from '../lib/coursework'
 import type { ClassKey, Shift, Subject, SubjectProgress } from '../lib/types'
 
 export const classKeyOf = (k: ClassKey): ClassKey => ({
@@ -47,6 +48,31 @@ export const useStudents = (k: ClassKey | null) =>
 export const useGrades = (subjectIds: string[]) => {
   const ids = useMemo(() => [...subjectIds].sort(), [subjectIds.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
   return useQuery({ queryKey: ['grades', ids], queryFn: () => backend.getGrades(ids), enabled: ids.length > 0 })
+}
+
+/**
+ * عدد الطلبة المستمرين المكتمل سعيهم في كل مادة، محسوباً من سعي المواد نفسها.
+ * للتدريسي: لا يقرأ جدول الدرجات فلا يحسب له تقرير الإنجاز شيئاً، فيُحسب من السعي الذي يصله
+ */
+export function useCourseworkDone(subjects: Subject[], enabled = true) {
+  const yearId = subjects[0]?.year_id
+  const gradesQ = useGrades(enabled ? subjects.map((x) => x.id) : [])
+  const studentsQ = useQuery({
+    queryKey: ['students', 'year', yearId],
+    queryFn: () => backend.listYearStudents(yearId!),
+    enabled: enabled && !!yearId,
+  })
+  return useMemo(() => {
+    const done = new Map<string, number>()
+    if (!gradesQ.data || !studentsQ.data) return done
+    const active = new Set(studentsQ.data.filter((st) => st.status === 'active').map((st) => st.id))
+    const byId = new Map(subjects.map((x) => [x.id, x]))
+    for (const g of gradesQ.data) {
+      const sub = byId.get(g.subject_id)
+      if (sub && active.has(g.student_id) && courseworkComplete(sub, g)) done.set(g.subject_id, (done.get(g.subject_id) ?? 0) + 1)
+    }
+    return done
+  }, [gradesQ.data, studentsQ.data, subjects])
 }
 
 export const useCurriculum = (departmentId: string | undefined) =>

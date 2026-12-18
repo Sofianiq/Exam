@@ -10,12 +10,16 @@ import {
   canReview,
   canViewAll,
   canWriteSubject,
+  canReopenCoursework,
+  courseworkEditBlock,
   gradeEditBlock,
   gradeEditBlockR2,
   isSuper,
+  isTeacherOnly,
   gradesHiddenFor,
   belongsTo,
 } from '../lib/perm'
+import { CW_KEYS, INPUT_KEYS, courseworkComplete } from '../lib/coursework'
 import type {
   AppealStatus,
   GradeAppeal,
@@ -41,6 +45,7 @@ import type {
   CurriculumItem,
   Department,
   Grade,
+  GradeInputKey,
   GradeRowInput,
   Profile,
   Round,
@@ -437,14 +442,34 @@ export class DemoBackend implements Backend {
     }
     const changes = new Map<string, PortalChange>()
     const lastGrade = new Map<string, string>()
-    for (const g of this.db.grades) if ((lastGrade.get(g.subject_id) ?? '') < g.updated_at) lastGrade.set(g.subject_id, g.updated_at)
+    const lastCw = new Map<string, string>()
+    for (const g of this.db.grades) {
+      if ((lastGrade.get(g.subject_id) ?? '') < g.updated_at) lastGrade.set(g.subject_id, g.updated_at)
+      if (g.cw_updated_at && (lastCw.get(g.subject_id) ?? '') < g.cw_updated_at) lastCw.set(g.subject_id, g.cw_updated_at)
+    }
     for (const s of this.db.subjects) {
       if (s.year_id !== yearId || !mine(s.department_id)) continue
       const k = `${key(s)}|${s.term}`
-      const c = changes.get(k) ?? { department_id: s.department_id, stage: s.stage, shift: s.shift, term: s.term, subjects: 0, approved: 0, changed_at: null }
+      const c = changes.get(k) ?? {
+        department_id: s.department_id,
+        stage: s.stage,
+        shift: s.shift,
+        term: s.term,
+        subjects: 0,
+        approved: 0,
+        changed_at: null,
+        cw_subjects: 0,
+        cw_approved: 0,
+        cw_changed_at: null,
+      }
       c.subjects++
       if (s.status === 'approved') c.approved++
       for (const at of [lastGrade.get(s.id), s.reviewed_at, s.r2_reviewed_at]) if (at && (!c.changed_at || at > c.changed_at)) c.changed_at = at
+      if (s.coursework_max > 0) {
+        c.cw_subjects = (c.cw_subjects ?? 0) + 1
+        if (s.cw_status === 'approved') c.cw_approved = (c.cw_approved ?? 0) + 1
+        for (const at of [lastCw.get(s.id), s.cw_reviewed_at]) if (at && (!c.cw_changed_at || at > c.cw_changed_at)) c.cw_changed_at = at
+      }
       changes.set(k, c)
     }
     return clone({
@@ -603,6 +628,14 @@ export class DemoBackend implements Backend {
     if ((p.kind === 'coursework' && p.term === 0) || ![0, 1, 2].includes(p.term)) fail('بيانات النشر غير صالحة')
     const ids = new Set(this.db.students.filter((st) => sameClass(st, p)).map((st) => st.id))
     if (p.snapshots.some((x) => !ids.has(x.student_id))) fail('النشر يتضمن طالباً ليس من هذا الصف')
+    if (p.kind === 'coursework') {
+      // يُنشر السعي متى اعتمدت اللجنة سعي مادة واحدة على الأقل، ولا تُنشر درجة سعي لم تعتمده اللجنة
+      const term = this.db.subjects.filter((x) => sameClass(x, p) && x.term === p.term && x.coursework_max > 0)
+      if (term.length > 0 && !term.some((x) => x.cw_status === 'approved')) fail('لم تعتمد اللجنة الامتحانية سعي أي مادة في هذا الفصل بعد')
+      const pending = new Set(term.filter((x) => x.cw_status !== 'approved').map((x) => x.name))
+      const leaks = p.snapshots.some((x) => 'subjects' in x.data && x.data.subjects.some((sub) => pending.has(sub.name) && sub.cw != null))
+      if (leaks) fail('لا تُنشر درجة سعي لم تعتمده اللجنة الامتحانية')
+    }
     const same = (x: { department_id: string; stage: number; shift: string; year_id: string; term: number; kind: string }) =>
       sameClass(x as ClassKey, p) && x.term === p.term && x.kind === p.kind
     this.db.portal.publications = [
@@ -904,11 +937,12 @@ export class DemoBackend implements Backend {
       const withValues = gs.some(hasValues)
       if (!sameClass(cur, next) && withValues) fail('لا يمكن نقل مادة تحتوي على درجات إلى صف آخر')
       const schemeChanged = cur.coursework_max !== cw || cur.cw_practical_max !== cwp || cur.practical_max !== pr
-      if ((schemeChanged || cur.final_min !== finalMin) && (cur.status === 'submitted' || cur.status === 'approved') && !isSuper(me)) {
+      const locked = cur.status === 'submitted' || cur.status === 'approved' || cur.cw_status === 'submitted' || cur.cw_status === 'approved'
+      if ((schemeChanged || cur.final_min !== finalMin) && locked && !isSuper(me)) {
         fail('لا يمكن تعديل توزيع الدرجات لقائمة مرسلة أو معتمدة')
       }
       if (schemeChanged) {
-        if ((cur.status === 'submitted' || cur.status === 'approved') && !isSuper(me)) fail('لا يمكن تعديل توزيع الدرجات لقائمة مرسلة أو معتمدة')
+        if (locked && !isSuper(me)) fail('لا يمكن تعديل توزيع الدرجات لقائمة مرسلة أو معتمدة')
         const tmax = cwTheoryMax(next)
         const bad = gs.some(
           (g) =>
@@ -942,6 +976,12 @@ export class DemoBackend implements Backend {
       r2_submitted_at: null,
       r2_reviewed_at: null,
       r2_reviewed_by: null,
+      cw_status: 'draft',
+      cw_note: null,
+      cw_submitted_at: null,
+      cw_submitted_by: null,
+      cw_reviewed_at: null,
+      cw_reviewed_by: null,
     }
     this.db.subjects.push(s)
     this.linkTeachers(s)
@@ -988,6 +1028,12 @@ export class DemoBackend implements Backend {
         r2_submitted_at: null,
         r2_reviewed_at: null,
         r2_reviewed_by: null,
+        cw_status: 'draft',
+        cw_note: null,
+        cw_submitted_at: null,
+        cw_submitted_by: null,
+        cw_reviewed_at: null,
+        cw_reviewed_by: null,
       }
       this.db.subjects.push(c)
       this.linkTeachers(c)
@@ -1023,6 +1069,12 @@ export class DemoBackend implements Backend {
     }
     const now = new Date().toISOString()
     if (round === 1) {
+      // اعتماد القائمة النهائية اعتمادٌ لسعيها أيضاً
+      if (status === 'approved' && s.coursework_max > 0 && s.cw_status !== 'approved') {
+        s.cw_status = 'approved'
+        s.cw_reviewed_at = now
+        s.cw_reviewed_by = me.id
+      }
       s.status = status
       if (status === 'submitted') {
         s.submitted_at = now
@@ -1053,6 +1105,44 @@ export class DemoBackend implements Backend {
     this.persist()
   }
 
+  async setCourseworkStatus(id: string, status: Exclude<SubjectStatus, 'draft'>, note?: string | null): Promise<void> {
+    await wait()
+    const me = this.me()
+    const s = this.db.subjects.find((x) => x.id === id) ?? fail('المادة غير موجودة')
+    const n = note?.trim() || null
+    if (s.coursework_max <= 0) fail('لا يوجد سعي في هذه المادة')
+    const cur = s.cw_status
+    if (status === 'submitted') {
+      if (cur !== 'draft' && cur !== 'returned') fail('لا يمكن رفع السعي في حالته الحالية')
+      const block = courseworkEditBlock(me, s, this.db.settings, this.dept(s.department_id))
+      if (block) fail(block)
+    } else if (status === 'approved') {
+      if (!canReview(me)) fail('تدقيق السعي واعتماده من صلاحية اللجنة الامتحانية والإدارة')
+      if (cur === 'approved') fail('السعي معتمد مسبقاً')
+      if (cur !== 'submitted' && !isSuper(me)) fail('لا يمكن اعتماد سعي لم يُرفع إلى اللجنة بعد')
+    } else if (status === 'returned') {
+      if (!canReopenCoursework(me)) fail('إعادة فتح السعي للتدريسي من صلاحية مدير النظام فقط')
+      if (cur !== 'submitted' && cur !== 'approved') fail('السعي ليس مرفوعاً ولا معتمداً')
+      if (s.status === 'submitted' || s.status === 'approved') fail('القائمة النهائية مرسلة أو معتمدة: أعدها للتعديل أولاً ثم أعد فتح السعي')
+      if (!n) fail('يرجى كتابة ملاحظة توضح سبب إعادة الفتح')
+    } else {
+      fail('حالة غير معروفة')
+    }
+    const now = new Date().toISOString()
+    s.cw_status = status
+    if (status === 'submitted') {
+      s.cw_submitted_at = now
+      s.cw_submitted_by = me.id
+    } else {
+      s.cw_note = n
+      s.cw_reviewed_at = now
+      s.cw_reviewed_by = me.id
+    }
+    const suffix = { submitted: ' — رفع السعي إلى اللجنة الامتحانية', approved: ' — اعتماد السعي', returned: ' — إعادة فتح السعي للتدريسي' }[status]
+    this.audit(`subject.cw_${status}`, 'subject', s.id, s.department_id, s.name + suffix, { from: cur, to: status, note: n })
+    this.persist()
+  }
+
   // ---------- الدرجات ----------
   async getGrades(subjectIds: string[]): Promise<Grade[]> {
     await wait(20)
@@ -1060,7 +1150,27 @@ export class DemoBackend implements Backend {
     const visible = new Set(
       this.db.subjects.filter((s) => subjectIds.includes(s.id) && this.canSeeSubject(me, s) && !this.gradesHidden(me, s)).map((s) => s.id),
     )
-    return clone(this.db.grades.filter((g) => visible.has(g.subject_id)))
+    const rows = clone(this.db.grades.filter((g) => visible.has(g.subject_id)))
+    // كما في قاعدة البيانات: التدريسي يتسلّم السعي وحده ولا يصله شيء من الامتحان النهائي
+    if (isTeacherOnly(me)) {
+      return rows.map((g) => ({
+        ...g,
+        final_practical: null,
+        final_theory: null,
+        special: null,
+        note: null,
+        r2_final_practical: null,
+        r2_final_theory: null,
+        r2_special: null,
+        decision: null,
+        r2_decision: null,
+        final_override: null,
+        legacy: null,
+        updated_at: g.cw_updated_at ?? g.updated_at,
+        updated_by: null,
+      }))
+    }
+    return rows
   }
 
   async saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string> {
@@ -1069,29 +1179,37 @@ export class DemoBackend implements Backend {
     const s = this.db.subjects.find((x) => x.id === subjectId) ?? fail('المادة غير موجودة')
     if (!canWriteSubject(me, s)) fail('ليست لديك صلاحية على درجات هذه المادة')
     const dept = this.dept(s.department_id)
+    if (this.gradesHidden(me, s)) fail(courseworkEditBlock(me, s, this.db.settings, dept) ?? 'إدخال الدرجات مغلق حالياً')
+    const cwBlock = courseworkEditBlock(me, s, this.db.settings, dept)
     const r1Block = gradeEditBlock(me, s, this.db.settings, dept)
     const r2Block = gradeEditBlockR2(me, s, this.db.settings, dept)
+    // تُحدَّث الحقول المرسلة فقط (كقاعدة البيانات)، والتدريسي تُقبل منه حقول السعي وحدها
+    const allowed: readonly GradeInputKey[] = isTeacherOnly(me) ? CW_KEYS : INPUT_KEYS
     const why = reason?.trim() || null
     const tmax = cwTheoryMax(s)
     const check = (v: number | null, max: number, label: string) => {
       if (v != null && (v < 0 || v > max)) fail(`درجة ${label} يجب أن تكون بين 0 و ${max}`)
     }
-    const R1 = ['cw_theory', 'cw_practical', 'final_practical', 'final_theory', 'special', 'note'] as const
+    const CW = ['cw_theory', 'cw_practical'] as const
+    const R1 = ['final_practical', 'final_theory', 'special', 'note'] as const
     const R2 = ['r2_final_practical', 'r2_final_theory', 'r2_special'] as const
     // تحقق كامل قبل أي كتابة (كالمعاملة في قاعدة البيانات)
     const prepared = rows.map((r) => {
       const st = this.db.students.find((x) => x.id === r.student_id)
       if (!st || !sameClass(st, s)) fail('الطالب لا ينتمي إلى صف هذه المادة')
+      const cur = this.db.grades.find((g) => g.subject_id === subjectId && g.student_id === st!.id)
+      const has = (k: GradeInputKey) => allowed.includes(k) && Object.prototype.hasOwnProperty.call(r, k)
+      const pick = <K extends GradeInputKey>(k: K) => (has(k) ? (r[k] ?? null) : (cur?.[k] ?? null))
       const v = {
-        cw_theory: tmax > 0 ? r.cw_theory : null,
-        cw_practical: s.cw_practical_max > 0 ? r.cw_practical : null,
-        final_practical: s.practical_max > 0 ? r.final_practical : null,
-        final_theory: s.final_max > 0 ? r.final_theory : null,
-        special: r.special || null,
-        note: r.note?.trim() || null,
-        r2_final_practical: s.practical_max > 0 ? (r.r2_final_practical ?? null) : null,
-        r2_final_theory: s.final_max > 0 ? (r.r2_final_theory ?? null) : null,
-        r2_special: r.r2_special || null,
+        cw_theory: tmax > 0 ? pick('cw_theory') : null,
+        cw_practical: s.cw_practical_max > 0 ? pick('cw_practical') : null,
+        final_practical: s.practical_max > 0 ? pick('final_practical') : null,
+        final_theory: s.final_max > 0 ? pick('final_theory') : null,
+        special: pick('special') || null,
+        note: (has('note') ? r.note?.trim() : cur?.note) || null,
+        r2_final_practical: s.practical_max > 0 ? pick('r2_final_practical') : null,
+        r2_final_theory: s.final_max > 0 ? pick('r2_final_theory') : null,
+        r2_special: pick('r2_special') || null,
       }
       check(v.cw_theory, tmax, 'السعي (النظري)')
       check(v.cw_practical, s.cw_practical_max, 'السعي (العملي)')
@@ -1099,9 +1217,14 @@ export class DemoBackend implements Backend {
       check(v.final_theory, s.final_max, 'الامتحان النهائي')
       check(v.r2_final_practical, s.practical_max, 'العملي النهائي (الدور الثاني)')
       check(v.r2_final_theory, s.final_max, 'الامتحان النهائي (الدور الثاني)')
-      const cur = this.db.grades.find((g) => g.subject_id === subjectId && g.student_id === st!.id)
-      const r1Changed = !cur || R1.some((f) => (cur[f] ?? null) !== v[f])
+      const cwChanged = cur ? CW.some((f) => (cur[f] ?? null) !== v[f]) : CW.some((f) => v[f] != null)
+      const r1Changed = cur ? R1.some((f) => (cur[f] ?? null) !== v[f]) : R1.some((f) => v[f] != null)
       const r2Changed = cur ? R2.some((f) => (cur[f] ?? null) !== v[f]) : R2.some((f) => v[f] != null)
+      if (!cur && !cwChanged && !r1Changed && !r2Changed && cwBlock && r1Block) fail(cwBlock)
+      if (cwChanged) {
+        if (cwBlock) fail(cwBlock)
+        if ((s.cw_status === 'approved' || s.status === 'approved') && !why) fail('تعديل سعي معتمد يتطلب ذكر سبب التعديل')
+      }
       if (r1Changed) {
         if (r1Block) fail(r1Block)
         if (s.status === 'approved' && !why) fail('تعديل قائمة معتمدة يتطلب ذكر سبب التعديل')
@@ -1115,18 +1238,18 @@ export class DemoBackend implements Backend {
         if (v.special == null && res.total == null) fail('درجات الدور الأول للطالب غير مكتملة')
         if (v.special == null && res.total != null && res.passed) fail('الطالب ناجح في الدور الأول ولا يحتاج إلى دور ثانٍ')
       }
-      return { st: st!, v, cur, changed: r1Changed || r2Changed }
+      return { st: st!, v, cur, changed: cwChanged || r1Changed || r2Changed, cwChanged }
     })
     const now = new Date().toISOString()
-    const fields = [...R1, ...R2]
-    for (const { st, v, cur, changed } of prepared) {
+    const fields = [...CW, ...R1, ...R2]
+    for (const { st, v, cur, changed, cwChanged } of prepared) {
       if (!changed) continue
       if (cur) {
         const old = Object.fromEntries(fields.map((f) => [f, cur[f] ?? null]))
-        Object.assign(cur, v, { updated_at: now, updated_by: me.id })
+        Object.assign(cur, v, { updated_at: now, updated_by: me.id }, cwChanged ? { cw_updated_at: now } : {})
         this.audit('grade.update', 'grade', subjectId, s.department_id, `${s.name} — ${st.full_name}`, { subject_id: subjectId, student_id: st.id, old, new: v, reason: why })
       } else {
-        this.db.grades.push({ subject_id: subjectId, student_id: st.id, ...v, updated_at: now, updated_by: me.id })
+        this.db.grades.push({ subject_id: subjectId, student_id: st.id, ...v, updated_at: now, updated_by: me.id, cw_updated_at: cwChanged ? now : null })
         this.audit('grade.create', 'grade', subjectId, s.department_id, `${s.name} — ${st.full_name}`, { subject_id: subjectId, student_id: st.id, old: null, new: v, reason: why })
       }
     }
@@ -1162,7 +1285,8 @@ export class DemoBackend implements Backend {
       .map((s) => {
         const cls = byClass.get(classKey(s)) ?? []
         // كما في قاعدة البيانات: الدرجات المحجوبة لا تدخل في إحصاءات التدريسي
-        const gmap = this.gradesHidden(me, s) ? new Map<string, Grade>() : (bySubject.get(s.id) ?? new Map<string, Grade>())
+        // والتدريسي لا يقرأ جدول الدرجات أصلاً فلا تُحسب له (يحسب سعيه من سعي مواده)
+        const gmap = this.gradesHidden(me, s) || isTeacherOnly(me) ? new Map<string, Grade>() : (bySubject.get(s.id) ?? new Map<string, Grade>())
         const rs = cls.map((x) => computeRow(s, gmap.get(x.id), st))
         const totals = rs.map((r) => r.total).filter((t): t is number => t != null)
         return {
@@ -1182,6 +1306,8 @@ export class DemoBackend implements Backend {
           r2_status: s.r2_status,
           n_r2_needed: rs.filter((r) => r.complete && r.needsR2).length,
           n_r2_done: rs.filter((r) => r.complete && r.needsR2 && r.r2Complete).length,
+          cw_status: s.cw_status,
+          n_cw_complete: cls.filter((x) => courseworkComplete(s, gmap.get(x.id))).length,
         }
       })
   }

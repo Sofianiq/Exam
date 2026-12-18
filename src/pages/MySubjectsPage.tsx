@@ -1,6 +1,6 @@
 import { BookOpen, Building2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { useProgress, useSubjects } from '../app/queries'
+import { useCourseworkDone, useProgress, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { SubjectCard } from '../components/SubjectCard'
 import { Card, EmptyState, LoadingBlock, PageHeader, Segmented } from '../components/ui'
@@ -13,7 +13,11 @@ export function MySubjectsPage() {
   const subjectsQ = useSubjects({ year_id: s.yearId, teacher_id: s.profile.id })
   const progressQ = useProgress(s.yearId)
   const pmap = useMemo(() => new Map(progressQ.data?.map((p) => [p.subject_id, p])), [progressQ.data])
-  const list = (subjectsQ.data ?? []).filter((x) => !term || x.term === term)
+  const all = useMemo(() => subjectsQ.data ?? [], [subjectsQ.data])
+  // التدريسي: مهمته السعي فتظهر حالة سعي كل مادة واكتماله
+  const teacher = s.profile.role === 'teacher'
+  const cwDone = useCourseworkDone(all, teacher)
+  const list = all.filter((x) => !term || x.term === term)
 
   return (
     <div>
@@ -52,7 +56,7 @@ export function MySubjectsPage() {
                 {list
                   .filter((x) => x.department_id === d)
                   .map((x) => (
-                    <SubjectCard key={x.id} subject={x} progress={pmap.get(x.id)} />
+                    <SubjectCard key={x.id} subject={x} progress={pmap.get(x.id)} coursework={teacher ? { done: cwDone.get(x.id) ?? 0 } : undefined} />
                   ))}
               </Card>
             </section>

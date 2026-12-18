@@ -28,6 +28,14 @@ export const STATUS_LABEL: Record<SubjectStatus, string> = {
   approved: 'معتمدة',
 }
 
+/** حالة السعي كما تظهر للتدريسي واللجنة */
+export const CW_STATUS_LABEL: Record<SubjectStatus, string> = {
+  draft: 'قيد الإدخال',
+  submitted: 'مرفوع إلى اللجنة',
+  returned: 'مفتوح للتعديل',
+  approved: 'معتمد',
+}
+
 export const SPECIAL_LABEL: Record<SpecialCode, string> = {
   absent: 'غائب',
   postponed: 'مؤجل',
@@ -53,6 +61,9 @@ export const ACTION_LABEL: Record<string, string> = {
   'subject.returned': 'إعادة قائمة للتعديل',
   'subject.approved': 'اعتماد قائمة',
   'subject.draft': 'إعادة قائمة إلى مسودة',
+  'subject.cw_submitted': 'رفع السعي إلى اللجنة',
+  'subject.cw_approved': 'اعتماد السعي',
+  'subject.cw_returned': 'إعادة فتح السعي للتدريسي',
   'student.import': 'إضافة طلبة',
   'student.update': 'تعديل طالب',
   'student.delete': 'حذف طالب',

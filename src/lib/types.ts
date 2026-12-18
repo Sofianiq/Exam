@@ -127,6 +127,17 @@ export interface Subject extends ClassKey {
   r2_submitted_at: string | null
   r2_reviewed_at: string | null
   r2_reviewed_by: string | null
+  /**
+   * حالة السعي (مسار مستقل عن القائمة النهائية): يُدخله التدريسي ثم يرفعه إلى اللجنة الامتحانية فيُقفل عليه،
+   * وتعتمده اللجنة (ثم يُنشر للطلبة)، ولا يُعاد فتحه للتدريسي («returned») إلا بإذن مدير النظام
+   */
+  cw_status: SubjectStatus
+  /** ملاحظة مدير النظام عند إعادة فتح السعي */
+  cw_note: string | null
+  cw_submitted_at: string | null
+  cw_submitted_by: string | null
+  cw_reviewed_at: string | null
+  cw_reviewed_by: string | null
 }
 
 /** معلومات المادة كما وردت في النظام السابق */
@@ -157,6 +168,12 @@ export type SubjectInput = Omit<
   | 'r2_submitted_at'
   | 'r2_reviewed_at'
   | 'r2_reviewed_by'
+  | 'cw_status'
+  | 'cw_note'
+  | 'cw_submitted_at'
+  | 'cw_submitted_by'
+  | 'cw_reviewed_at'
+  | 'cw_reviewed_by'
 > & { id?: string }
 
 export type Round = 1 | 2
@@ -184,6 +201,8 @@ export interface Grade extends GradeValues {
   student_id: string
   updated_at: string
   updated_by: string | null
+  /** وقت آخر تعديل على السعي وحده (يضبطه النظام) */
+  cw_updated_at?: string | null
   /** السجل الأصلي كما ورد من النظام السابق (للمراجعة) */
   legacy?: LegacyGradeRaw | null
 }
@@ -207,9 +226,23 @@ export interface LegacyGradeRaw {
   fixed?: string | null
 }
 
-export interface GradeRowInput extends GradeValues {
-  student_id: string
-}
+/**
+ * سجل يُرسل للحفظ: الحقول المرسلة وحدها تُحدَّث في قاعدة البيانات (ما لم يُرسل يبقى كما هو)،
+ * فلا يمحو حفظ مستخدمٍ ما أدخله غيره في الحقول الأخرى. التدريسي تُقبل منه حقول السعي وحدها
+ */
+export type GradeRowInput = Partial<Pick<GradeValues, GradeInputKey>> & { student_id: string }
+
+/** الحقول التي يحفظها المستخدم من قائمة الدرجات */
+export type GradeInputKey =
+  | 'cw_theory'
+  | 'cw_practical'
+  | 'final_practical'
+  | 'final_theory'
+  | 'special'
+  | 'note'
+  | 'r2_final_practical'
+  | 'r2_final_theory'
+  | 'r2_special'
 
 export interface SubjectProgress {
   subject_id: string
@@ -228,6 +261,9 @@ export interface SubjectProgress {
   r2_status: SubjectStatus
   n_r2_needed: number
   n_r2_done: number
+  /** حالة السعي وعدد الطلبة المكتمل سعيهم (لا تُحسب للتدريسي لأنه لا يقرأ جدول الدرجات) */
+  cw_status: SubjectStatus
+  n_cw_complete: number
 }
 
 /** مادة في الخطة الدراسية للقسم (تُستورد منها مواد كل سنة) */
@@ -417,6 +453,10 @@ export interface PortalChange {
   subjects: number
   approved: number
   changed_at: string | null
+  /** المواد التي فيها سعي، والمعتمد سعيها، وآخر تعديل على السعي أو اعتماده (قبل الإصدار 11 من قاعدة البيانات: غير موجودة) */
+  cw_subjects?: number
+  cw_approved?: number
+  cw_changed_at?: string | null
 }
 
 /** طالب حُجبت نتيجته مؤقتاً */
@@ -474,10 +514,13 @@ export interface PortalCard {
   login_count: number
 }
 
-/** سعي الطالب كما يُنشر: مجموع السعي لكل مادة فقط (دون تفصيل النظري والعملي) */
+/**
+ * سعي الطالب كما يُنشر: مجموع السعي لكل مادة فقط (دون تفصيل النظري والعملي).
+ * pending: لم تعتمد اللجنة سعي المادة بعد، فلا تُنشر درجته ويظهر للطالب «لم يُرصد بعد»
+ */
 export interface PortalCourseworkSnapshot {
   v: 1
-  subjects: { name: string; units: number | null; cw: number | null; max: number }[]
+  subjects: { name: string; units: number | null; cw: number | null; max: number; pending?: true }[]
 }
 
 /** نتيجة الطالب كما تُنشر: التقديرات والحالة فقط (دون درجات) */
