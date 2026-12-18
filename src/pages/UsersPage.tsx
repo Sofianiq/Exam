@@ -241,7 +241,7 @@ export function UsersPage() {
                                 {p.active ? <UserX className="size-4" /> : <UserCheck className="size-4" />}
                               </IconButton>
                               {canDeleteUser(s.profile, p) && (
-                                <IconButton label="حذف" className="hover:text-danger" onClick={() => void remove(p)}>
+                                <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(p)}>
                                   <Trash2 className="size-4" />
                                 </IconButton>
                               )}

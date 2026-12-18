@@ -86,7 +86,7 @@ export function AnnouncementsPage() {
                     >
                       <Pencil className="size-4" />
                     </IconButton>
-                    <IconButton label="حذف" className="hover:text-danger" onClick={() => void remove(a)}>
+                    <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(a)}>
                       <Trash2 className="size-4" />
                     </IconButton>
                   </div>

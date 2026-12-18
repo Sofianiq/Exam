@@ -146,7 +146,7 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
                           <IconButton label="تعديل" onClick={() => setEdit(st)}>
                             <Pencil className="size-4" />
                           </IconButton>
-                          <IconButton label="حذف" className="hover:text-danger" onClick={() => void remove(st)}>
+                          <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(st)}>
                             <Trash2 className="size-4" />
                           </IconButton>
                         </div>

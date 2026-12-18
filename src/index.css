@@ -98,18 +98,34 @@
   --on-danger: #ffffff;
   --on-success: #ffffff;
 
-  /* القائمة الجانبية الحالية حتى إعادة بناء الهيكل في المرحلة 3 */
   --sidebar-from: #0a4430;
   --sidebar-to: #0d5a3d;
+
+  /* القائمة الجانبية: لوح أخضر عميق بهوية الكلية، يفصل التنقل عن المحتوى بوضوح */
+  --nav-bg: #0c3b2a;
+  --nav-bg-2: #0a3122; /* رأس القائمة وتذييلها */
+  --nav-line: rgb(255 255 255 / 0.09);
+  --nav-ink: #ffffff; /* العنصر النشط والعناوين */
+  --nav-text: #cfdcd4; /* العناصر غير النشطة (8.9:1) */
+  --nav-faint: #d2b46a; /* عناوين المجموعات: ذهبي (6.4:1) */
+  --nav-icon: #9fc3b0;
+  --nav-hover: rgb(255 255 255 / 0.07);
+  --nav-active: rgb(255 255 255 / 0.13);
+  --nav-accent: #d6b25e; /* خط العنصر النشط وشارات العدّ */
+  --nav-on-accent: #1d1606;
+
   --ring: rgb(13 91 61 / 0.28);
-  --shadow: 0 1px 0 rgb(20 33 26 / 0.04);
+  --shadow: 0 1px 2px rgb(20 33 26 / 0.06), 0 0 0 1px rgb(20 33 26 / 0.02);
   --shadow-lg: 0 12px 32px -8px rgb(20 33 26 / 0.2), 0 2px 6px rgb(20 33 26 / 0.06);
+  /* ظل الأزرار: الأساسي مرفوع، والثانوي ورقة على ورقة */
+  --btn-shadow: 0 1px 2px rgb(10 40 28 / 0.22), inset 0 1px 0 rgb(255 255 255 / 0.12);
+  --btn-shadow-soft: 0 1px 2px rgb(20 33 26 / 0.08);
   color-scheme: light;
 }
 
 .dark {
   --bg: #0e1512;
-  --surface: #151e1a;
+  --surface: #16201b;
   --surface-2: #1a2520;
   --surface-3: #24302a;
   --border: #26322c;
@@ -141,9 +157,23 @@
 
   --sidebar-from: #08251a;
   --sidebar-to: #0b3323;
+  --nav-bg: #10281e; /* أخضر أعمق من سطح المحتوى، لا أسود */
+  --nav-bg-2: #0c2118;
+  --nav-line: rgb(255 255 255 / 0.08);
+  --nav-ink: #ffffff;
+  --nav-text: #c6d3cb;
+  --nav-faint: #cdb06a;
+  --nav-icon: #93b5a3;
+  --nav-hover: rgb(255 255 255 / 0.06);
+  --nav-active: rgb(255 255 255 / 0.11);
+  --nav-accent: #d6b25e;
+  --nav-on-accent: #1d1606;
+
   --ring: rgb(121 199 156 / 0.32);
-  --shadow: 0 1px 0 rgb(0 0 0 / 0.3);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.35);
   --shadow-lg: 0 12px 32px -8px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.3);
+  --btn-shadow: 0 1px 2px rgb(0 0 0 / 0.4), inset 0 1px 0 rgb(255 255 255 / 0.18);
+  --btn-shadow-soft: 0 1px 2px rgb(0 0 0 / 0.35);
   color-scheme: dark;
 }
 
@@ -262,6 +292,19 @@
   --color-on-danger: var(--on-danger);
   --color-on-success: var(--on-success);
   --shadow-card: var(--shadow);
+  --shadow-btn: var(--btn-shadow);
+  --shadow-btn-soft: var(--btn-shadow-soft);
+  --color-nav: var(--nav-bg);
+  --color-nav-2: var(--nav-bg-2);
+  --color-nav-line: var(--nav-line);
+  --color-nav-ink: var(--nav-ink);
+  --color-nav-text: var(--nav-text);
+  --color-nav-faint: var(--nav-faint);
+  --color-nav-icon: var(--nav-icon);
+  --color-nav-hover: var(--nav-hover);
+  --color-nav-active: var(--nav-active);
+  --color-nav-accent: var(--nav-accent);
+  --color-nav-on-accent: var(--nav-on-accent);
   --shadow-pop: var(--shadow-lg);
   --font-display: 'Markazi Text', 'IBM Plex Sans Arabic', serif;
   --font-code: 'IBM Plex Mono', ui-monospace, monospace;
@@ -367,7 +410,7 @@
   @media screen {
     .card {
       border-radius: 8px;
-      box-shadow: none;
+      box-shadow: var(--shadow);
     }
     .field {
       border-radius: 6px;
@@ -391,6 +434,27 @@
       font-weight: 500;
       color: var(--muted);
       border-bottom-color: var(--border-strong);
+    }
+    /* أزرار الأيقونات داخل صفوف الجداول (تعديل، حذف…): بإطار وظل خفيف فتُعرف أزراراً لا رسوماً */
+    td .icon-btn {
+      width: 2rem;
+      height: 2rem;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--btn-shadow-soft);
+    }
+    td .icon-btn + .icon-btn {
+      margin-inline-start: 0.375rem;
+    }
+    td .icon-btn svg {
+      width: 1rem;
+      height: 1rem;
+    }
+    @media (max-width: 639px) {
+      td .icon-btn {
+        width: 2.75rem;
+        height: 2.75rem;
+      }
     }
   }
 }
@@ -1573,6 +1637,10 @@
 
 .scrollbar-thin {
   scrollbar-width: thin;
+}
+.scrollbar-nav {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.18) transparent;
 }
 
 @keyframes toast-in {
