@@ -433,13 +433,15 @@ language sql stable security definer set search_path = '' as $$
   )
 $$;
 
--- هل يملك المستخدم حق الكتابة في درجات المادة (بغض النظر عن القفل والحالة)
+-- هل يملك المستخدم حق الكتابة في درجات المادة (بغض النظر عن القفل والحالة).
+-- اللجنة الامتحانية تُدخل الامتحان النهائي في كل الأقسام (السعي للتدريسي: يمنعها grade_cw_block_reason)
 create or replace function public.can_write_subject(p_subject_id uuid) returns boolean
 language sql stable security definer set search_path = '' as $$
   select exists (
     select 1 from public.subjects s
     where s.id = p_subject_id
       and ( public.is_super()
+         or public.my_role() = 'committee'
          or (public.my_role() = 'head' and s.department_id = public.my_department())
          or (public.my_role() = 'teacher' and auth.uid() = any (s.teacher_ids)) )
   )
@@ -478,6 +480,7 @@ begin
   if not found then return 'المادة غير موجودة'; end if;
   if public.my_role() is null then return 'الحساب غير مفعل'; end if;
   if not public.can_write_subject(p_subject_id) then return 'ليست لديك صلاحية على درجات هذه المادة'; end if;
+  if public.my_role() = 'committee' then return 'السعي يُدخله التدريسي ويرفعه، واللجنة الامتحانية تدققه وتعتمده'; end if;
   if public.is_super() then return null; end if;
   select entry_open into v_global from public.settings where id = 1;
   select entry_open into v_dept from public.departments where id = s.department_id;
@@ -505,7 +508,8 @@ begin
   if v_role is null then return 'الحساب غير مفعل'; end if;
   if not public.can_write_subject(p_subject_id) then return 'ليست لديك صلاحية على درجات هذه المادة'; end if;
   if v_role = 'teacher' then return 'درجات الامتحان النهائي يُدخلها أعضاء اللجنة الامتحانية، ومهمة التدريسي إدخال السعي فقط'; end if;
-  if public.is_super() then return null; end if;
+  -- الإدارة العليا واللجنة الامتحانية: في كل الأقسام وفي كل وقت (تعديل القائمة المعتمدة يتطلب ذكر السبب)
+  if public.is_super() or v_role = 'committee' then return null; end if;
   select entry_open into v_global from public.settings where id = 1;
   select entry_open into v_dept from public.departments where id = s.department_id;
   if not coalesce(v_global, true) then return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'; end if;
@@ -529,7 +533,7 @@ begin
   if not public.can_write_subject(p_subject_id) then return 'ليست لديك صلاحية على درجات هذه المادة'; end if;
   if public.my_role() = 'teacher' then return 'درجات الدور الثاني يُدخلها أعضاء اللجنة الامتحانية، ومهمة التدريسي إدخال السعي فقط'; end if;
   if s.status <> 'approved' then return 'يجب اعتماد نتائج الدور الأول قبل إدخال درجات الدور الثاني'; end if;
-  if public.is_super() then return null; end if;
+  if public.is_super() or public.my_role() = 'committee' then return null; end if;
   select entry_open into v_global from public.settings where id = 1;
   select entry_open into v_dept from public.departments where id = s.department_id;
   if not coalesce(v_global, true) then return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'; end if;
@@ -552,12 +556,13 @@ language sql stable security definer set search_path = '' as $$
      )
 $$;
 
--- سعي طلبة المواد التي يدرّسها المستخدم: درجات السعي فقط، فلا يطّلع التدريسي على الامتحان النهائي
--- (ولا على أي شيء عند حجب الدرجات بعد غلق الإدخال)
+-- سعي طلبة المواد التي يدرّسها المستخدم: درجات السعي والحالة الخاصة والملاحظة فقط، فلا يطّلع التدريسي
+-- على الامتحان النهائي (ولا على أي شيء عند حجب الدرجات بعد غلق الإدخال)
+drop function if exists public.my_coursework_grades(uuid[]);
 create or replace function public.my_coursework_grades(p_subject_ids uuid[])
-returns table (subject_id uuid, student_id uuid, cw_theory numeric, cw_practical numeric, updated_at timestamptz)
+returns table (subject_id uuid, student_id uuid, cw_theory numeric, cw_practical numeric, special text, note text, updated_at timestamptz)
 language sql stable security definer set search_path = '' as $$
-  select g.subject_id, g.student_id, g.cw_theory, g.cw_practical, coalesce(g.cw_updated_at, g.updated_at)
+  select g.subject_id, g.student_id, g.cw_theory, g.cw_practical, g.special, g.note, coalesce(g.cw_updated_at, g.updated_at)
   from public.grades g
   join public.subjects s on s.id = g.subject_id
   where g.subject_id = any (p_subject_ids)
@@ -699,6 +704,7 @@ declare
   v_reason text;
   v_cw_theory_max numeric;
   v_cw boolean;
+  v_sn boolean;
   v_r1 boolean;
   v_r2 boolean;
   v_total numeric;
@@ -743,19 +749,23 @@ begin
     return new;
   end if;
 
-  -- ما الذي تغيّر: السعي، أم الامتحان النهائي للدور الأول، أم الدور الثاني؟ (لكلٍّ صلاحياته وحالته)
+  -- ما الذي تغيّر: السعي، أم الحالة الخاصة والملاحظة، أم الامتحان النهائي للدور الأول، أم الدور الثاني؟
+  -- (لكلٍّ صلاحياته وحالته)
   if tg_op = 'UPDATE' then
     v_cw := (old.cw_theory, old.cw_practical) is distinct from (new.cw_theory, new.cw_practical);
-    v_r1 := (old.final_practical, old.final_theory, old.special, old.note, old.decision, old.final_override)
-            is distinct from (new.final_practical, new.final_theory, new.special, new.note, new.decision, new.final_override);
+    v_sn := (old.special, old.note) is distinct from (new.special, new.note);
+    v_r1 := (old.final_practical, old.final_theory, old.decision, old.final_override)
+            is distinct from (new.final_practical, new.final_theory, new.decision, new.final_override);
     v_r2 := (old.r2_final_practical, old.r2_final_theory, old.r2_special, old.r2_decision)
             is distinct from (new.r2_final_practical, new.r2_final_theory, new.r2_special, new.r2_decision);
   elsif tg_op = 'INSERT' then
     v_cw := (new.cw_theory, new.cw_practical) is distinct from (null::numeric, null::numeric);
-    v_r1 := (new.final_practical, new.final_theory, new.special, new.note) is distinct from (null::numeric, null::numeric, null::text, null::text);
+    v_sn := (new.special, new.note) is distinct from (null::text, null::text);
+    v_r1 := (new.final_practical, new.final_theory) is distinct from (null::numeric, null::numeric);
     v_r2 := (new.r2_final_practical, new.r2_final_theory, new.r2_special) is distinct from (null::numeric, null::numeric, null::text);
   else
     v_cw := true;
+    v_sn := false;
     v_r1 := true;
     v_r2 := false;
   end if;
@@ -763,7 +773,7 @@ begin
   select * into s from public.subjects where id = coalesce(new.subject_id, old.subject_id);
 
   -- سجل فارغ: يكفي أن يملك المستخدم إدخال السعي أو الامتحان النهائي
-  if tg_op = 'INSERT' and not (v_cw or v_r1 or v_r2) then
+  if tg_op = 'INSERT' and not (v_cw or v_sn or v_r1 or v_r2) then
     v_reason := public.grade_cw_block_reason(s.id);
     if v_reason is not null and public.grade_edit_block_reason(s.id) is not null then
       raise exception '%', v_reason using errcode = '42501';
@@ -775,6 +785,19 @@ begin
     if v_reason is not null then raise exception '%', v_reason using errcode = '42501'; end if;
     if (s.cw_status = 'approved' or s.status = 'approved') and not v_has_reason then
       raise exception 'تعديل سعي معتمد يتطلب ذكر سبب التعديل' using errcode = '22023';
+    end if;
+  end if;
+  -- الغياب والحرمان والتأجيل والملاحظة: يسجّلها التدريسي مع السعي (بقواعد السعي)،
+  -- ويسجّلها أعضاء اللجنة الامتحانية مع الامتحان النهائي (بقواعد القائمة النهائية)
+  if v_sn then
+    if public.my_role() = 'teacher' then
+      v_reason := public.grade_cw_block_reason(s.id);
+    else
+      v_reason := public.grade_edit_block_reason(s.id);
+    end if;
+    if v_reason is not null then raise exception '%', v_reason using errcode = '42501'; end if;
+    if s.status = 'approved' and not v_has_reason then
+      raise exception 'تعديل قائمة معتمدة يتطلب ذكر سبب التعديل' using errcode = '22023';
     end if;
   end if;
   if v_r1 then
@@ -1157,7 +1180,8 @@ create trigger departments_audit after insert or update or delete on public.depa
 
 -- 6.1 حفظ مجموعة درجات دفعة واحدة.
 -- يُحدَّث في كل سجل ما أُرسل من حقوله فقط، فلا يمحو حفظُ أحد المستخدمين ما أدخله غيره في الحقول الأخرى
--- (التدريسي في السعي واللجنة في الامتحان النهائي في الوقت نفسه). التدريسي تُقبل منه حقول السعي وحدها.
+-- (التدريسي في السعي واللجنة في الامتحان النهائي في الوقت نفسه). التدريسي تُقبل منه حقول السعي
+-- والحالة الخاصة (غائب/محروم/مؤجل) والملاحظة فقط.
 -- تعمل بصلاحيات المالك لأن التدريسي لا يقرأ جدول الدرجات؛ والتحقق الكامل من الصلاحيات في القادح grades_guard
 create or replace function public.save_grades(p_subject_id uuid, p_rows jsonb, p_reason text default null)
 returns timestamptz
@@ -1179,7 +1203,7 @@ begin
     raise exception 'ليست لديك صلاحية على درجات هذه المادة' using errcode = '42501';
   end if;
   if public.my_role() = 'teacher' then
-    v_keys := array['cw_theory','cw_practical'];
+    v_keys := array['cw_theory','cw_practical','special','note'];
   end if;
   if p_reason is not null and length(trim(p_reason)) > 0 then
     perform set_config('app.change_reason', trim(p_reason), true);
@@ -1296,9 +1320,6 @@ begin
     end if;
     if p_status = 'approved' and v_cur = 'approved' then
       raise exception 'القائمة معتمدة مسبقاً' using errcode = '22023';
-    end if;
-    if p_status = 'approved' and v_cur <> 'submitted' and v_role = 'committee' then
-      raise exception 'لا يمكن اعتماد قائمة لم تُرسل بعد' using errcode = '22023';
     end if;
     if p_status = 'returned' and v_cur = 'approved' and not public.is_super() then
       raise exception 'إعادة فتح قائمة معتمدة من صلاحية الإدارة العليا فقط' using errcode = '42501';

@@ -3,8 +3,11 @@
 import { componentsOf, round2, type Scheme } from './calc'
 import type { GradeInputKey, GradeValues } from './types'
 
-/** حقول السعي: الحقول الوحيدة التي يحفظها التدريسي */
+/** حقول السعي */
 export const CW_KEYS: readonly GradeInputKey[] = ['cw_theory', 'cw_practical']
+
+/** ما يحفظه التدريسي: السعي، ومعه الغياب والحرمان والتأجيل والملاحظة (لا شيء من الامتحان النهائي) */
+export const TEACHER_KEYS: readonly GradeInputKey[] = ['cw_theory', 'cw_practical', 'special', 'note']
 
 /** كل حقول قائمة الدرجات التي يحفظها المستخدم */
 export const INPUT_KEYS: readonly GradeInputKey[] = [

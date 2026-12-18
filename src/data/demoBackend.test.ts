@@ -112,16 +112,39 @@ describe('DemoBackend', () => {
     await login('rad.head')
     await b.saveGrades(draft.id, [{ student_id: students[0].id, final_practical: 20, final_theory: 30 }])
     await login('rad01')
-    await b.saveGrades(draft.id, [{ student_id: students[0].id, cw_theory: 20, cw_practical: 12, final_theory: 0, special: 'absent' }])
+    // التدريسي يسجّل الغياب والملاحظة مع السعي، ولا يُقبل منه الامتحان النهائي
+    await b.saveGrades(draft.id, [{ student_id: students[0].id, cw_theory: 20, cw_practical: 12, final_theory: 0, special: 'absent', note: 'غائب عن الامتحان' }])
     const [g] = await b.getGrades([draft.id])
-    expect(g).toMatchObject({ cw_theory: 20, cw_practical: 12, final_practical: null, final_theory: null, special: null })
+    expect(g).toMatchObject({ cw_theory: 20, cw_practical: 12, final_practical: null, final_theory: null, special: 'absent', note: 'غائب عن الامتحان' })
     const p = (await b.listProgress('y-2026')).find((x) => x.subject_id === draft.id)!
     expect(p.n_complete + p.n_pass + p.n_fail).toBe(0)
     await login('rad.head')
     const [h] = await b.getGrades([draft.id])
-    expect(h).toMatchObject({ cw_theory: 20, cw_practical: 12, final_practical: 20, final_theory: 30, special: null })
+    expect(h).toMatchObject({ cw_theory: 20, cw_practical: 12, final_practical: 20, final_theory: 30, special: 'absent' })
     expect((await b.listProgress('y-2026')).find((x) => x.subject_id === draft.id)!.n_cw_complete).toBe(1)
     await expect(b.saveGrades(draft.id, [{ student_id: students[0].id, r2_final_theory: 30 }])).rejects.toThrow(/اعتماد نتائج الدور الأول/)
+  })
+
+  it('the teacher records special cases with the coursework; they lock with it once submitted', async () => {
+    const { draft, students } = await teacherSubject()
+    await b.saveGrades(draft.id, [{ student_id: students[1].id, special: 'banned', note: 'غياب متكرر' }])
+    await b.setCourseworkStatus(draft.id, 'submitted')
+    await expect(b.saveGrades(draft.id, [{ student_id: students[1].id, special: null }])).rejects.toThrow(/مرفوع/)
+    await login('rad.head')
+    // أعضاء اللجنة يعدّلون الحالة الخاصة بقواعد القائمة النهائية
+    await expect(b.saveGrades(draft.id, [{ student_id: students[1].id, special: 'postponed' }])).resolves.toBeTruthy()
+  })
+
+  it('the exam committee enters the final exam like the assistant dean (even after closing) and approves directly, never the coursework', async () => {
+    const { draft, students } = await teacherSubject()
+    await login('vice')
+    await b.setEntryOpen(false)
+    await login('committee')
+    await b.saveGrades(draft.id, [{ student_id: students[0].id, final_practical: 20, final_theory: 30 }])
+    await expect(b.saveGrades(draft.id, [{ student_id: students[0].id, cw_theory: 20 }])).rejects.toThrow(/التدريسي/)
+    await b.setSubjectStatus(draft.id, 'approved')
+    expect((await b.getSubject(draft.id))!.status).toBe('approved')
+    await expect(b.setSubjectStatus(draft.id, 'returned', 'x')).rejects.toThrow(/الإدارة العليا/)
   })
 
   it('publishes coursework once one subject is approved, never the mark of unapproved coursework', async () => {

@@ -52,8 +52,10 @@ export const canManageUser = (p: Who | null | undefined, target: Who) =>
 export const canDeleteUser = (p: Who | null | undefined, target: Who) =>
   !!p && (p.role === 'admin' || p.role === 'dean') && canManageUser(p, target)
 
+/** حق الكتابة في درجات المادة (بغض النظر عن القفل والحالة). اللجنة الامتحانية تُدخل الامتحان النهائي في كل الأقسام */
 export const canWriteSubject = (p: Who | null | undefined, s: Pick<Subject, 'department_id' | 'teacher_ids'>) =>
   isSuper(p) ||
+  p?.role === 'committee' ||
   (p?.role === 'head' && p.department_id === s.department_id) ||
   (p?.role === 'teacher' && s.teacher_ids.includes(p.id))
 
@@ -61,12 +63,16 @@ export const entryOpenFor = (settings: Pick<Settings, 'entry_open'> | null | und
   (settings?.entry_open ?? true) && (dept?.entry_open ?? true)
 
 /**
- * التدريسي يُدخل السعي فقط ويرفعه إلى اللجنة الامتحانية. درجات الامتحان النهائي (والدور الثاني والحالات الخاصة)
- * يُدخلها أعضاء اللجنة: مقرر القسم والإدارة العليا، ولا يراها التدريسي أصلاً (مطابق لقاعدة البيانات)
+ * التدريسي يُدخل السعي (ومعه الغياب والحرمان والتأجيل والملاحظات) ويرفعه إلى اللجنة الامتحانية.
+ * درجات الامتحان النهائي والدور الثاني يُدخلها أعضاء اللجنة: مقرر القسم والإدارة العليا واللجنة الامتحانية
+ * (بصلاحية معاون العميد)، ولا يراها التدريسي أصلاً (مطابق لقاعدة البيانات)
  */
 export const isTeacherOnly = (p: Who | null | undefined) => p?.role === 'teacher'
 export const TEACHER_FINAL_BLOCK = 'درجات الامتحان النهائي يُدخلها أعضاء اللجنة الامتحانية، ومهمة التدريسي إدخال السعي فقط'
 export const TEACHER_R2_BLOCK = 'درجات الدور الثاني يُدخلها أعضاء اللجنة الامتحانية، ومهمة التدريسي إدخال السعي فقط'
+export const COMMITTEE_CW_BLOCK = 'السعي يُدخله التدريسي ويرفعه، واللجنة الامتحانية تدققه وتعتمده'
+/** الإدارة العليا واللجنة الامتحانية تُدخلان الامتحان النهائي في كل الأقسام وفي كل وقت */
+const finalAnytime = (p: Who) => isSuper(p) || p.role === 'committee'
 
 /** سبب منع تعديل السعي أو null: يُقفل على الجميع عدا الإدارة العليا متى رُفع أو اعتُمد، أو أُرسلت القائمة النهائية أو اعتُمدت */
 export function courseworkEditBlock(
@@ -77,6 +83,7 @@ export function courseworkEditBlock(
 ): string | null {
   if (!p) return 'غير مسجل الدخول'
   if (!canWriteSubject(p, s)) return 'ليست لديك صلاحية على درجات هذه المادة'
+  if (p.role === 'committee') return COMMITTEE_CW_BLOCK
   if (isSuper(p)) return null
   if (!(settings?.entry_open ?? true)) return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'
   if (!(dept?.entry_open ?? true)) return 'إدخال الدرجات مغلق لهذا القسم'
@@ -123,7 +130,7 @@ export function gradeEditBlock(
   if (!p) return 'غير مسجل الدخول'
   if (!canWriteSubject(p, s)) return 'ليست لديك صلاحية على درجات هذه المادة'
   if (isTeacherOnly(p)) return TEACHER_FINAL_BLOCK
-  if (isSuper(p)) return null
+  if (finalAnytime(p)) return null
   if (!(settings?.entry_open ?? true)) return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'
   if (!(dept?.entry_open ?? true)) return 'إدخال الدرجات مغلق لهذا القسم'
   if (s.status === 'submitted') return 'القائمة مرسلة إلى اللجنة الامتحانية ولا يمكن تعديلها'
@@ -142,7 +149,7 @@ export function gradeEditBlockR2(
   if (!canWriteSubject(p, s)) return 'ليست لديك صلاحية على درجات هذه المادة'
   if (isTeacherOnly(p)) return TEACHER_R2_BLOCK
   if (s.status !== 'approved') return 'يجب اعتماد نتائج الدور الأول قبل إدخال درجات الدور الثاني'
-  if (isSuper(p)) return null
+  if (finalAnytime(p)) return null
   if (!(settings?.entry_open ?? true)) return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'
   if (!(dept?.entry_open ?? true)) return 'إدخال الدرجات مغلق لهذا القسم'
   if (s.r2_status === 'submitted') return 'قائمة الدور الثاني مرسلة إلى اللجنة الامتحانية ولا يمكن تعديلها'
@@ -159,12 +166,14 @@ export function workflowActions(
 ) {
   const review = canReview(p)
   const sup = isSuper(p)
+  // الإدارة العليا واللجنة الامتحانية تعتمدان القائمة مباشرة (تُدخلان الامتحان النهائي ثم تعتمدان)
+  const direct = sup || p?.role === 'committee'
   if (round === 2 && s.status !== 'approved') return { submit: false, approve: false, giveBack: false, toDraft: false }
   const status = round === 1 ? s.status : s.r2_status
   const block = round === 1 ? gradeEditBlock(p, s, settings, dept) : gradeEditBlockR2(p, s, settings, dept)
   return {
     submit: (status === 'draft' || status === 'returned') && block == null,
-    approve: review && (status === 'submitted' || (sup && (status === 'draft' || status === 'returned'))),
+    approve: review && (status === 'submitted' || (direct && (status === 'draft' || status === 'returned'))),
     giveBack: review && (status === 'submitted' || (sup && status === 'approved')),
     toDraft: sup && status !== 'draft',
   }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { backend } from '../../data'
 import { componentsOf, computeRow, R2_OF, type RowResult } from '../../lib/calc'
-import { CW_KEYS, INPUT_KEYS } from '../../lib/coursework'
+import { INPUT_KEYS, TEACHER_KEYS } from '../../lib/coursework'
 import { parseGradeInput } from '../../lib/parse'
 import type { Grade, GradeComponent, GradeRowInput, GradeValues, R2Component, Settings, SpecialCode, Student, Subject } from '../../lib/types'
 
@@ -63,11 +63,7 @@ export const toDraft = (g?: Grade): DraftRow =>
 
 const sameDraft = (a: DraftRow, b: DraftRow) => (Object.keys(b) as (keyof DraftRow)[]).every((k) => a[k] === b[k])
 
-/** رسالة الحالة الخاصة في وضع السعي: الغياب والحرمان والتأجيل تسجّلها اللجنة الامتحانية لا التدريسي */
-export const CW_SPECIAL_ERROR = 'الغياب والحرمان والتأجيل تسجّلها اللجنة الامتحانية؛ أدخل درجة السعي رقماً'
-
-/** courseworkOnly: قائمة التدريسي (السعي فقط) — لا تُقبل فيها الحالات الخاصة */
-export function parseDraft(subject: Subject, d: DraftRow, settings: Settings, courseworkOnly = false): ParsedRow {
+export function parseDraft(subject: Subject, d: DraftRow, settings: Settings): ParsedRow {
   const values: GradeValues = {
     cw_theory: null,
     cw_practical: null,
@@ -86,7 +82,6 @@ export function parseDraft(subject: Subject, d: DraftRow, settings: Settings, co
   for (const c of componentsOf(subject)) {
     const r = parseGradeInput(d[c.key], c.max)
     if (r.kind === 'number') values[c.key] = r.value
-    else if (r.kind === 'special' && courseworkOnly) errors[c.key] = CW_SPECIAL_ERROR
     else if (r.kind === 'special') values.special = values.special ?? r.code
     else if (r.kind === 'error') errors[c.key] = r.message
     // الدور الثاني لمكونات الامتحان النهائي فقط
@@ -108,7 +103,7 @@ interface Options {
   settings: Settings
   reason: string | null
   onSaved: () => void
-  /** قائمة التدريسي: السعي فقط، ويُحفظ السعي وحده */
+  /** قائمة التدريسي: يُحفظ السعي والحالة الخاصة والملاحظة وحدها */
   courseworkOnly?: boolean
 }
 
@@ -150,24 +145,23 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
   }, [grades, students])
 
   // يُعاد تحليل الصف المعدَّل فقط (ذاكرة لكل مسودة)، فتبقى نتائج بقية الصفوف بنفس المرجع ولا تُعاد رسمها
-  const parseCache = useRef<{ subject?: Subject; settings?: Settings; cwOnly?: boolean; map: WeakMap<DraftRow, ParsedRow> }>({ map: new WeakMap() })
+  const parseCache = useRef<{ subject?: Subject; settings?: Settings; map: WeakMap<DraftRow, ParsedRow> }>({ map: new WeakMap() })
   const parseRow = useCallback(
     (d: DraftRow): ParsedRow => {
       const cache = parseCache.current
-      if (cache.subject !== subject || cache.settings !== settings || cache.cwOnly !== courseworkOnly) {
+      if (cache.subject !== subject || cache.settings !== settings) {
         cache.subject = subject
         cache.settings = settings
-        cache.cwOnly = courseworkOnly
         cache.map = new WeakMap()
       }
       let p = cache.map.get(d)
       if (!p) {
-        p = parseDraft(subject!, d, settings, courseworkOnly)
+        p = parseDraft(subject!, d, settings)
         cache.map.set(d, p)
       }
       return p
     },
-    [subject, settings, courseworkOnly],
+    [subject, settings],
   )
   const parsed = useMemo(() => {
     const out: Record<string, ParsedRow> = {}
@@ -182,7 +176,7 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
     if (!subject) return true
     if (inflight.current) await inflight.current
     const snapshot = new Map(dirty.current)
-    const keys = courseworkOnly ? CW_KEYS : INPUT_KEYS
+    const keys = courseworkOnly ? TEACHER_KEYS : INPUT_KEYS
     const rows: GradeRowInput[] = []
     const sent = new Map<string, DraftRow>()
     let unchanged = 0
