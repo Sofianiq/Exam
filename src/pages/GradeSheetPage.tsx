@@ -620,7 +620,7 @@ export function GradeSheetPage() {
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted">
               <Info className="size-4 shrink-0 text-faint" />
               <span>الصق عموداً من Excel مباشرة</span>
-              {!teacherView && <span>«غ» غائب، «ح» محروم، «م» مؤجل</span>}
+              <span>«غ» غائب، «ح» محروم، «م» مؤجل</span>
               <span className="flex items-center gap-1">
                 الأسهم و<Kbd>Enter</Kbd> للتنقل
               </span>
@@ -688,9 +688,11 @@ export function GradeSheetPage() {
         {teacherView && cwStats && (
           <Figures
             className="mt-4"
+            cols="grid-cols-2 sm:grid-cols-3 lg:grid-cols-5"
             items={[
               { label: 'عدد الطلبة', value: cwStats.count },
               { label: 'أُدخل سعيهم', value: `${cwStats.complete}/${cwStats.count}` },
+              { label: 'حالات خاصة', value: stats.special, tone: 'warning' },
               { label: 'أعلى / أدنى', value: cwStats.max == null ? '—' : `${fmtNum(cwStats.max)} / ${fmtNum(cwStats.min)}` },
               { label: 'معدل السعي', value: cwStats.avg == null ? '—' : fmtNum(cwStats.avg) },
             ]}

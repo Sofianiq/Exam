@@ -709,10 +709,12 @@ interface CourseworkRow {
   student_id: string
   cw_theory: number | string | null
   cw_practical: number | string | null
+  special?: Grade['special']
+  note?: string | null
   updated_at: string
 }
 
-/** سجل درجة فيه السعي وحده (ما يصل إلى التدريسي): كل ما سواه فارغ */
+/** ما يصل إلى التدريسي: السعي والحالة الخاصة والملاحظة، وكل ما سواها (الامتحان النهائي) فارغ */
 function courseworkGrade(g: CourseworkRow | Grade): Grade {
   return {
     subject_id: g.subject_id,
@@ -721,8 +723,8 @@ function courseworkGrade(g: CourseworkRow | Grade): Grade {
     cw_practical: num(g.cw_practical as number | null),
     final_practical: null,
     final_theory: null,
-    special: null,
-    note: null,
+    special: g.special ?? null,
+    note: g.note ?? null,
     r2_final_practical: null,
     r2_final_theory: null,
     r2_special: null,

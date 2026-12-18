@@ -287,7 +287,8 @@ export async function exportCourseworkXlsx(e: CourseworkExport) {
     bodyCell(ws.getCell(r, c++), st.full_name, { left: true, zebra })
     if (split) cw.forEach((k) => bodyCell(ws.getCell(r, c++), v?.[k.key] ?? null, { zebra }))
     bodyCell(ws.getCell(r, c++), courseworkSum(s, v), { bold: true, zebra })
-    bodyCell(ws.getCell(r, c++), st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : '', { left: true, zebra })
+    const notes = [st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : '', v?.special ? SPECIAL_LABEL[v.special] : '', v?.note ?? '']
+    bodyCell(ws.getCell(r, c++), notes.filter(Boolean).join(' — '), { left: true, zebra })
   })
 
   let r = 8 + e.students.length + 1

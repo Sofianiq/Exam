@@ -155,6 +155,15 @@ select t.expect_error(format($$delete from public.students where id = %L$$, :'st
 update public.students set status = 'withdrawn' where id = :'st2';
 select t.ok((select n_students from public.subject_progress where subject_id = :'s1') = 3, 'withdrawn excluded');
 update public.students set status = 'active' where id = :'st2';
+-- الغياب والحرمان والتأجيل والملاحظة: يسجّلها التدريسي مع السعي أيضاً (ولا يُقبل منه الامتحان النهائي)
+:as_t1
+select public.save_grades(:'s1', format('[{"student_id":"%s","special":"banned","note":"غياب متكرر","final_theory":5}]', :'st4')::jsonb);
+select t.ok((select special = 'banned' and note = 'غياب متكرر' from public.my_coursework_grades(array[:'s1']::uuid[]) where student_id = :'st4'),
+            'teacher records a special case and a note with the coursework');
+reset role;
+select t.ok((select final_theory is null from public.grades where subject_id = :'s1' and student_id = :'st4'), 'still no final exam from the teacher');
+:as_t1
+select public.save_grades(:'s1', format('[{"student_id":"%s","special":null,"note":null}]', :'st4')::jsonb);
 
 -- ===== قفل الإدخال =====
 :as_t1
@@ -185,6 +194,7 @@ select t.ok((select cw_status = 'submitted' and cw_submitted_by = :'t1_id' and c
             'coursework submitted to the committee');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":23}]')$$, :'s1', :'st1'), '%مرفوع%');
 select t.expect_error(format($$select public.set_cw_status(%L, 'submitted')$$, :'s1'), '%حالته الحالية%');
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","special":"absent"}]')$$, :'s1', :'st4'), '%مرفوع%');
 select t.expect_error(format($$select public.set_cw_status(%L, 'approved')$$, :'s1'), '%اللجنة%');
 select t.expect_error(format($$select public.set_cw_status(%L, 'returned', 'x')$$, :'s1'), '%مدير النظام%');
 :as_radhead
@@ -212,13 +222,19 @@ select t.ok((select cw_status = 'approved' and n_cw_complete = 4 - 2 from public
             'progress shows the coursework status and completion');
 
 -- ===== سير عمل القائمة النهائية: يرسلها مقرر القسم وتدققها اللجنة وتعتمدها =====
+-- (اللجنة الامتحانية تُدخل الامتحان النهائي أيضاً بصلاحية معاون العميد، ولا تُدخل السعي)
 :as_radhead
 select public.save_grades(:'s1', format('[{"student_id":"%s","final_practical":15,"final_theory":20}]', :'st2')::jsonb);
 select public.set_subject_status(:'s1', 'submitted');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","final_theory":21}]')$$, :'s1', :'st1'), '%مرسلة%');
 select t.expect_error(format($$select public.set_subject_status(%L, 'approved')$$, :'s1'), '%اللجنة%');
 :as_cmt
-select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":21}]')$$, :'s1', :'st1'), '%صلاحية%');
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":23}]')$$, :'s1', :'st1'), '%التدريسي%');
+select public.save_grades(:'s1', format('[{"student_id":"%s","final_theory":21}]', :'st2')::jsonb);
+reset role;
+select t.ok((select final_theory = 21 and cw_theory = 15 from public.grades where subject_id = :'s1' and student_id = :'st2'),
+            'committee enters the final exam (even on a submitted list) without touching the coursework');
+:as_cmt
 select t.expect_error(format($$select public.set_subject_status(%L, 'returned')$$, :'s1'), '%ملاحظة%');
 select public.set_subject_status(:'s1', 'returned', 'يرجى مراجعة درجة الطالب الثاني');
 :as_radhead
@@ -230,13 +246,28 @@ select public.set_subject_status(:'s1', 'approved');
 select t.expect_error(format($$select public.set_subject_status(%L, 'returned', 'x')$$, :'s1'), '%الإدارة العليا%');
 :as_radhead
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","final_theory":21}]')$$, :'s1', :'st1'), '%معتمدة%');
+insert into public.subjects (year_id, department_id, stage, shift, term, name, coursework_max, cw_practical_max, practical_max)
+values (:'y', :'rad', 2, 'morning', 2, 'مادة تدخلها اللجنة', 40, 0, 0) returning id as sc \gset
+:as_asst
+select public.set_entry_open(false);
+:as_cmt
+select public.save_grades(:'sc', format('[{"student_id":"%s","final_theory":50}]', :'st1')::jsonb);
+select t.ok((select count(*) = 1 from public.grades where subject_id = :'sc' and final_theory = 50), 'committee enters the final exam even when entry is closed');
+select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":20}]')$$, :'sc', :'st1'), '%التدريسي%');
+select t.expect_error(format($$update public.grades set decision = 5 where subject_id = %L$$, :'sc'), '%الإدارة فقط%');
+select public.set_subject_status(:'sc', 'approved');
+select t.ok((select status = 'approved' from public.subjects where id = :'sc'), 'committee approves a list it entered without a separate submission');
+:as_asst
+select public.set_entry_open(true);
+:as_admin
+delete from public.subjects where id = :'sc';
 :as_dean
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":22,"cw_practical":12,"final_practical":20,"final_theory":30}]')$$, :'s1', :'st1'), '%سبب%');
 select public.save_grades(:'s1', format('[{"student_id":"%s","cw_theory":22,"cw_practical":12,"final_practical":20,"final_theory":30}]', :'st1')::jsonb, 'تصحيح خطأ في الجمع');
 select t.ok((select details ->> 'reason' = 'تصحيح خطأ في الجمع' and (details -> 'old' ->> 'cw_theory')::numeric = 21
              and (details -> 'new' ->> 'cw_theory')::numeric = 22
              from public.audit_log where action = 'grade.update' order by id desc limit 1), 'audit keeps old/new/reason');
-select t.ok((select count(*) = 1 from public.audit_log where action = 'subject.approved'), 'approval audited');
+select t.ok((select count(*) = 1 from public.audit_log where action = 'subject.approved' and entity_id = :'s1'), 'approval audited');
 
 -- ===== تعديل توزيع الدرجات =====
 :as_radhead

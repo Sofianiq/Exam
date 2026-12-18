@@ -19,7 +19,7 @@ import {
   gradesHiddenFor,
   belongsTo,
 } from '../lib/perm'
-import { CW_KEYS, INPUT_KEYS, courseworkComplete } from '../lib/coursework'
+import { INPUT_KEYS, TEACHER_KEYS, courseworkComplete } from '../lib/coursework'
 import type {
   AppealStatus,
   GradeAppeal,
@@ -1060,7 +1060,6 @@ export class DemoBackend implements Backend {
     } else if (status === 'approved' || status === 'returned') {
       if (!canReview(me)) fail('التدقيق والاعتماد من صلاحية اللجنة الامتحانية والإدارة')
       if (status === 'approved' && cur === 'approved') fail('القائمة معتمدة مسبقاً')
-      if (status === 'approved' && cur !== 'submitted' && me.role === 'committee') fail('لا يمكن اعتماد قائمة لم تُرسل بعد')
       if (status === 'returned' && cur === 'approved' && !sup) fail('إعادة فتح قائمة معتمدة من صلاحية الإدارة العليا فقط')
       if (status === 'returned' && cur !== 'submitted' && cur !== 'approved') fail('لا يمكن إعادة قائمة لم تُرسل')
       if (status === 'returned' && !n) fail('يرجى كتابة ملاحظة توضح سبب الإعادة')
@@ -1151,14 +1150,12 @@ export class DemoBackend implements Backend {
       this.db.subjects.filter((s) => subjectIds.includes(s.id) && this.canSeeSubject(me, s) && !this.gradesHidden(me, s)).map((s) => s.id),
     )
     const rows = clone(this.db.grades.filter((g) => visible.has(g.subject_id)))
-    // كما في قاعدة البيانات: التدريسي يتسلّم السعي وحده ولا يصله شيء من الامتحان النهائي
+    // كما في قاعدة البيانات: التدريسي يتسلّم السعي والحالة الخاصة والملاحظة، ولا يصله شيء من الامتحان النهائي
     if (isTeacherOnly(me)) {
       return rows.map((g) => ({
         ...g,
         final_practical: null,
         final_theory: null,
-        special: null,
-        note: null,
         r2_final_practical: null,
         r2_final_theory: null,
         r2_special: null,
@@ -1183,15 +1180,18 @@ export class DemoBackend implements Backend {
     const cwBlock = courseworkEditBlock(me, s, this.db.settings, dept)
     const r1Block = gradeEditBlock(me, s, this.db.settings, dept)
     const r2Block = gradeEditBlockR2(me, s, this.db.settings, dept)
-    // تُحدَّث الحقول المرسلة فقط (كقاعدة البيانات)، والتدريسي تُقبل منه حقول السعي وحدها
-    const allowed: readonly GradeInputKey[] = isTeacherOnly(me) ? CW_KEYS : INPUT_KEYS
+    // تُحدَّث الحقول المرسلة فقط (كقاعدة البيانات)، والتدريسي تُقبل منه حقول السعي والحالة الخاصة والملاحظة
+    const allowed: readonly GradeInputKey[] = isTeacherOnly(me) ? TEACHER_KEYS : INPUT_KEYS
+    // الحالة الخاصة والملاحظة: بقواعد السعي للتدريسي، وبقواعد القائمة النهائية لغيره
+    const snBlock = isTeacherOnly(me) ? cwBlock : r1Block
     const why = reason?.trim() || null
     const tmax = cwTheoryMax(s)
     const check = (v: number | null, max: number, label: string) => {
       if (v != null && (v < 0 || v > max)) fail(`درجة ${label} يجب أن تكون بين 0 و ${max}`)
     }
     const CW = ['cw_theory', 'cw_practical'] as const
-    const R1 = ['final_practical', 'final_theory', 'special', 'note'] as const
+    const SN = ['special', 'note'] as const
+    const R1 = ['final_practical', 'final_theory'] as const
     const R2 = ['r2_final_practical', 'r2_final_theory', 'r2_special'] as const
     // تحقق كامل قبل أي كتابة (كالمعاملة في قاعدة البيانات)
     const prepared = rows.map((r) => {
@@ -1218,12 +1218,17 @@ export class DemoBackend implements Backend {
       check(v.r2_final_practical, s.practical_max, 'العملي النهائي (الدور الثاني)')
       check(v.r2_final_theory, s.final_max, 'الامتحان النهائي (الدور الثاني)')
       const cwChanged = cur ? CW.some((f) => (cur[f] ?? null) !== v[f]) : CW.some((f) => v[f] != null)
+      const snChanged = cur ? SN.some((f) => (cur[f] ?? null) !== v[f]) : SN.some((f) => v[f] != null)
       const r1Changed = cur ? R1.some((f) => (cur[f] ?? null) !== v[f]) : R1.some((f) => v[f] != null)
       const r2Changed = cur ? R2.some((f) => (cur[f] ?? null) !== v[f]) : R2.some((f) => v[f] != null)
-      if (!cur && !cwChanged && !r1Changed && !r2Changed && cwBlock && r1Block) fail(cwBlock)
+      if (!cur && !cwChanged && !snChanged && !r1Changed && !r2Changed && cwBlock && r1Block) fail(cwBlock)
       if (cwChanged) {
         if (cwBlock) fail(cwBlock)
         if ((s.cw_status === 'approved' || s.status === 'approved') && !why) fail('تعديل سعي معتمد يتطلب ذكر سبب التعديل')
+      }
+      if (snChanged) {
+        if (snBlock) fail(snBlock)
+        if (s.status === 'approved' && !why) fail('تعديل قائمة معتمدة يتطلب ذكر سبب التعديل')
       }
       if (r1Changed) {
         if (r1Block) fail(r1Block)
@@ -1238,10 +1243,10 @@ export class DemoBackend implements Backend {
         if (v.special == null && res.total == null) fail('درجات الدور الأول للطالب غير مكتملة')
         if (v.special == null && res.total != null && res.passed) fail('الطالب ناجح في الدور الأول ولا يحتاج إلى دور ثانٍ')
       }
-      return { st: st!, v, cur, changed: cwChanged || r1Changed || r2Changed, cwChanged }
+      return { st: st!, v, cur, changed: cwChanged || snChanged || r1Changed || r2Changed, cwChanged }
     })
     const now = new Date().toISOString()
-    const fields = [...CW, ...R1, ...R2]
+    const fields = [...CW, ...SN, ...R1, ...R2]
     for (const { st, v, cur, changed, cwChanged } of prepared) {
       if (!changed) continue
       if (cur) {

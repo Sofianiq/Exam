@@ -72,7 +72,7 @@ async function main() {
   assert(await cell(1, 1).evaluate((el) => el === document.activeElement), 'Enter moves down in the same column')
   log('keyboard entry of the coursework only (20 + 12 = 32), no final-exam columns for the teacher')
 
-  // لصق كتلة من Excel: الحالات الخاصة لا تُقبل في السعي (الغياب والحرمان تسجّلها اللجنة)
+  // لصق كتلة من Excel: «غ» تسجّل الغياب (الحالات الخاصة يسجّلها التدريسي مع السعي أيضاً)
   await cell(1, 0).focus()
   await page.evaluate(() => {
     const el = document.activeElement
@@ -83,11 +83,8 @@ async function main() {
   const rows = page.locator('table.grade-grid tbody tr')
   assert((await rows.nth(1).innerText()).includes('30'), 'pasted row 1 coursework = 30')
   assert((await rows.nth(2).innerText()).includes('15'), 'pasted row 2 coursework = 15')
-  assert((await rows.nth(3).locator('td.cell-error').count()) === 1, '«غ» is not accepted in the coursework')
-  await cell(3, 1).click()
-  await page.keyboard.type('9')
-  await page.keyboard.press('Enter')
-  log('multi-cell paste from Excel; «غ» rejected in the coursework (absence is recorded by the committee)')
+  assert((await rows.nth(3).locator('select').inputValue()) === 'absent', '«غ» in paste records the absence')
+  log('multi-cell paste from Excel (incl. «غ» → غائب, recorded by the teacher with the coursework)')
 
   // قيمة تتجاوز الحد
   await cell(4, 0).click()
