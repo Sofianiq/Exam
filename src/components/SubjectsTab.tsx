@@ -165,7 +165,7 @@ export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term
                           >
                             <Pencil className="size-4" />
                           </IconButton>
-                          <IconButton label="حذف" className="hover:text-danger" onClick={() => void remove(x)}>
+                          <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(x)}>
                             <Trash2 className="size-4" />
                           </IconButton>
                         </div>

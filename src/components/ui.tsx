@@ -27,15 +27,21 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 /* ---------- الأزرار ---------- */
 
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'danger-soft' | 'gold' | 'success'
+/*
+ * لغة الأزرار: الزر مستطيل بزاوية 6px وظل خفيف يرفعه عن الورق، والشارة (الحالة) حبّة مستديرة بلا ظل،
+ * فلا يلتبس فعلٌ بحالة. الأساسي مصمت بالأخضر، والثانوي ورقة بيضاء بإطار وأيقونة خضراء،
+ * والشبحي نصٌّ أخضر للأفعال الثانوية جداً (إلغاء، لاحقاً).
+ */
 const VARIANTS: Record<Variant, string> = {
-  primary: 'bg-primary text-on-primary hover:bg-primary-hover',
-  secondary: 'border border-line-strong bg-surface text-ink hover:bg-surface-2',
-  ghost: 'text-muted hover:bg-surface-2 hover:text-ink',
-  danger: 'bg-danger text-on-danger hover:opacity-90',
-  'danger-soft': 'text-danger hover:bg-danger-soft',
+  primary: 'border border-primary-hover bg-primary font-semibold text-on-primary shadow-btn hover:bg-primary-hover',
+  secondary:
+    'border border-line-strong bg-surface text-ink shadow-btn-soft hover:border-primary/50 hover:bg-primary-soft hover:text-primary-text [&_svg]:text-primary-text',
+  ghost: 'text-primary-text hover:bg-primary-soft',
+  danger: 'border border-danger bg-danger font-semibold text-on-danger shadow-btn hover:brightness-95',
+  'danger-soft': 'border border-danger/40 bg-surface text-danger shadow-btn-soft hover:bg-danger-soft',
   // الذهبي خيطٌ لا خلفيةٌ لنص أبيض (تباين الأبيض على الذهبي 3.2:1 فقط)
-  gold: 'border border-gold bg-surface text-gold-text hover:bg-gold-soft',
-  success: 'bg-success text-on-success hover:opacity-90',
+  gold: 'border border-gold bg-gold-soft text-gold-text shadow-btn-soft hover:border-gold-text',
+  success: 'border border-success bg-success font-semibold text-on-success shadow-btn hover:brightness-95',
 }
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -49,8 +55,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 export const buttonClass = (variant: Variant = 'secondary', size: 'sm' | 'md' | 'lg' = 'md', className?: string) =>
   cx(
     'inline-flex select-none items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium',
-    'transition-colors duration-[120ms] ease-out-quick [&_svg]:size-4 [&_svg]:shrink-0',
-    'disabled:cursor-not-allowed disabled:opacity-50 max-sm:min-h-11',
+    'transition-[color,background-color,border-color,box-shadow,transform] duration-[120ms] ease-out-quick [&_svg]:size-4 [&_svg]:shrink-0',
+    'active:translate-y-px disabled:pointer-events-none disabled:opacity-50 disabled:shadow-none max-sm:min-h-11',
     size === 'sm' && 'h-8 px-3 text-meta',
     size === 'md' && 'h-10 px-4 text-body',
     size === 'lg' && 'h-11 px-5 text-lead',
@@ -82,8 +88,8 @@ export function IconButton({
       title={label}
       aria-label={label}
       className={cx(
-        'inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick max-sm:size-11',
-        'hover:bg-surface-2 hover:text-ink disabled:opacity-40 [&_svg]:size-5',
+        'icon-btn inline-flex size-9 shrink-0 items-center justify-center rounded-md text-muted transition-colors duration-[120ms] ease-out-quick max-sm:size-11',
+        'hover:bg-primary-soft hover:text-primary-text disabled:opacity-40 [&_svg]:size-5',
         className,
       )}
       {...rest}
@@ -235,7 +241,7 @@ export function Badge({ tone = 'neutral', children, className, icon }: { tone?: 
   return (
     <span
       className={cx(
-        'inline-flex items-center gap-1 whitespace-nowrap rounded-sm px-2 py-0.5 text-caption font-medium [&_svg]:size-4',
+        'inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-caption font-medium [&_svg]:size-4',
         TONES[tone],
         className,
       )}
@@ -246,10 +252,10 @@ export function Badge({ tone = 'neutral', children, className, icon }: { tone?: 
   )
 }
 
-/** وسم حالة: شكل ملوّن + نص بالحبر، داخل إطار رفيع */
+/** وسم حالة: حبّة ملوّنة بلون الحالة الخفيف مع شكلها، فتُقرأ الحالة بالنظر ولا تشبه الزر */
 export function StatusMark({ tone, shape, children, className }: { tone: Tone; shape: ShapeKind; children: ReactNode; className?: string }) {
   return (
-    <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap rounded-sm border border-line bg-surface px-2 py-0.5 text-caption font-medium text-ink', className)}>
+    <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-caption font-medium', TONES[tone], className)}>
       <Shape kind={shape} size={9} className={TONE_INK[tone]} />
       {children}
     </span>
@@ -307,13 +313,13 @@ export function ProgressBar({ value, tone = 'primary', className }: { value: num
 }
 
 /**
- * رقم مع تسميته: «رقمٌ في دفتر» لا بطاقة — بلا مربع أيقونة ملوّن، وخطٌّ محايد عند البداية،
+ * رقم مع تسميته في بطاقة بيضاء صغيرة تنفصل عن الورق، بلا مربع أيقونة ملوّن،
  * والرقم بخط Markazi. الأيقونة (إن مُرّرت) صغيرة باهتة بجانب التسمية.
  * خاصية tone مقبولة للتوافق ولا تلوّن شيئاً: اللون للحالة وحدها لا لكل رقم.
  */
 export function StatCard({ label, value, hint, icon }: { label: string; value: ReactNode; hint?: ReactNode; icon?: ReactNode; tone?: Tone }) {
   return (
-    <div className="min-w-0 border-s-2 border-line-strong py-1 ps-4">
+    <div className="card min-w-0 px-4 py-3.5">
       <div className="flex items-center gap-1.5 text-meta text-muted [&_svg]:size-4 [&_svg]:text-faint">
         {icon}
         <span className="truncate">{label}</span>
@@ -408,8 +414,8 @@ export function Segmented<T extends string | number>({
   className?: string
 }) {
   return (
-    <div className={cx('inline-flex overflow-hidden rounded-md border border-line-strong bg-surface', className)} role="tablist">
-      {options.map((o, i) => (
+    <div className={cx('inline-flex max-w-full flex-wrap gap-0.5 rounded-md border border-line-strong bg-surface p-0.5 shadow-btn-soft', className)} role="tablist">
+      {options.map((o) => (
         <button
           key={String(o.value)}
           type="button"
@@ -418,10 +424,10 @@ export function Segmented<T extends string | number>({
           disabled={o.disabled}
           onClick={() => onChange(o.value)}
           className={cx(
-            'whitespace-nowrap font-medium transition-colors duration-[120ms] ease-out-quick disabled:opacity-40 max-sm:min-h-11',
-            i > 0 && 'border-s border-line',
+            'whitespace-nowrap rounded-[5px] font-medium transition-colors duration-[120ms] ease-out-quick disabled:opacity-40 max-sm:min-h-11',
             size === 'sm' ? 'px-2.5 py-1 text-caption' : 'px-3.5 py-1.5 text-meta',
-            o.value === value ? 'bg-primary-soft text-primary-text' : 'text-muted hover:bg-surface-2 hover:text-ink',
+            // المختار مصمت بالأخضر فلا يُخطأ، وغير المختار نصٌّ هادئ يتلوّن عند المرور
+            o.value === value ? 'bg-primary font-semibold text-on-primary shadow-btn' : 'text-muted hover:bg-primary-soft hover:text-primary-text',
           )}
         >
           {o.label}

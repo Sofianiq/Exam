@@ -258,7 +258,7 @@ function YearsCard() {
                 تعيين كحالية
               </Button>
             )}
-            <IconButton label="حذف" className="hover:text-danger" onClick={() => void remove(y.id, y.label)}>
+            <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(y.id, y.label)}>
               <Trash2 className="size-4" />
             </IconButton>
           </li>
@@ -406,7 +406,7 @@ function DepartmentsCard() {
                     <IconButton label="تعديل" onClick={() => setEdit(d)}>
                       <Pencil className="size-4" />
                     </IconButton>
-                    <IconButton label="حذف" className="hover:text-danger" onClick={() => void remove(d)}>
+                    <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(d)}>
                       <Trash2 className="size-4" />
                     </IconButton>
                   </div>

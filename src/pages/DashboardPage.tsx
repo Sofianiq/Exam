@@ -9,7 +9,7 @@ import { completionOf, studentCount, useProgress, useSubjects } from '../app/que
 import { useSession } from '../app/session'
 import { SubjectCard } from '../components/SubjectCard'
 import { AnnouncementCard } from '../components/AnnouncementCard'
-import { Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, STATUS_TONE, StatusBar, StatusMark, buttonClass, cx } from '../components/ui'
+import { Button, Callout, EmptyState, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, STATUS_TONE, StatusBar, StatusMark, buttonClass, cx } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime, fmtPct, yearLabel } from '../lib/format'
 import { ACTION_LABEL, ROLE_LABEL, STATUS_LABEL } from '../lib/labels'
@@ -30,17 +30,44 @@ export function DashboardPage() {
   return <OverviewDashboard />
 }
 
-/** عنوان قسم في الصفحة: خط فاصل قوي فوقه، وعنوان، ووصف، وفعل */
-function Section({ title, subtitle, action, children, className }: { title: ReactNode; subtitle?: ReactNode; action?: ReactNode; children: ReactNode; className?: string }) {
-  return (
-    <section className={className}>
-      <div className="mb-3 flex flex-wrap items-end justify-between gap-2 border-t border-line-strong pt-3">
-        <div className="min-w-0">
-          <h2 className="text-lead font-semibold text-ink">{title}</h2>
-          {subtitle && <p className="text-meta text-muted">{subtitle}</p>}
-        </div>
-        {action}
+/**
+ * لوحة في الصفحة: بطاقة لها رأس (عنوان ووصف وفعل) والمحتوى داخلها، فتنفصل كل لوحة عن الورق بوضوح.
+ * plain: رأس بلا إطار، لمحتوى هو بطاقات أصلاً (الإعلانات).
+ */
+function Section({
+  title,
+  subtitle,
+  action,
+  children,
+  className,
+  plain,
+}: {
+  title: ReactNode
+  subtitle?: ReactNode
+  action?: ReactNode
+  children: ReactNode
+  className?: string
+  plain?: boolean
+}) {
+  const head = (
+    <div className={cx('flex flex-wrap items-center justify-between gap-2', plain ? 'mb-3' : 'border-b border-line px-5 py-3.5')}>
+      <div className="min-w-0">
+        <h2 className="text-lead font-semibold text-ink">{title}</h2>
+        {subtitle && <p className="text-meta text-muted">{subtitle}</p>}
       </div>
+      {action}
+    </div>
+  )
+  if (plain)
+    return (
+      <section className={className}>
+        {head}
+        {children}
+      </section>
+    )
+  return (
+    <section className={cx('card min-w-0 overflow-hidden', className)}>
+      {head}
       {children}
     </section>
   )
@@ -55,6 +82,7 @@ function LatestAnnouncements() {
   if (list.length === 0) return null
   return (
     <Section
+      plain
       title="الإعلانات"
       action={
         <Link to="/announcements" className={linkClass}>
@@ -100,7 +128,7 @@ function BackupReminder() {
     }
   }
   return (
-    <li className="py-3" data-backup-reminder>
+    <li className="border-s-[3px] border-s-warning bg-warning-soft/60 px-5 py-3.5" data-backup-reminder>
       <div className="flex items-start gap-2.5">
         <DatabaseBackup className="mt-0.5 size-4 shrink-0 text-warning" />
         <div className="min-w-0 flex-1">
@@ -143,7 +171,7 @@ function TeacherDashboard() {
     <div>
       <DashboardHeader />
       <EntryNotice />
-      <section className="mb-8 grid gap-6 border-y border-line-strong py-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-12">
+      <section className="card mb-6 grid gap-6 p-5 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-12 sm:p-6">
         <div>
           <div className="font-display text-display font-medium text-ink tabular-nums">{subjects.length}</div>
           <div className="mt-2 text-body font-medium text-ink">موادي هذه السنة</div>
@@ -165,17 +193,15 @@ function TeacherDashboard() {
           {subjectsQ.isLoading ? (
             <LoadingBlock />
           ) : subjects.length === 0 ? (
-            <Card>
-              <EmptyState title="لا توجد مواد مسندة إليك في هذه السنة">
-                يقوم مقرر القسم بإسناد المواد إلى التدريسيين. تأكد من اختيار السنة الدراسية الصحيحة من الأعلى.
-              </EmptyState>
-            </Card>
+            <EmptyState title="لا توجد مواد مسندة إليك في هذه السنة">
+              يقوم مقرر القسم بإسناد المواد إلى التدريسيين. تأكد من اختيار السنة الدراسية الصحيحة من الأعلى.
+            </EmptyState>
           ) : (
-            <Card className="divide-y divide-line">
+            <div className="divide-y divide-line">
               {subjects.map((x) => (
                 <SubjectCard key={x.id} subject={x} progress={pmap.get(x.id)} />
               ))}
-            </Card>
+            </div>
           )}
         </Section>
         <LatestAnnouncements />
@@ -237,7 +263,7 @@ function OverviewDashboard() {
       ) : (
         <>
           {/* حزام الملخص: الأرقام الستة نفسها التي كانت في البطاقات */}
-          <section className="mb-8 grid gap-8 border-y border-line-strong py-5 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-end lg:gap-14">
+          <section className="card mb-6 grid gap-8 p-5 sm:p-6 lg:grid-cols-[280px_minmax(0,1fr)] lg:items-end lg:gap-14">
             <div>
               <div className="text-meta text-muted">نسبة إنجاز الإدخال</div>
               <div className="mt-1 font-display text-display font-medium text-ink tabular-nums">{fmtPct(comp.ratio)}</div>
@@ -257,8 +283,8 @@ function OverviewDashboard() {
             </div>
           </section>
 
-          <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_380px]">
-            <div className="min-w-0 space-y-8">
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
+            <div className="min-w-0 space-y-6">
               <Section
                 title="متابعة الإنجاز حسب القسم"
                 subtitle="نسبة اكتمال إدخال الدرجات وحالة القوائم"
@@ -268,7 +294,7 @@ function OverviewDashboard() {
                   </Link>
                 }
               >
-                <Card className="overflow-x-auto">
+                <div className="overflow-x-auto">
                   <table className="table-base">
                     <thead>
                       <tr>
@@ -325,12 +351,12 @@ function OverviewDashboard() {
                       )}
                     </tbody>
                   </table>
-                </Card>
+                </div>
               </Section>
               {canSeeAudit(s.profile) && <RecentActivity departmentId={scopeDept} />}
             </div>
 
-            <div className="min-w-0 space-y-8">
+            <div className="min-w-0 space-y-6">
               <AttentionList rows={rows} />
               <LatestAnnouncements />
             </div>
@@ -347,7 +373,7 @@ function EntryLine() {
   const open = s.settings.entry_open
   const closedDepts = s.departments.filter((d) => !d.entry_open)
   return (
-    <div className={cx('flex items-center gap-3 border-t border-line py-3', !open && 'text-danger')}>
+    <div className={cx('flex items-center gap-3 border-t border-line bg-surface-2/50 px-5 py-3', !open && 'text-danger')}>
       {open ? <LockOpen className="size-5 shrink-0 text-success" /> : <Lock className="size-5 shrink-0 text-danger" />}
       <div className="min-w-0 flex-1">
         <div className={cx('text-body font-medium', open ? 'text-ink' : 'text-danger')}>{open ? 'إدخال الدرجات مفتوح' : 'إدخال الدرجات مغلق'}</div>
@@ -372,13 +398,13 @@ function AttentionList({ rows }: { rows: SubjectProgress[] }) {
   const items = [...submitted.map((r) => ({ r, status: 'submitted' as const })), ...returned.map((r) => ({ r, status: 'returned' as const }))].slice(0, 6)
   return (
     <Section title="يتطلب انتباهك" subtitle={`${notStarted.length} مادة لم يبدأ إدخال درجاتها بعد`}>
-      <ul className="divide-y divide-line border-y border-line">
+      <ul className="divide-y divide-line">
         {canEditSettings(s.profile) && <BackupReminder />}
         {items.map(({ r, status }) => {
           const sub = names.get(r.subject_id)
           return (
             <li key={r.subject_id}>
-              <Link to={`/subjects/${r.subject_id}`} className="flex items-center justify-between gap-3 py-2.5 transition-colors hover:bg-surface-2/60">
+              <Link to={`/subjects/${r.subject_id}`} className="flex items-center justify-between gap-3 px-5 py-2.5 transition-colors hover:bg-surface-2/60">
                 <span className="min-w-0">
                   <span className="block truncate text-body font-medium text-ink">{sub?.name ?? '…'}</span>
                   <span className="block truncate text-meta text-muted">{s.deptById(r.department_id)?.name}</span>
@@ -390,7 +416,7 @@ function AttentionList({ rows }: { rows: SubjectProgress[] }) {
             </li>
           )
         })}
-        {items.length === 0 && <li className="py-5 text-center text-meta text-muted">لا توجد قوائم بانتظار إجراء.</li>}
+        {items.length === 0 && <li className="px-5 py-5 text-center text-meta text-muted">لا توجد قوائم بانتظار إجراء.</li>}
       </ul>
       {canToggleEntry(s.profile) && <EntryLine />}
     </Section>
@@ -414,16 +440,16 @@ function RecentActivity({ departmentId }: { departmentId: string | null }) {
       {q.isLoading ? (
         <LoadingBlock />
       ) : (
-        <ul className="divide-y divide-line border-y border-line">
+        <ul className="divide-y divide-line">
           {(q.data ?? []).map((a) => (
-            <li key={a.id} className="grid gap-x-4 py-2 text-meta sm:grid-cols-[9rem_minmax(0,1fr)]">
+            <li key={a.id} className="grid gap-x-4 px-5 py-2.5 text-meta sm:grid-cols-[9rem_minmax(0,1fr)]">
               <span className="text-caption text-muted tabular-nums sm:text-meta">{fmtDateTime(a.at)}</span>
               <span className="min-w-0 truncate text-muted">
                 <b className="font-medium text-ink">{ACTION_LABEL[a.action] ?? a.action}</b> · {a.user_name} — {a.summary}
               </span>
             </li>
           ))}
-          {q.data?.length === 0 && <li className="py-5 text-center text-meta text-muted">لا توجد عمليات بعد</li>}
+          {q.data?.length === 0 && <li className="px-5 py-5 text-center text-meta text-muted">لا توجد عمليات بعد</li>}
         </ul>
       )}
     </Section>

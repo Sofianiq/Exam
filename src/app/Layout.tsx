@@ -1,5 +1,5 @@
 import { Building2, Download, FlaskConical, KeyRound, Keyboard, LockOpen, Lock, LogOut, Menu, Moon, Search, Sun, X } from 'lucide-react'
-import { Fragment, Suspense, useCallback, useEffect, useState } from 'react'
+import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnnouncementBanner } from '../components/AnnouncementBanner'
 import { ChangePasswordDialog } from '../components/ChangePasswordDialog'
@@ -120,27 +120,43 @@ export function Layout() {
 
 function Sidebar({ items, open, onClose }: { items: NavItem[]; open: boolean; onClose: () => void }) {
   const s = useSession()
+  const loc = useLocation()
+  const navRef = useRef<HTMLElement>(null)
+  // العنصر النشط يبقى ظاهراً داخل القائمة حين يكون في أسفلها (المستخدمون، الإعدادات…)
+  // (تمرير القائمة وحدها لا الصفحة: القائمة ثابتة الموضع، والعناصر تُقاس نسبةً إلى اللوح نفسه)
+  useEffect(() => {
+    const nav = navRef.current
+    const el = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !el) return
+    const top = el.offsetTop - nav.offsetTop
+    const bottom = top + el.offsetHeight
+    if (top < nav.scrollTop) nav.scrollTop = top - 8
+    else if (bottom > nav.scrollTop + nav.clientHeight) nav.scrollTop = bottom - nav.clientHeight + 8
+  }, [loc.pathname, open])
   return (
     <aside
       className={cx(
-        'no-print fixed inset-y-0 start-0 z-40 flex w-64 flex-col border-e border-line bg-bg transition-transform duration-200 ease-out-quick lg:translate-x-0',
+        'no-print fixed inset-y-0 start-0 z-40 flex w-64 flex-col bg-nav text-nav-text transition-transform duration-200 ease-out-quick lg:translate-x-0',
         open ? 'translate-x-0' : 'translate-x-full',
       )}
     >
-      <div className="flex items-center gap-3 px-4 pt-4 pb-3">
-        <img src="./logo.png" alt="شعار الكلية" className="size-10 shrink-0" />
+      <div className="flex h-14 shrink-0 items-center gap-3 border-b border-nav-line bg-nav-2 px-4">
+        {/* الشعار على قرص أبيض بإطار ذهبي، فيبقى واضحاً على الأخضر في الوضعين */}
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-white ring-2 ring-nav-accent/70">
+          <img src="./logo.png" alt="شعار الكلية" className="size-8" />
+        </span>
         <div className="min-w-0">
-          <div className="font-display text-title leading-tight font-semibold text-ink">اللجنة الامتحانية</div>
-          <div className="truncate text-caption text-muted">{s.settings.college_name}</div>
+          <div className="font-display text-title leading-none font-semibold text-nav-ink">اللجنة الامتحانية</div>
+          <div className="truncate text-caption text-nav-text">{s.settings.college_name}</div>
         </div>
-        <IconButton label="إغلاق القائمة" className="ms-auto lg:hidden" onClick={onClose}>
+        <IconButton label="إغلاق القائمة" className="ms-auto text-nav-text hover:bg-nav-hover hover:text-nav-ink lg:hidden" onClick={onClose}>
           <X />
         </IconButton>
       </div>
-      <nav aria-label="القائمة الرئيسية" className="scrollbar-thin flex-1 overflow-y-auto px-3 pb-4">
+      <nav ref={navRef} aria-label="القائمة الرئيسية" className="scrollbar-nav flex-1 overflow-y-auto px-3 pt-3 pb-4">
         {items.map((it, i) => (
           <Fragment key={it.to}>
-            {it.section && it.section !== items[i - 1]?.section && <div className="px-3 pt-5 pb-1 text-caption font-medium text-faint">{it.section}</div>}
+            {it.section && it.section !== items[i - 1]?.section && <div className="px-3 pt-5 pb-1.5 text-caption font-medium text-nav-faint">{it.section}</div>}
             <NavLink
               to={it.to}
               end={it.end}
@@ -148,18 +164,19 @@ function Sidebar({ items, open, onClose }: { items: NavItem[]; open: boolean; on
               onFocus={() => void preloadRoute(it.to)}
               className={({ isActive }) =>
                 cx(
-                  'relative flex h-11 items-center gap-2.5 rounded-md px-3 text-body transition-colors duration-[120ms] ease-out-quick lg:h-9',
-                  isActive ? 'bg-primary-soft font-medium text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink',
+                  'relative mb-0.5 flex h-11 items-center gap-3 rounded-md px-3 text-body transition-colors duration-[120ms] ease-out-quick lg:h-10',
+                  'focus-visible:outline-nav-accent',
+                  isActive ? 'bg-nav-active font-medium text-nav-ink' : 'text-nav-text hover:bg-nav-hover hover:text-nav-ink',
                 )
               }
             >
               {({ isActive }) => (
                 <>
-                  {isActive && <span className="absolute inset-y-2 start-0 w-0.5 bg-primary" />}
-                  <it.icon className={cx('size-4 shrink-0', isActive ? 'text-primary-text' : 'text-faint')} />
+                  {isActive && <span className="absolute inset-y-2 -start-3 w-1 rounded-e-sm bg-nav-accent" />}
+                  <it.icon className={cx('size-[18px] shrink-0', isActive ? 'text-nav-accent' : 'text-nav-icon')} />
                   <span className="flex-1 truncate">{it.label}</span>
                   {!!it.badge && (
-                    <span title="غير مقروء أو بانتظار إجراء" className={cx('min-w-5 rounded-sm px-1.5 text-center text-caption font-medium text-ink tabular-nums', isActive ? 'bg-surface' : 'bg-surface-3')}>
+                    <span title="غير مقروء أو بانتظار إجراء" className="min-w-5 rounded-full bg-nav-accent px-1.5 text-center text-caption leading-5 font-semibold text-nav-on-accent tabular-nums">
                       {it.badge}
                     </span>
                   )}
@@ -170,10 +187,10 @@ function Sidebar({ items, open, onClose }: { items: NavItem[]; open: boolean; on
         ))}
         <TeachingNav />
       </nav>
-      <div className="border-t border-line px-4 py-3 text-caption leading-relaxed text-muted">
+      <div className="border-t border-nav-line bg-nav-2 px-4 py-3 text-caption leading-relaxed text-nav-text">
         {s.settings.university_name}
         <br />
-        <span className="text-ink">إعداد وتطوير: م.م سفيان محمد</span>
+        <span className="font-medium text-nav-ink">إعداد وتطوير: م.م سفيان محمد</span>
         <br />© {new Date().getFullYear()} — نظام إدارة اللجنة الامتحانية
       </div>
     </aside>
@@ -193,20 +210,20 @@ function TeachingNav() {
   )
   if (deptIds.length === 0) return null
   return (
-    <div className="mt-5 border-t border-line pt-3" data-teaching-nav>
-      <div className="px-3 pb-1 text-caption font-medium text-faint">{profile.role === 'head' ? 'موادي التدريسية' : 'أقسامي وموادي'}</div>
+    <div className="mt-5 border-t border-nav-line pt-3" data-teaching-nav>
+      <div className="px-3 pb-1.5 text-caption font-medium text-nav-faint">{profile.role === 'head' ? 'موادي التدريسية' : 'أقسامي وموادي'}</div>
       {deptIds.map((d) => {
         const list = subjects
           .filter((x) => x.department_id === d)
           .sort((a, b) => a.stage - b.stage || a.shift.localeCompare(b.shift) || a.term - b.term || a.sort - b.sort)
         return (
           <div key={d} className="mb-2">
-            <div className="flex items-center gap-2 px-3 py-1.5 text-meta font-medium text-ink">
-              <Building2 className="size-4 shrink-0 text-faint" />
+            <div className="flex items-center gap-2 px-3 py-1.5 text-meta font-medium text-nav-ink">
+              <Building2 className="size-4 shrink-0 text-nav-icon" />
               <span className="truncate">قسم {s.deptById(d)?.name}</span>
             </div>
             {list.length === 0 ? (
-              <div className="px-3 py-1 ps-9 text-caption text-muted">لا مواد مسندة في هذه السنة</div>
+              <div className="px-3 py-1 ps-9 text-caption text-nav-text">لا مواد مسندة في هذه السنة</div>
             ) : (
               list.map((x) => (
                 <NavLink
@@ -215,15 +232,15 @@ function TeachingNav() {
                   className={({ isActive }) =>
                     cx(
                       'relative block rounded-md px-3 py-1.5 ps-9 transition-colors duration-[120ms] ease-out-quick max-lg:min-h-11',
-                      isActive ? 'bg-primary-soft text-ink' : 'text-muted hover:bg-surface-2 hover:text-ink',
+                      isActive ? 'bg-nav-active text-nav-ink' : 'text-nav-text hover:bg-nav-hover hover:text-nav-ink',
                     )
                   }
                 >
                   {({ isActive }) => (
                     <>
-                      {isActive && <span className="absolute inset-y-2 start-0 w-0.5 bg-primary" />}
+                      {isActive && <span className="absolute inset-y-2 -start-3 w-1 rounded-e-sm bg-nav-accent" />}
                       <span className={cx('block truncate text-meta', isActive && 'font-medium')}>{x.name}</span>
-                      <span className="block text-caption text-muted">
+                      <span className="block text-caption opacity-80">
                         {stageShort(x.stage)} · {SHIFT_LABEL[x.shift]} · {TERM_LABEL[x.term]}
                       </span>
                     </>

@@ -169,7 +169,7 @@ export function CurriculumPage() {
                           <IconButton label="تعديل" onClick={() => setEdit(c)}>
                             <Pencil className="size-4" />
                           </IconButton>
-                          <IconButton label="حذف" className="hover:text-danger" onClick={() => void remove(c)}>
+                          <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(c)}>
                             <Trash2 className="size-4" />
                           </IconButton>
                         </div>
