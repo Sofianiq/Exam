@@ -5,7 +5,8 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { parseShift, useGrades, useStudents, useSubjects } from '../app/queries'
 import { buildStudentReport, overallGrade } from '../app/results'
 import { useSession } from '../app/session'
-import { ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
+import { CLEARED_TEXT, ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, buttonClass, StatusMark, RESULT_MARK } from '../components/ui'
 import { backend } from '../data'
 import type { ResultStatus, StudentSummary } from '../lib/calc'
@@ -86,6 +87,7 @@ export function ResultsPage() {
   const allPicked = shownActive.length > 0 && shownActive.every((r) => picked.has(r.student.id))
   const pendingSubjects = subjects.filter((x) => (scope === 0 || x.term === scope) && (x.status !== 'approved' || (x.r2_status !== 'approved' && x.r2_status !== 'draft'))).length
   const loading = subjectsQ.isLoading || studentsQ.isLoading || (subjects.length > 0 && gradesQ.isLoading)
+  const failed = failedQueries(subjectsQ, studentsQ, gradesQ)
 
   const print = () => {
     void backend.logEvent('report.print', `طباعة ${toPrint.length} نتيجة — ${dept?.name ?? ''} — المرحلة ${stageShort(stage)} — ${scopeLabel(scope)}`)
@@ -99,7 +101,7 @@ export function ResultsPage() {
           title="النتائج"
           subtitle="نتائج الطلبة حسب القسم والمرحلة والدراسة، وطباعة النتيجة الرسمية بنموذج A4 أفقي (نتيجتان في كل صفحة)"
           actions={
-            <Button variant="primary" icon={<Printer className="size-4" />} disabled={toPrint.length === 0} onClick={print} data-print-results>
+            <Button variant="primary" icon={<Printer className="size-4" />} disabled={toPrint.length === 0 || loading || failed.length > 0} onClick={print} data-print-results>
               {picked.size ? `طباعة المحدد (${toPrint.length})` : `طباعة النتائج (${toPrint.length})`}
             </Button>
           }
@@ -191,6 +193,8 @@ export function ResultsPage() {
         <Card className="mb-6">
           {loading ? (
             <LoadingBlock />
+          ) : failed.length ? (
+            <LoadError queries={failed} title="تعذر تحميل النتائج" />
           ) : !dept ? (
             <EmptyState icon={<Award className="size-5" />} title="اختر قسماً لعرض نتائجه" />
           ) : rows.length === 0 ? (
@@ -223,7 +227,7 @@ export function ResultsPage() {
                 <tbody>
                   {shown.map((r) => {
                     const failed =
-                      r.status === 'fail' ? (r.summary?.finalFailed.length ? r.summary.finalFailed : (r.summary?.r1Failed ?? [])) : r.status === 'carry' ? (r.summary?.pendingR2 ?? []) : []
+                      r.status === 'fail' ? (r.summary?.finalFailed.length ? r.summary.finalFailed : (r.summary?.r1Failed ?? [])) : r.status === 'carry' ? (r.summary?.pendingR2 ?? []) : r.status === 'pass_carry' ? (r.summary?.finalFailed ?? []) : []
                     const inactive = r.student.status !== 'active'
                     return (
                       <tr key={r.student.id} className={cx(inactive && 'opacity-55')}>
@@ -263,7 +267,7 @@ export function ResultsPage() {
                             </StatusMark>
                           ) : (
                             <StatusMark tone={RESULT_MARK[r.status].tone} shape={RESULT_MARK[r.status].shape}>
-                              {RESULT_SHORT[r.status]}
+                              {r.status === 'pass_r2' && r.summary?.cleared.length ? CLEARED_TEXT : RESULT_SHORT[r.status]}
                             </StatusMark>
                           )}
                         </td>

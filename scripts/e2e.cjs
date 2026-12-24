@@ -554,9 +554,9 @@ async function main() {
   await page.click('label:has-text("النتائج المعتمدة فقط")')
   await page.waitForSelector('main td:has-text("تقنيات صحة المجتمع")')
   const collegeText = await page.locator('main').innerText()
-  for (const t of ['نسبة النجاح', 'حسب المرحلة الدراسية', 'توزيع معدلات الطلبة', 'المواد الأقل نسبة نجاح', 'أوائل الكلية', 'الدور الثاني ودرجات القرار']) assert(collegeText.includes(t), `college statistics show ${t}`)
+  for (const t of ['نسبة النجاح', 'ناجح بالتحميل', 'المستبعدون', 'حسب المرحلة ونوع الدراسة والجنس', 'نتيجة الفصل الواحد وصفية فقط', 'توزيع معدلات الطلبة', 'المواد الأقل نسبة نجاح', 'أوائل الكلية', 'الدور الثاني ودرجات القرار']) assert(collegeText.includes(t), `college statistics show ${t}`)
   await page.locator('main button:has-text("تقنيات صحة المجتمع")').first().click()
-  await page.waitForSelector('text=الطلبة الراسبون والمكملون')
+  await page.waitForSelector('text=الراسبون والمكملون والمحمّلون')
   assert((await page.locator('main h3:has-text("نسبة النجاح في كل مادة")').count()) >= 1, 'per-subject pass rates per stage')
   await page.click('main button[role=tab]:has-text("الفصل الثاني")')
   await page.waitForSelector('main h3:has-text("نسبة النجاح في كل مادة")')
@@ -606,6 +606,8 @@ async function main() {
       .sort((a, b) => a.term - b.term)
     const st = db.students.find((x) => x.department_id === 'd-rad' && x.stage === 2 && x.shift === 'morning' && x.year_id === y && x.status === 'active')
     cls.forEach((sub, i) => {
+      // القائمة من الدرجات المعتمدة وحدها
+      Object.assign(sub, { status: 'approved', r2_status: 'approved' })
       let g = db.grades.find((x) => x.subject_id === sub.id && x.student_id === st.id)
       if (!g) db.grades.push((g = { subject_id: sub.id, student_id: st.id, note: null, updated_at: new Date().toISOString(), updated_by: null }))
       const f = i === 0 ? 0.3 : 0.8
@@ -634,6 +636,86 @@ async function main() {
   await page.reload()
   await page.waitForSelector('aside nav')
   log('carried students: department list with each subject and its term, most-carried subjects, print and Excel')
+
+  // ===== القوائم الرسمية: لا إصدار ببيانات ناقصة، وتحقق مستقل يطابق ما رُسم في الصفحات =====
+  await page.click('aside a:has-text("القوائم الرسمية")')
+  await page.waitForSelector('[data-verify="blocked"]')
+  assert(await page.locator('[data-print-official]').isDisabled(), 'official lists cannot be printed while results are missing')
+  assert((await page.locator('[data-note="blocker"]').count()) > 0 && (await page.locator('[data-note="difference"]').count()) === 0, 'the page explains what is missing, and reports no calculation difference')
+  const included = await page.evaluate(`(${require('./demo-complete.cjs')})(45)`)
+  await page.reload()
+  await page.waitForSelector('[data-verify="ok"]', { timeout: 20000 })
+  const verifyText = await page.locator('[data-verify]').innerText()
+  assert(verifyText.includes(String(included)), 'every included student is counted')
+  assert((await page.locator('.of-sheet tbody[data-sid]').count()) === included, 'every student appears exactly once in the three lists')
+  assert(await page.locator('[data-print-official]').isDisabled(), 'absent students must be reviewed before issuing')
+  await page.locator('[data-verify] input[type=checkbox]').check()
+  await page.waitForFunction(() => !document.querySelector('[data-print-official]').disabled)
+  await stubPrint()
+  await page.click('[data-print-official]')
+  await page.emulateMedia({ media: 'print' })
+  const pageSizes = await page.locator('.of-sheet').evaluateAll((els) => els.map((e) => [Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)].join('x')))
+  assert(new Set(pageSizes).size === 1 && /^79[34]x112[23]$/.test(pageSizes[0]), `every sheet is one A4 page (${[...new Set(pageSizes)]})`)
+  assert((await page.locator('.of-sheet').last().innerText()).includes('عميد الكلية'), 'signatures on every page')
+  await page.emulateMedia({ media: 'screen' })
+  await afterPrint()
+  const [officialXlsx] = await Promise.all([page.waitForEvent('download'), page.click('main button:has-text("تصدير Excel")')])
+  assert(!!(await officialXlsx.path()), 'official lists exported to Excel')
+  await shot('19-official-lists')
+  await page.evaluate((db) => localStorage.setItem('exam.demo.db', db), dbBefore)
+  await page.reload()
+  await page.waitForSelector('[data-verify="blocked"]')
+  log('official lists: blocked while data is missing, independent recalculation matches the rendered A4 pages, print and Excel')
+
+  // ===== الجنس والرقم الجامعي =====
+  await page.goto(`${BASE}#/class/d-rad/2/morning?tab=students`)
+  await page.waitForSelector('[data-set-gender]')
+  const noGender = await page.locator('[data-set-gender]').count()
+  await page.locator('[data-set-gender]').first().locator('button').first().click()
+  await page.waitForFunction((n) => document.querySelectorAll('[data-set-gender]').length === n - 1, noGender)
+  const pasteNames = (await page.locator('main tbody tr td:nth-child(2)').allInnerTexts()).slice(1, 4)
+  await page.click('main button:has-text("الجنس والرقم الجامعي")')
+  await page.fill('[role="dialog"] textarea', pasteNames.map((n, i) => `${n}\t${i ? 'أنثى' : 'ذكر'}\t2026100${i}`).join('\n'))
+  await page.click('[data-save-details]')
+  await page.waitForFunction((n) => document.querySelectorAll('[data-set-gender]').length === n - 4, noGender)
+  assert((await page.locator('main tbody').innerText()).includes('20261002'), 'student number shown in the list')
+  log('students: gender by one click, gender and student number pasted from Excel and matched by name')
+
+  // ===== لصق الدرجات بمطابقة الأسماء، والتراجع =====
+  const pasteSubject = await page.evaluate(() => {
+    const db = JSON.parse(localStorage.getItem('exam.demo.db'))
+    return db.subjects.find((x) => x.year_id === db.settings.current_year_id && x.department_id === 'd-rad' && x.stage === 2 && x.status === 'draft' && x.cw_status !== 'submitted').id
+  })
+  await page.goto(`${BASE}#/subjects/${pasteSubject}`)
+  await page.waitForSelector('table.grade-grid')
+  const nameAt = async (r) => (await page.locator('table.grade-grid tbody tr').nth(r).locator('td').nth(1).innerText()).split('\n')[0].trim()
+  const old5 = await cell(5, 0).inputValue()
+  const old1 = await cell(1, 0).inputValue()
+  const pasteText = async (text) => {
+    await cell(0, 0).click()
+    await page.evaluate((t) => {
+      const dt = new DataTransfer()
+      dt.setData('text/plain', t)
+      document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }))
+    }, text)
+  }
+  await pasteText(`${await nameAt(5)}\t7\n${await nameAt(1)}\t8`)
+  await page.waitForFunction(() => document.querySelector('input[data-r="5"][data-c="0"]').value === '7' && document.querySelector('input[data-r="1"][data-c="0"]').value === '8')
+  await page.click('[aria-live="polite"] button:has-text("تراجع")')
+  await page.waitForFunction(([a, b]) => document.querySelector('input[data-r="5"][data-c="0"]').value === a && document.querySelector('input[data-r="1"][data-c="0"]').value === b, [old5, old1])
+  await pasteText('سلام جبر خضير\t5\nكاظم ناصر عبيد\t6')
+  await page.waitForSelector('text=ليست أسماء طلبة هذه القائمة')
+  log('grade paste: rows matched by student name regardless of order, one-click undo, another class refused')
+
+  // ===== الاستعادة من نسخة احتياطية =====
+  await page.goto(`${BASE}#/settings`)
+  await page.click('[data-restore-open]')
+  await page.setInputFiles('[data-restore-file]', { name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(backup)) })
+  await page.waitForSelector('[data-restore-ready]')
+  const [restoreSql] = await Promise.all([page.waitForEvent('download'), page.locator('[data-restore-ready] a[download]').first().click()])
+  assert(fs.readFileSync(await restoreSql.path(), 'utf8').includes('restore_rows'), 'restore file is SQL built from the backup')
+  await page.click('[role="dialog"] button:has-text("إغلاق") >> nth=-1')
+  log('restore: a JSON backup becomes ordered SQL files for a new database')
 
   // ===== بوابة الطلبة: الحسابات والبطاقات والنشر =====
   await page.click('aside a:has-text("بوابة الطلبة")')

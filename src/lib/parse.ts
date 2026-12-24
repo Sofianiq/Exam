@@ -1,3 +1,4 @@
+import { roundGrade } from './calc'
 import type { SpecialCode } from './types'
 
 const toLatinDigits = (s: string) =>
@@ -20,38 +21,72 @@ export function normalizeArabic(s: string): string {
   )
 }
 
+/** الاسم كما يُحفظ: ترميز موحّد (NFC) ومسافة واحدة بين الكلمات */
+export const cleanName = (s: string) => collapseSpaces(s.normalize('NFC'))
+
+const MARKS = '[\u064B-\u0655\u0670\u0640]*'
+const VARIANTS: Record<string, string> = { ا: '[اأإآٱ]', ه: '[هة]', ي: '[يىئ]', و: '[وؤ]' }
+/**
+ * نمط بحث (تعبير نمطي يصلح لقاعدة البيانات وللمتصفح) يجد الاسم مهما كُتبت همزاته وتاؤه المربوطة ومسافاته:
+ * «احمد عبدالله» يجد «أحمد عبد الله». يعيد نصاً فارغاً إن لم يبقَ في الطلب حرف أو رقم.
+ */
+export function arabicPattern(query: string): string {
+  const words = normalizeArabic(query.normalize('NFC').replace(/[^\p{L}\p{N}\p{M}\s]/gu, ' '))
+    // «عبدالله» و«ابوبكر» تُكتبان متصلتين ومنفصلتين
+    .replace(/(^| )(عبد|ابو)(?=[^ ])/g, '$1$2 ')
+  return [...words].map((ch) => (ch === ' ' ? ' *' : (VARIANTS[ch] ?? ch) + MARKS)).join('')
+}
+
+export type Gender = 'male' | 'female'
+const GENDER_WORDS: Record<string, Gender> = { ذكر: 'male', ذ: 'male', male: 'male', m: 'male', انثي: 'female', انثا: 'female', ا: 'female', ث: 'female', female: 'female', f: 'female' }
+/** الجنس كما يُكتب في الملفات؛ «أنثى» بأي ترميز أو همزة (T20). null إن لم تكن الكلمة جنساً */
+export const parseGender = (raw: string): Gender | null => GENDER_WORDS[normalizeArabic(raw).toLowerCase()] ?? null
+
 const HAS_LETTERS = /[\p{L}]/u
-const HEADER_WORDS = new Set(['ت', 'التسلسل', 'الاسم', 'الأسماء', 'اسم الطالب', 'اسم الطالبة', 'الاسم الرباعي', 'اسم الطالب الرباعي', 'name'])
+const HEADER_WORDS = new Set(['ت', 'التسلسل', 'الاسم', 'الأسماء', 'اسم الطالب', 'اسم الطالبة', 'الاسم الرباعي', 'اسم الطالب الرباعي', 'الجنس', 'الرقم الجامعي', 'رقم الطالب', 'الحالة', 'ملاحظات', 'الملاحظات', 'name'])
 const LEADING_NUMBER = /^[\s\d٠-٩۰-۹]+[\s.\-–)\]:،]*/
 
+export interface StudentRow {
+  name: string
+  gender: Gender | null
+  student_no: string | null
+}
+
 /**
- * يحوّل نصاً ملصوقاً (من Excel أو Word أو Google Sheets) إلى قائمة أسماء
- * مع الحفاظ على الترتيب كما هو. يقبل عموداً واحداً أو عمودين (ت + الاسم).
+ * يحوّل نصاً ملصوقاً (من Excel أو Word أو Google Sheets) إلى صفوف طلبة مع الحفاظ على الترتيب كما هو.
+ * يقبل عمود الأسماء وحده، أو معه بأي ترتيب: التسلسل، والجنس (ذكر/أنثى)، والرقم الجامعي (5 أرقام فأكثر).
  */
-export function parseNameList(text: string): string[] {
-  const out: string[] = []
+export function parseStudentRows(text: string): StudentRow[] {
+  const out: StudentRow[] = []
   for (const rawLine of text.split(/\r?\n/)) {
-    const cells = rawLine.split('\t').map((c) => collapseSpaces(c))
-    const named = cells.filter((c) => HAS_LETTERS.test(c))
+    const cells = rawLine.split('\t').map(cleanName).filter(Boolean)
+    const gender = cells.length > 1 ? (cells.map(parseGender).find(Boolean) ?? null) : null
+    const rest = cells.length > 1 ? cells.filter((c) => !parseGender(c)) : cells
+    const named = rest.filter((c) => HAS_LETTERS.test(c))
     if (named.length === 0) continue
     let name = named.reduce((a, b) => (b.length > a.length ? b : a))
     name = collapseSpaces(name.replace(LEADING_NUMBER, ''))
-    if (name && HAS_LETTERS.test(name) && !HEADER_WORDS.has(name.toLowerCase())) out.push(name)
+    if (!name || !HAS_LETTERS.test(name) || HEADER_WORDS.has(name.toLowerCase())) continue
+    const no = rest.map((c) => toLatinDigits(c)).find((c) => /^\d{5,}$/.test(c)) ?? null
+    out.push({ name, gender, student_no: no })
   }
   return out
 }
 
+/** الأسماء وحدها من النص الملصوق */
+export const parseNameList = (text: string): string[] => parseStudentRows(text).map((r) => r.name)
+
 /** يقسم القائمة إلى أسماء جديدة ومكررة (ضمن القائمة نفسها أو موجودة مسبقاً) */
-export function splitDuplicates(names: string[], existing: string[]) {
+export function splitDuplicates<T extends { name: string }>(rows: T[], existing: string[]) {
   const seen = new Set(existing.map(normalizeArabic))
-  const fresh: string[] = []
-  const dup: string[] = []
-  for (const n of names) {
-    const key = normalizeArabic(n)
-    if (seen.has(key)) dup.push(n)
+  const fresh: T[] = []
+  const dup: T[] = []
+  for (const r of rows) {
+    const key = normalizeArabic(r.name)
+    if (seen.has(key)) dup.push(r)
     else {
       seen.add(key)
-      fresh.push(n)
+      fresh.push(r)
     }
   }
   return { fresh, dup }
@@ -85,9 +120,9 @@ export function parseGradeInput(raw: string, max: number): CellParse {
   if (sp) return { kind: 'special', code: sp }
   if (!/^\d+(\.\d+)?$/.test(s)) return { kind: 'error', message: 'قيمة غير رقمية' }
   const value = Number(s)
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return { kind: 'error', message: 'منزلتان عشريتان كحد أقصى' }
   if (value > max) return { kind: 'error', message: `الحد الأقصى ${max}` }
-  return { kind: 'number', value }
+  // كل درجة عدد صحيح: 19.5 تُسجَّل 20 و19.4 تُسجَّل 19 (CLAUDE.md القسم 2 البند 2)
+  return { kind: 'number', value: Math.min(roundGrade(value), Math.floor(max)) }
 }
 
 /** يحوّل نص الحافظة (أعمدة مفصولة بـ Tab) إلى مصفوفة */

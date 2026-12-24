@@ -4,12 +4,10 @@ import { buildCarriedReport } from './carried'
 
 const settings = {
   pass_mark: 50,
-  rounding: 'round',
   grade_scale: [
     { min: 50, label: 'مقبول' },
     { min: 0, label: 'ضعيف' },
   ],
-  average_mode: 'weighted',
   max_failed_subjects: 2,
   second_round_deduction: 0,
   second_round_cap: null,
@@ -53,5 +51,11 @@ describe('carried students', () => {
     expect(buildCarriedReport(subs, studs, onlyFirst, settings).students).toEqual([])
     // صف ليست له إلا مواد فصل واحد: لا نتيجة سنوية بعد
     expect(buildCarriedReport(subs.slice(0, 2), studs, grades, settings).students).toEqual([])
+  })
+
+  it('lists carried students from approved grades only', () => {
+    // قائمة مادة d لم تُعتمد بعد، أو دور ثانٍ لم يُعتمد: النتيجة ليست نهائية فلا يُدرج أحد
+    expect(buildCarriedReport([subs[0], subs[1], subs[2], subject('d', 2, { status: 'submitted' })], studs, grades, settings).students).toEqual([])
+    expect(buildCarriedReport([subject('a', 1, { r2_status: 'submitted' }), subs[1], subs[2], subs[3]], studs, grades, settings).students).toEqual([])
   })
 })

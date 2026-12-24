@@ -1,8 +1,10 @@
-import { Button } from '../components/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { errorText } from '../components/feedback'
+import { Button } from '../components/ui'
 import { backend } from '../data'
 import type { AcademicYear, Department, Profile, Settings } from '../lib/types'
+import { savePending } from './pendingSaves'
 
 export interface Session {
   profile: Profile
@@ -28,6 +30,16 @@ export function useSession(): Session {
 }
 
 const YEAR_KEY = 'exam.year'
+
+/** آخر نشاط للمستخدم في أي تبويب من هذا المتصفح: تبويب منسي في الخلفية لا يُخرج من يعمل في تبويب آخر */
+const ACTIVE_KEY = 'exam.active'
+const readActive = () => {
+  try {
+    return Number(localStorage.getItem(ACTIVE_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
 
 export function SessionProvider({
   profile,
@@ -101,13 +113,27 @@ export function SessionProvider({
   const idleMinutes = settings?.idle_minutes ?? 60
   const lastActive = useRef(Date.now())
   useEffect(() => {
-    const mark = () => (lastActive.current = Date.now())
+    let written = 0
+    const mark = () => {
+      const now = Date.now()
+      lastActive.current = now
+      if (now - written < 15_000) return
+      written = now
+      try {
+        localStorage.setItem(ACTIVE_KEY, String(now))
+      } catch {
+        /* التخزين معطل: يُحسب الخمول لهذا التبويب وحده */
+      }
+    }
+    mark()
     const evts = ['mousedown', 'keydown', 'touchstart', 'wheel'] as const
     evts.forEach((e) => window.addEventListener(e, mark, { passive: true }))
+    let leaving = false
     const timer = setInterval(() => {
-      if (Date.now() - lastActive.current > idleMinutes * 60_000) {
-        void signOut('تم تسجيل الخروج تلقائياً بسبب عدم النشاط.')
-      }
+      if (leaving || Date.now() - Math.max(lastActive.current, readActive()) <= idleMinutes * 60_000) return
+      leaving = true
+      // يُحفظ المعلَّق أولاً؛ وما يتعذر حفظه يبقى على الجهاز ويُعرض على المستخدم عند دخوله التالي
+      void savePending().then(() => signOut('تم تسجيل الخروج تلقائياً بسبب عدم النشاط.'))
     }, 30_000)
     return () => {
       evts.forEach((e) => window.removeEventListener(e, mark))
@@ -137,13 +163,15 @@ export function SessionProvider({
     }
   }, [profile, settings, deptsQ.data, yearsQ.data, profilesQ.data, yearId, setYearId, signOut, setProfile])
 
+  // شاشة الخطأ الكاملة عند فتح التطبيق فقط (لا بيانات بعد). أما فشل التحديث الدوري في الخلفية فلا يُزيل الصفحة
+  // المفتوحة ولا ما كُتب فيها؛ ينبّه إليه شريط الاتصال (ConnectionStrip) وتُعاد المحاولة تلقائياً
   const error = settingsQ.error || deptsQ.error || yearsQ.error || profilesQ.error
-  if (error) {
+  if (!value && error) {
     return (
       <div className="flex min-h-dvh items-center justify-center p-6">
         <div className="card max-w-md p-6 text-center">
           <h2 className="font-semibold text-danger">تعذر تحميل البيانات</h2>
-          <p className="mt-2 text-sm text-muted">{(error as Error).message}</p>
+          <p className="mt-2 text-sm text-muted">{errorText(error)}</p>
           <div className="mt-4 flex justify-center gap-2">
             <Button variant="primary" onClick={() => qc.invalidateQueries()}>
               إعادة المحاولة

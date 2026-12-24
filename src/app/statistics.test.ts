@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Department, Grade, Settings, Student, Subject } from '../lib/types'
-import { buildStatistics, pct } from './statistics'
+import { fmtPct } from '../lib/format'
+import { buildStatistics } from './statistics'
 
 const settings: Settings = {
   university_name: '',
   college_name: '',
   entry_open: true,
   pass_mark: 50,
-  rounding: 'round',
   grade_scale: [
     { min: 90, label: 'امتياز' },
     { min: 80, label: 'جيد جداً' },
@@ -16,7 +16,6 @@ const settings: Settings = {
     { min: 50, label: 'مقبول' },
     { min: 0, label: 'ضعيف' },
   ],
-  average_mode: 'weighted',
   idle_minutes: 60,
   current_year_id: null,
   second_round_cap: null,
@@ -121,7 +120,7 @@ describe('committee statistics', () => {
     expect(st.unapproved).toBe(1)
     // طالب القسم ب نتيجته غير مكتملة لأن إحدى مواده غير معتمدة
     expect(st.counts).toMatchObject({ students: 4, pass: 2, carry: 1, fail: 0, incomplete: 1 })
-    expect(pct(st.counts.passRate)).toBe('66.67%')
+    expect(fmtPct(st.counts.passRate)).toBe('66.7%')
     const a = st.departments[0]
     expect(a.department.id).toBe('a')
     expect(a.counts).toMatchObject({ students: 3, pass: 2, carry: 1 })
@@ -136,6 +135,7 @@ describe('committee statistics', () => {
     expect(st.byGender.map((x) => [x.label, x.counts.students])).toEqual([
       ['الذكور', 1],
       ['الإناث', 2],
+      ['غير محدد', 1],
     ])
   })
 
@@ -156,5 +156,31 @@ describe('committee statistics', () => {
     expect(s3).toMatchObject({ needR2: 2, satR2: 2, passR2: 1, pass: 2, fail: 1 })
     // قائمة المواد الأصعب تستبعد المواد التي فيها أقل من 5 طلبة (لتجنب نسب مضللة)
     expect(st.hardest).toEqual([])
+  })
+
+  it('الأعداد متسقة: المجاميع تساوي عدد الطلبة في كل مستوى، والمستبعدون وأسبابهم مذكورون (CLAUDE.md القسمان 5 و6)', () => {
+    for (const scope of [0, 1, 2] as const) {
+      const st = buildStatistics({ subjects, students, grades, settings, departments, scope, official: true })
+      const all = [st.counts, ...st.departments.map((d) => d.counts), ...st.departments.flatMap((d) => d.classes.map((c) => c.counts)), ...st.byStage.map((g) => g.counts), ...st.byShift.map((g) => g.counts)]
+      for (const c of all) {
+        expect(c.pass + c.carry + c.fail + c.incomplete).toBe(c.students)
+        expect(c.passR1 + c.passR2 + c.passCarry).toBe(c.pass)
+        // ناجح من الدور الأول + مكمل (محال إلى الدور الثاني) = كل من عُرفت نتيجة دوره الأول
+        expect(c.passR1 + c.referred).toBe(c.students - (c.incomplete - c.undecided))
+      }
+      // مجموع صفوف الجنس = عدد الطلبة (من لم يُسجَّل جنسه في صف مستقل)
+      expect(st.byGender.reduce((a, g) => a + g.counts.students, 0)).toBe(st.counts.students)
+      expect(st.excluded).toEqual({ postponed: 0, withdrawn: 1 })
+    }
+  })
+
+  it('T16: صف فيه مواد فصل واحد لا تُحتسب نتيجته السنوية ولا يدخل في الناجحين', () => {
+    const st = buildStatistics({ subjects: subjects.filter((x) => x.id !== 'draft'), students, grades, settings, departments, scope: 0, official: true })
+    const b = st.departments.find((d) => d.department.id === 'b')!
+    expect(b.classes[0].lacking).toBe(2)
+    expect(b.counts).toMatchObject({ students: 1, pass: 0, incomplete: 1 })
+    // وفي إحصائية الفصل الأول (الوصفية) يظهر ناجحاً
+    const t1 = buildStatistics({ subjects: subjects.filter((x) => x.id !== 'draft'), students, grades, settings, departments, scope: 1, official: true })
+    expect(t1.departments.find((d) => d.department.id === 'b')!.counts).toMatchObject({ pass: 1, passR1: 1, incomplete: 0 })
   })
 })

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { AUDIENCE_LABEL, LEVEL_LABEL, canEditAnnouncement, canPublishAnnouncements, useAnnouncements, useSeenAnnouncements } from '../app/announcements'
 import { useSession } from '../app/session'
 import { errorText, useConfirm, useToast } from '../components/feedback'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, Checkbox, EmptyState, Field, IconButton, Input, LoadingBlock, Modal, PageHeader, Segmented, Select, Textarea } from '../components/ui'
 import { backend } from '../data'
 import { isSuper } from '../lib/perm'
@@ -63,6 +64,8 @@ export function AnnouncementsPage() {
       />
       {q.isLoading ? (
         <LoadingBlock />
+      ) : failedQueries(q).length ? (
+        <LoadError queries={failedQueries(q)} title="تعذر تحميل الإعلانات" />
       ) : list.length === 0 ? (
         <Card>
           <EmptyState icon={<Megaphone className="size-5" />} title="لا توجد إعلانات حالياً">

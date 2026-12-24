@@ -5,6 +5,7 @@ import { Link, useParams } from 'react-router-dom'
 import { useCurriculum } from '../app/queries'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, Checkbox, EmptyState, Field, IconButton, Input, LoadingBlock, Modal, PageHeader, Segmented, Textarea } from '../components/ui'
 import { backend } from '../data'
 import { stageLabel, TERM_LABEL } from '../lib/labels'
@@ -108,6 +109,8 @@ export function CurriculumPage() {
         </div>
         {q.isLoading ? (
           <LoadingBlock />
+        ) : failedQueries(q).length ? (
+          <LoadError queries={failedQueries(q)} title="تعذر تحميل الخطة الدراسية" />
         ) : list.length === 0 ? (
           <EmptyState icon={<BookMarked className="size-5" />} title="لا توجد مواد في الخطة لهذه المرحلة والفصل">
             {manage ? 'أضف المواد يدوياً أو الصق جدول المفردات الدراسية من ملف Word مباشرة.' : ''}

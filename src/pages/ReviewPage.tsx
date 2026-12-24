@@ -5,6 +5,7 @@ import { useInvalidate, useProgress, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
 import { CourseworkBadge } from '../components/grades/CourseworkPanel'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Card, EmptyState, LoadingBlock, PageHeader, ProgressBar, Segmented, Select, StatusBadge, buttonClass } from '../components/ui'
 import { backend } from '../data'
 import { displayName, fmtDateTime } from '../lib/format'
@@ -23,19 +24,27 @@ export function ReviewPage() {
   const [term, setTerm] = useState(0)
   const [busy, setBusy] = useState<string | null>(null)
   // السعي مسار مستقل: يرفعه التدريسي وتعتمده اللجنة قبل نشره للطلبة
-  const [round, setRound] = useState<Round | 'cw'>(1)
+  const [picked, setRound] = useState<Round | 'cw' | null>(null)
   const subjectsQ = useSubjects({ year_id: s.yearId })
   const progressQ = useProgress(s.yearId)
   const pmap = useMemo(() => new Map(progressQ.data?.map((p) => [p.subject_id, p])), [progressQ.data])
   if (!canReview(s.profile)) return <NotFoundPage />
 
+  // ما ينتظر اللجنة في كل مسار؛ وتُفتح الصفحة على أول مسار فيه قوائم تنتظر
+  const inDept = (subjectsQ.data ?? []).filter((x) => !dept || x.department_id === dept)
+  const waiting: Record<Round | 'cw', number> = {
+    cw: inDept.filter((x) => x.coursework_max > 0 && x.cw_status === 'submitted').length,
+    1: inDept.filter((x) => x.status === 'submitted').length,
+    2: inDept.filter((x) => x.status === 'approved' && x.r2_status === 'submitted').length,
+  }
+  const round = picked ?? (waiting[1] ? 1 : waiting.cw ? 'cw' : waiting[2] ? 2 : 1)
+  const tab = (v: Round | 'cw', label: string) => ({ value: v, label: waiting[v] ? `${label} (${waiting[v]})` : label })
   // في الدور الثاني: المواد المعتمدة في الدور الأول والتي فيها طلبة مكملون فقط، وفي السعي: المواد التي فيها سعي
   const all = (subjectsQ.data ?? []).filter((x) =>
     round === 1 ? true : round === 'cw' ? x.coursework_max > 0 : x.status === 'approved' && (pmap.get(x.id)?.n_r2_needed ?? 0) > 0,
   )
   const st = (x: (typeof all)[number]) => (round === 1 ? x.status : round === 'cw' ? x.cw_status : x.r2_status)
   const count = (v: SubjectStatus) => all.filter((x) => st(x) === v && (!dept || x.department_id === dept)).length
-  const cwPending = (subjectsQ.data ?? []).filter((x) => x.coursework_max > 0 && x.cw_status === 'submitted' && (!dept || x.department_id === dept)).length
   const list = all
     .filter((x) => (status === 'all' || st(x) === status) && (!dept || x.department_id === dept) && (!term || x.term === term))
     .sort((a, b) => (round === 'cw' ? (a.cw_submitted_at ?? '').localeCompare(b.cw_submitted_at ?? '') : (a.submitted_at ?? '').localeCompare(b.submitted_at ?? '')))
@@ -78,11 +87,7 @@ export function ReviewPage() {
           <Segmented<Round | 'cw'>
             value={round}
             onChange={setRound}
-            options={[
-              { value: 'cw', label: `السعي${cwPending ? ` (${cwPending})` : ''}` },
-              { value: 1, label: 'الدور الأول' },
-              { value: 2, label: 'الدور الثاني' },
-            ]}
+            options={[tab('cw', 'السعي'), tab(1, 'الدور الأول'), tab(2, 'الدور الثاني')]}
           />
           <Segmented<SubjectStatus | 'all'>
             value={status}
@@ -121,6 +126,8 @@ export function ReviewPage() {
         </div>
         {subjectsQ.isLoading ? (
           <LoadingBlock />
+        ) : failedQueries(subjectsQ).length ? (
+          <LoadError queries={failedQueries(subjectsQ)} title="تعذر تحميل القوائم" />
         ) : list.length === 0 ? (
           <EmptyState icon={<ClipboardCheck />} title={round === 'cw' ? 'لا يوجد سعي في هذا التصنيف' : 'لا توجد قوائم في هذا التصنيف'} />
         ) : (

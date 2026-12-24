@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Building2, CalendarRange, DatabaseBackup, GraduationCap, Pencil, Plus, RotateCcw, Save, ShieldCheck, Trash2 } from 'lucide-react'
+import { Building2, CalendarRange, DatabaseBackup, FileJson, GraduationCap, Pencil, Plus, RotateCcw, Save, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { backupAgeDays, backupAgeText, backupDue } from '../app/backup'
 import { useSession } from '../app/session'
 import { useBackupDownload, useLastBackup } from '../app/useBackup'
 import { useConfirm, useToast } from '../components/feedback'
-import { Button, Callout, Card, CardHeader, Checkbox, Field, IconButton, Input, Modal, PageHeader, Select, cx, StatusMark } from '../components/ui'
+import { Button, Callout, Card, CardHeader, Checkbox, Field, IconButton, Input, Modal, PageHeader, cx, StatusMark } from '../components/ui'
+import { RestoreDialog } from '../components/RestoreDialog'
 import { backend, isDemo } from '../data'
 import type { DemoBackend } from '../data/demoBackend'
 import { fmtDateTime, yearLabel } from '../lib/format'
@@ -48,8 +49,6 @@ function GeneralSettings() {
         university_name: form.university_name.trim(),
         college_name: form.college_name.trim(),
         pass_mark: Number(form.pass_mark),
-        rounding: form.rounding,
-        average_mode: form.average_mode,
         idle_minutes: Number(form.idle_minutes),
         second_round_cap: form.second_round_cap == null || Number.isNaN(form.second_round_cap) ? null : Number(form.second_round_cap),
         max_failed_subjects: Number(form.max_failed_subjects),
@@ -96,31 +95,19 @@ function GeneralSettings() {
               <Input value={form.committee_head_name ?? ''} placeholder="مثال: م.د. ..." onChange={(e) => set('committee_head_name', e.target.value)} />
             </Field>
           </div>
+          <Callout tone="info" title="قواعد ثابتة">
+            كل درجة عدد صحيح: نصف درجة فأكثر تُجبر إلى الأعلى وما دونها يُهمل (49.5 ← 50، و49.4 ← 49). والمعدل = مجموع (الدرجة × الوحدات) ÷ مجموع الوحدات لمواد الفصلين معاً، ولا يُجبر.
+          </Callout>
           <div className="grid grid-cols-2 gap-3">
             <Field label="درجة النجاح">
               <Input type="number" min={0} max={100} dir="ltr" className="text-center" value={form.pass_mark} onChange={(e) => set('pass_mark', Number(e.target.value))} />
-            </Field>
-            <Field label="تقريب الدرجة النهائية">
-              <Select value={form.rounding} onChange={(e) => set('rounding', e.target.value as Settings['rounding'])}>
-                <option value="none">بدون تقريب (منزلتان)</option>
-                <option value="round">تقريب لأقرب عدد صحيح (49.5 ← 50)</option>
-                <option value="ceil">جبر الكسر للأعلى (49.1 ← 50)</option>
-              </Select>
-            </Field>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="معدل الماستر شيت">
-              <Select value={form.average_mode} onChange={(e) => set('average_mode', e.target.value as Settings['average_mode'])}>
-                <option value="simple">متوسط حسابي بسيط</option>
-                <option value="weighted">موزون بعدد الوحدات</option>
-              </Select>
             </Field>
             <Field label="الخروج التلقائي بعد خمول (دقيقة)">
               <Input type="number" min={5} max={600} dir="ltr" className="text-center" value={form.idle_minutes} onChange={(e) => set('idle_minutes', Number(e.target.value))} />
             </Field>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="الحد الأقصى لمواد التحميل" hint="الرسوب في هذا العدد أو أقل (في الفصل أو في مجموع الفصلين) = مكمل قبل الدور الثاني، وناجح بالتحميل (محمل بها) بعده؛ وأكثر منه = راسب ولو قبل الدور الثاني">
+            <Field label="الحد الأقصى لمواد التحميل" hint="من بقي عليه هذا العدد أو أقل بعد الدور الثاني (للفصلين معاً) ناجح بالتحميل، وأكثر منه راسب">
               <Input type="number" min={0} max={10} dir="ltr" className="text-center" value={form.max_failed_subjects} onChange={(e) => set('max_failed_subjects', Number(e.target.value))} />
             </Field>
             <Field label="خصم الدور الثاني (درجة)" hint="يُخصم من الناجح في الدور الثاني دون النزول عن درجة النجاح، ولا يُخصم من المؤجل بعذر">
@@ -277,6 +264,7 @@ function YearsCard() {
 function BackupCard() {
   const confirm = useConfirm()
   const { busy, download } = useBackupDownload()
+  const [restore, setRestore] = useState(false)
   const lastQ = useLastBackup()
   const last = lastQ.data
   const age = backupAgeDays(last?.at)
@@ -295,12 +283,18 @@ function BackupCard() {
             {due && <div className="mt-1 text-xs">يُنصح بتنزيل نسخة كل أسبوع على الأقل، وقبل أي عملية كبيرة (ترحيل بيانات أو بداية سنة دراسية).</div>}
           </div>
         )}
+        <div className="flex flex-wrap gap-2">
         <Button variant="primary" loading={busy} icon={<DatabaseBackup className="size-4" />} onClick={() => void download()} data-backup-download>
           تنزيل نسخة احتياطية الآن
         </Button>
+        <Button icon={<FileJson className="size-4" />} onClick={() => setRestore(true)} data-restore-open>
+          الاستعادة من نسخة
+        </Button>
+        </div>
         <Callout tone="info" icon={<ShieldCheck className="size-4" />}>
-          يتضمن المشروع أيضاً نسخاً احتياطياً يومياً مشفراً لقاعدة البيانات عبر GitHub Actions (راجع دليل التشغيل).
+          يمكن أيضاً تفعيل نسخة يومية مشفرة تُحفظ في GitHub، ولا تعمل إلا بعد إضافة المفتاحين المذكورين في دليل التشغيل (المرحلة 8). وحتى تُفعَّل، النسخة التي تنزّلها من هنا هي النسخة الوحيدة.
         </Callout>
+        <RestoreDialog open={restore} onClose={() => setRestore(false)} />
         {isDemo && (
           <Button
             variant="danger-soft"

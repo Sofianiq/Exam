@@ -15,6 +15,8 @@ import type { AppealStatus, GradeAppeal,
   AccountUpdate,
   AuditEntry,
   AuditFilter,
+  CarriedKey,
+  CarriedValues,
   ClassKey,
   CurriculumInput,
   CurriculumItem,
@@ -31,8 +33,11 @@ import type { AppealStatus, GradeAppeal,
   SubjectStatus,
   Term,
   VerifiedResult,
+  YearCarried,
 } from '../lib/types'
-import { AppError, type Backend, type StudentPatch, type SubjectFilter } from './backend'
+import { attachCarried } from '../lib/carried'
+import { arabicPattern, toLatinDigits } from '../lib/parse'
+import { AppError, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
 
 interface PgError {
   message: string
@@ -48,11 +53,20 @@ export function translateError(e: PgError | Error | unknown): AppError {
   const err = (e ?? {}) as PgError
   const msg = String(err.message ?? e ?? '')
   if (ARABIC.test(msg)) return new AppError(msg)
-  if (/Failed to fetch|NetworkError|Load failed|network request failed|ERR_INTERNET|ERR_NETWORK/i.test(msg)) {
-    return new AppError('تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.')
+  if (/Failed to fetch|fetch failed|NetworkError|Load failed|network request failed|ERR_INTERNET|ERR_NETWORK/i.test(msg)) {
+    return new AppError('تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.', { network: true })
+  }
+  const status = (err as { status?: number }).status
+  if ((err as { name?: string }).name === 'AuthRetryableFetchError' || (status != null && status >= 502 && status <= 504) || /bad gateway|service unavailable|gateway time-?out|upstream|statement timeout/i.test(msg)) {
+    return new AppError('الخادم لا يستجيب حالياً. أعد المحاولة بعد قليل.', { network: true })
   }
   if (/JWT expired|invalid JWT|refresh_token/i.test(msg)) {
     return new AppError('انتهت الجلسة. يرجى تسجيل الدخول مجدداً.')
+  }
+  // مستخدمو النظام يملكون صلاحية استدعاء كل ما تستعمله الواجهة؛ فهذا الخطأ يعني أن الطلب وصل بلا جلسة
+  // (تعذر تجديدها لحظة ضعف الاتصال)، لا أن المستخدم ممنوع
+  if (/permission denied for (table|view|function|schema|relation)/i.test(msg)) {
+    return new AppError('تعذر التحقق من جلستك لحظة الاتصال. أعد المحاولة، وإن تكرر ذلك فسجّل الدخول من جديد.', { network: true })
   }
   if (/row-level security|permission denied/i.test(msg) || err.code === '42501') {
     return new AppError('ليست لديك صلاحية لتنفيذ هذه العملية.')
@@ -65,9 +79,9 @@ export function translateError(e: PgError | Error | unknown): AppError {
     if (/curriculum/.test(msg + (err.details ?? ''))) return new AppError('توجد مادة بنفس الاسم في هذه المرحلة والفصل من الخطة.')
     return new AppError('القيمة موجودة مسبقاً.')
   }
-  // دالة أو عمود غير موجود: الواجهة أحدث من قاعدة البيانات
-  if (err.code === 'PGRST202' || err.code === '42883' || err.code === '42703' || /Could not find the function|schema cache/i.test(msg)) {
-    return new AppError('هذه الخاصية تتطلب تحديث قاعدة البيانات: شغّل ملف supabase/schema.sql الأحدث في SQL Editor ثم أعد المحاولة.')
+  // جدول أو دالة أو عمود غير موجود: الواجهة أحدث من قاعدة البيانات
+  if (err.code === 'PGRST202' || err.code === 'PGRST205' || err.code === '42P01' || err.code === '42883' || err.code === '42703' || /Could not find the function|schema cache/i.test(msg)) {
+    return new AppError('هذه الخاصية تتطلب تحديث قاعدة البيانات: شغّل ملف supabase/schema.sql الأحدث في SQL Editor ثم أعد المحاولة.', { outdated: true })
   }
   if (err.code === '23503') return new AppError('لا يمكن تنفيذ العملية لوجود بيانات مرتبطة.')
   if (err.code === '23514' || err.code === '22P02') return new AppError('قيمة غير صالحة. تحقق من البيانات المدخلة.')
@@ -83,7 +97,6 @@ function must<T>(res: Res<T>): T {
 
 const PAGE = 1000
 
-/** يجلب كل الصفوف على دفعات لتجاوز حد 1000 صف في Supabase */
 /** ينفذ المهام بالتوازي بحد أقصى للطلبات المتزامنة مع الحفاظ على الترتيب */
 async function parallel<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length)
@@ -100,9 +113,12 @@ async function parallel<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 
 // مادة واحدة نادراً ما تتجاوز 200 طالب، فخمس مواد في كل طلب تبقى ضمن صفحة واحدة (1000 صف) غالباً
 const GRADE_CHUNK = 5
+// امتحانات التحميل قليلة (عشرات في السنة)، فيكفي ألا يطول عنوان الطلب
+const CARRIED_CHUNK = 60
 const GRADE_COLUMNS =
   'subject_id,student_id,cw_theory,cw_practical,final_practical,final_theory,special,note,r2_final_practical,r2_final_theory,r2_special,decision,r2_decision,final_override,updated_at,updated_by'
 
+/** يجلب كل الصفوف على دفعات لتجاوز حد 1000 صف في Supabase */
 async function fetchAll<T>(make: (from: number, to: number) => PromiseLike<Res<T[]>>): Promise<T[]> {
   const out: T[] = []
   for (let from = 0; ; from += PAGE) {
@@ -142,6 +158,8 @@ export class SupabaseBackend implements Backend {
 
   /** دور المستخدم الحالي: التدريسي يقرأ سعي مواده فقط بدالة خاصة (لا يقرأ جدول الدرجات) */
   private role: Profile['role'] | null = null
+  /** قاعدة بيانات أقدم من الإصدار 13 لا جدول فيها لامتحانات التحميل: لا يُعاد طلبه مع كل قراءة درجات */
+  private noCarried = false
 
   private async rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
     try {
@@ -153,15 +171,20 @@ export class SupabaseBackend implements Backend {
 
   // ---------- الجلسة ----------
   async currentProfile(): Promise<Profile | null> {
-    const { data } = await this.sb.auth.getSession()
+    const { data, error } = await this.sb.auth.getSession()
     const uid = data.session?.user.id
-    if (!uid) return null
+    if (!uid) {
+      // تعذر تجديد الجلسة بسبب الاتصال: الجلسة ما زالت محفوظة، فلا يُعامل المستخدم كأنه خرج
+      const e = error ? translateError(error) : null
+      if (e?.network) throw e
+      return null
+    }
     const res = await this.sb.from('profiles').select('*').eq('id', uid).maybeSingle()
     if (res.error) throw translateError(res.error)
     const p = res.data as Profile | null
     if (p) p.extra_department_ids ??= []
     if (!p || !p.active) {
-      await this.sb.auth.signOut()
+      await this.sb.auth.signOut({ scope: 'local' })
       return null
     }
     this.role = p.role
@@ -179,7 +202,8 @@ export class SupabaseBackend implements Backend {
     const p = res.data as Profile | null
     if (p) p.extra_department_ids ??= []
     if (res.error || !p || !p.active) {
-      await this.sb.auth.signOut()
+      await this.sb.auth.signOut({ scope: 'local' })
+      if (res.error) throw translateError(res.error)
       throw new AppError('الحساب غير مفعل. راجع إدارة النظام.')
     }
     this.role = p.role
@@ -187,9 +211,11 @@ export class SupabaseBackend implements Backend {
     return p
   }
 
+  /** يُنهي جلسة هذا الجهاز وحده: قد يعمل أكثر من شخص بالحساب نفسه (حساب العميد العام)، فخروج أحدهم لا يُخرج البقية */
   async signOut(): Promise<void> {
-    await this.logEvent('auth.logout', 'تسجيل خروج')
-    await this.sb.auth.signOut()
+    // لا يُنتظر التسجيل طويلاً عند ضعف الاتصال حتى لا يتأخر الخروج
+    await Promise.race([this.logEvent('auth.logout', 'تسجيل خروج'), new Promise((r) => setTimeout(r, 3000))])
+    await this.sb.auth.signOut({ scope: 'local' })
     this.role = null
   }
 
@@ -323,12 +349,19 @@ export class SupabaseBackend implements Backend {
   }
 
   async searchStudents(yearId: string, query: string): Promise<Student[]> {
-    const term = query.replace(/[,()%*\\]/g, ' ').trim()
+    const term = toLatinDigits(query).replace(/[,()%*\\]/g, ' ').trim()
     if (term.length < 2) return []
-    let q = this.sb.from('students').select('*').eq('year_id', yearId)
+    const find = async (column: string, op: string, value: string) =>
+      must(await this.sb.from('students').select('*').eq('year_id', yearId).filter(column, op, value).order('full_name').limit(60)) as Student[]
     // البحث بالرقم الجامعي إذا كان النص أرقاماً
-    q = /^\d{4,}$/.test(term) ? q.like('student_no', `%${term}%`) : q.ilike('full_name', `%${term}%`)
-    return must(await q.order('full_name').limit(60)) as Student[]
+    if (/^\d{4,}$/.test(term)) return find('student_no', 'like', `%${term}%`)
+    const pattern = arabicPattern(term)
+    if (!pattern) return []
+    // «احمد» يجد «أحمد»، و«عبدالله» يجد «عبد الله». إن لم يدعم الخادم البحث بالأنماط يُستعمل البحث الحرفي
+    return find('full_name', 'imatch', pattern).catch((e) => {
+      if (e instanceof AppError && e.network) throw e
+      return find('full_name', 'ilike', `%${term}%`)
+    })
   }
 
   async findStudentsByNo(studentNo: string): Promise<Student[]> {
@@ -349,6 +382,18 @@ export class SupabaseBackend implements Backend {
   async updateStudent(id: string, patch: StudentPatch): Promise<void> {
     const rows = must(await this.sb.from('students').update(patch).eq('id', id).select('id'))
     if (!rows || rows.length === 0) throw new AppError('ليست لديك صلاحية تعديل هذا الطالب.')
+  }
+
+  async setStudentDetails(rows: ({ id: string } & StudentDetails)[]): Promise<number> {
+    if (!rows.length) return 0
+    try {
+      return await this.rpc<number>('set_student_details', { p_rows: rows })
+    } catch (e) {
+      if (!(e instanceof AppError) || !e.outdated) throw e
+      // قاعدة بيانات أقدم من الإصدار 12: تعديل كل طالب على حدة (الصلاحية نفسها)
+      await parallel(rows, 6, ({ id, ...patch }) => this.updateStudent(id, patch))
+      return rows.length
+    }
   }
 
   async deleteStudent(id: string): Promise<void> {
@@ -477,7 +522,14 @@ export class SupabaseBackend implements Backend {
     return {
       ...r,
       settings: { ...r.settings, pass_mark: Number(r.settings.pass_mark) },
-      subjects: r.subjects.map((x) => ({ ...x, units: n(x.units), total: n(x.total), r2_total: n(x.r2_total), override: n(x.override) })),
+      subjects: r.subjects.map((x) => ({
+        ...x,
+        units: n(x.units),
+        total: n(x.total),
+        r2_total: n(x.r2_total),
+        override: n(x.override),
+        carried: x.carried ? { ...x.carried, total: n(x.carried.total), r2_total: n(x.carried.r2_total) } : null,
+      })),
     }
   }
 
@@ -600,10 +652,56 @@ export class SupabaseBackend implements Backend {
       )
       return parts.flat().map((g) => courseworkGrade(normalizeGrade(g)))
     }
-    const parts = await parallel(chunks, 6, (chunk) =>
-      fetchAll<Grade>((a, b) => this.sb.from('grades').select(GRADE_COLUMNS).in('subject_id', chunk).order('subject_id').order('student_id').range(a, b)),
-    )
-    return parts.flat().map(normalizeGrade)
+    const [parts, carried] = await Promise.all([
+      parallel(chunks, 6, (chunk) =>
+        fetchAll<Grade>((a, b) => this.sb.from('grades').select(GRADE_COLUMNS).in('subject_id', chunk).order('subject_id').order('student_id').range(a, b)),
+      ),
+      this.carriedRows(subjectIds, true).catch((e) => {
+        if (e instanceof AppError && e.outdated) return []
+        throw e
+      }),
+    ])
+    return attachCarried(parts.flat().map(normalizeGrade), carried)
+  }
+
+  // ---------- امتحان المواد المحمل بها ----------
+  private async carriedRows(subjectIds: string[], approvedOnly = false): Promise<YearCarried[]> {
+    if (approvedOnly && this.noCarried) return []
+    const chunks: string[][] = []
+    for (let i = 0; i < subjectIds.length; i += CARRIED_CHUNK) chunks.push(subjectIds.slice(i, i + CARRIED_CHUNK))
+    try {
+      const parts = await parallel(chunks, 6, (chunk) =>
+        fetchAll<CarriedRow>((a, b) => {
+          const q = this.sb.from('carried_grades').select('*, exam_year:academic_years(label)').in('subject_id', chunk)
+          return (approvedOnly ? q.gt('approved_round', 0) : q).order('subject_id').order('student_id').order('exam_year_id').range(a, b)
+        }),
+      )
+      this.noCarried = false
+      return parts.flat().map(normalizeCarried)
+    } catch (e) {
+      if (e instanceof AppError && e.outdated) this.noCarried = true
+      throw e
+    }
+  }
+
+  async listCarried(subjectIds: string[]): Promise<YearCarried[]> {
+    return this.carriedRows(subjectIds)
+  }
+
+  async saveCarried(k: CarriedKey, values: Partial<CarriedValues>, approve = false): Promise<void> {
+    await this.rpc('save_carried_grade', { p_subject_id: k.subject_id, p_student_id: k.student_id, p_exam_year_id: k.exam_year_id, p_values: values, p_approve: approve })
+  }
+
+  async approveCarried(keys: CarriedKey[]): Promise<number> {
+    return this.rpc<number>('approve_carried_grades', { p_items: keys.map((k) => ({ subject_id: k.subject_id, student_id: k.student_id, exam_year_id: k.exam_year_id })) })
+  }
+
+  async reopenCarried(k: CarriedKey, reason: string): Promise<void> {
+    await this.rpc('reopen_carried_grade', { p_subject_id: k.subject_id, p_student_id: k.student_id, p_exam_year_id: k.exam_year_id, p_reason: reason })
+  }
+
+  async deleteCarried(k: CarriedKey): Promise<void> {
+    await this.rpc('delete_carried_grade', { p_subject_id: k.subject_id, p_student_id: k.student_id, p_exam_year_id: k.exam_year_id })
   }
 
   async saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string> {
@@ -631,9 +729,18 @@ export class SupabaseBackend implements Backend {
     if (f.department_id) q = q.eq('department_id', f.department_id)
     if (f.action_prefix) q = q.like('action', `${f.action_prefix}%`)
     if (f.before_id) q = q.lt('id', f.before_id)
-    const term = f.search?.replace(/[,()%*\\]/g, ' ').trim()
-    if (term) q = q.or(`summary.ilike.*${term}*,user_name.ilike.*${term}*`)
+    const pattern = arabicPattern(f.search ?? '')
+    if (pattern) q = q.or(`summary.imatch."${pattern}",user_name.imatch."${pattern}"`)
     return must(await q) as AuditEntry[]
+  }
+
+  async schemaVersion(): Promise<number> {
+    try {
+      return await this.rpc<number>('schema_version', {})
+    } catch (e) {
+      if (e instanceof AppError && e.outdated) return 0
+      throw e
+    }
   }
 
   async exportSnapshot(): Promise<Record<string, unknown>> {
@@ -672,6 +779,7 @@ const SNAPSHOT_TABLES: [table: string, order: string[], optional?: boolean][] = 
   ['students', ['id']],
   ['subjects', ['id']],
   ['grades', ['subject_id', 'student_id']],
+  ['carried_grades', ['subject_id', 'student_id', 'exam_year_id'], true],
   ['curriculum', ['id']],
   ['legacy_imports', ['id']],
   ['announcements', ['id'], true],
@@ -733,6 +841,22 @@ function courseworkGrade(g: CourseworkRow | Grade): Grade {
     final_override: null,
     updated_at: g.updated_at,
     updated_by: null,
+  }
+}
+
+/** صف امتحان التحميل مع سنته كما يصل من قاعدة البيانات */
+type CarriedRow = Omit<YearCarried, 'exam_year'> & { exam_year: { label: string } | null }
+
+function normalizeCarried(c: CarriedRow): YearCarried {
+  return {
+    ...c,
+    exam_year: c.exam_year?.label ?? '',
+    cw_theory: num(c.cw_theory),
+    cw_practical: num(c.cw_practical),
+    final_practical: num(c.final_practical),
+    final_theory: num(c.final_theory),
+    r2_final_practical: num(c.r2_final_practical),
+    r2_final_theory: num(c.r2_final_theory),
   }
 }
 

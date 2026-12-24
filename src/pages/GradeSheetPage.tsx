@@ -8,6 +8,7 @@ import {
   CloudOff,
   EyeOff,
   FileSpreadsheet,
+  History,
   Info,
   Loader2,
   Lock,
@@ -18,37 +19,51 @@ import {
   Send,
   Undo2,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useParams, useSearchParams } from 'react-router-dom'
-import { classKeyOf, useGrades, useInvalidate, useStudents } from '../app/queries'
+import { registerSaver } from '../app/pendingSaves'
+import { classKeyOf, patchSavedGrades, useGrades, useInvalidate, useStudents } from '../app/queries'
+import { effectiveRow } from '../app/results'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { AttendancePrint } from '../components/grades/AttendancePrint'
 import { CourseworkBadge, CourseworkStaffBar, CourseworkTeacherPanel } from '../components/grades/CourseworkPanel'
 import { CourseworkPrint } from '../components/grades/CourseworkPrint'
 import { GradeGrid } from '../components/grades/GradeGrid'
+import { pasteMessage, type PastePlan, type PasteUndo } from '../components/grades/pasteGrades'
+import { draftKey, studentsText } from '../components/grades/localDrafts'
 import { Round2Grid } from '../components/grades/Round2Grid'
 import { SubjectPrint } from '../components/grades/SubjectPrint'
 import { useGradeEditor } from '../components/grades/useGradeEditor'
 import { Button, Callout, Card, Checkbox, Figures, Kbd, LoadingBlock, PageHeader, ProgressBar, Segmented, Shape, StatusBadge, StatusMark, cx } from '../components/ui'
 import { backend } from '../data'
-import { bandCounts, sheetStats } from '../lib/calc'
+import { bandCounts, finalStats, sheetStats } from '../lib/calc'
+import { markText } from '../lib/carried'
 import { courseworkComplete, courseworkStats } from '../lib/coursework'
 import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, yearLabel } from '../lib/format'
-import { CW_STATUS_LABEL, SHIFT_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
+import { CW_STATUS_LABEL, SHIFT_LABEL, SPECIAL_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { normalizeArabic } from '../lib/parse'
 import { canViewAll, courseworkActions, courseworkEditBlock, gradeEditBlock, gradeEditBlockR2, gradesHiddenFor, isTeacherOnly, workflowActions } from '../lib/perm'
-import type { Round, Subject, SubjectStatus } from '../lib/types'
+import type { GradeRowInput, Round, SpecialCode, Subject, SubjectStatus } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
 
+/**
+ * لكل مادة نسخة مستقلة من الصفحة (key): الانتقال من مادة إلى أخرى للصف نفسه لا يحمل معه
+ * درجات لم تُحفظ أو سبب تعديل أو بحثاً، فلا تُحفظ درجة مادة في مادة أخرى.
+ */
 export function GradeSheetPage() {
+  const { subjectId = '' } = useParams()
+  return <GradeSheet key={subjectId} subjectId={subjectId} />
+}
+
+function GradeSheet({ subjectId }: { subjectId: string }) {
   const printing = usePrinting()
   const [printWhat, setPrintWhat] = useState<'grades' | 'attendance'>('grades')
   // بعد الطباعة يعود Ctrl+P إلى طباعة قائمة الدرجات
   useEffect(() => {
     if (!printing) setPrintWhat('grades')
   }, [printing])
-  const { subjectId } = useParams()
   const s = useSession()
   const toast = useToast()
   const confirm = useConfirm()
@@ -56,7 +71,7 @@ export function GradeSheetPage() {
   const qc = useQueryClient()
   const subjectQ = useQuery({
     queryKey: ['subject', subjectId],
-    queryFn: () => backend.getSubject(subjectId!),
+    queryFn: () => backend.getSubject(subjectId),
     enabled: !!subjectId,
     // عرض فوري من قائمة المواد المحمّلة مسبقاً ريثما تصل نسخة محدثة
     placeholderData: () => {
@@ -87,13 +102,26 @@ export function GradeSheetPage() {
     setSp(next, { replace: true })
   }
 
-  // بعد كل حفظ: تُعلَّم كل نسخ الدرجات المخزنة (هذه المادة، الماستر شيت، النتائج) كقديمة فتُجلب من جديد عند فتحها،
-  // دون إعادة جلب الجدول المفتوح نفسه (المسودات فيه هي الأحدث)
-  const onSaved = useCallback(() => {
-    void invalidate('progress', 'audit')
-    void qc.invalidateQueries({ queryKey: ['grades'], refetchType: 'none' })
-  }, [invalidate, qc])
-  const editor = useGradeEditor({ subject, students: studentsQ.data, grades: gradesQ.data, settings: s.settings, reason, onSaved, courseworkOnly: teacherView })
+  // بعد كل حفظ: تُكتب القيم المحفوظة في كل نسخ الدرجات المخزنة في الذاكرة (هذه المادة، الماستر شيت، النتائج) فلا تظهر
+  // القيم القديمة عند العودة إلى الصفحة، وتُعلَّم كقديمة لتُجلب من الخادم عند فتحها (دون إعادة جلب الجدول المفتوح)
+  const onSaved = useCallback(
+    (rows: GradeRowInput[], at: string) => {
+      patchSavedGrades(qc, subjectId, rows, at)
+      void invalidate('progress', 'audit')
+      void qc.invalidateQueries({ queryKey: ['grades'], refetchType: 'none' })
+    },
+    [invalidate, qc, subjectId],
+  )
+  const editor = useGradeEditor({
+    subject,
+    students: studentsQ.data,
+    grades: gradesQ.data,
+    settings: s.settings,
+    reason,
+    onSaved,
+    courseworkOnly: teacherView,
+    storageKey: draftKey(s.profile.id, subjectId),
+  })
 
   const block = !subject ? 'loading' : round === 1 ? gradeEditBlock(s.profile, subject, s.settings, dept) : gradeEditBlockR2(s.profile, subject, s.settings, dept)
   const cwBlock = !subject ? 'loading' : courseworkEditBlock(s.profile, subject, s.settings, dept)
@@ -103,8 +131,8 @@ export function GradeSheetPage() {
   const finNeedsReason = roundStatus === 'approved' && block == null
   const cwNeedsReason = round === 1 && cwBlock == null && (subject?.cw_status === 'approved' || subject?.status === 'approved')
   const approvedEdit = finNeedsReason || cwNeedsReason
-  // لا يُسمح بالتعديل قبل وصول حالة المادة المحدثة من الخادم
-  const pending = subjectQ.isPlaceholderData
+  // لا يُسمح بالتعديل قبل وصول حالة المادة المحدثة والدرجات المسجلة من الخادم (جدول لم يُحمَّل ليس جدولاً فارغاً)
+  const pending = subjectQ.isPlaceholderData || !gradesQ.data || !studentsQ.data
   const lockCw = round === 2 || cwBlock != null || (cwNeedsReason && !reason) || pending
   const lockFin = teacherView || block != null || (finNeedsReason && !reason) || pending
   const readOnly = round === 2 ? lockFin : lockCw && lockFin
@@ -145,6 +173,14 @@ export function GradeSheetPage() {
   const r2Results = r2Students.map((st) => editor.parsed[st.id].result)
   const r2Missing = r2Results.filter((r) => !r.r2Complete).length
   const r2Passed = r2Results.filter((r) => r.r2Complete && r.finalPassed).length
+  // من حُدّثت درجته في هذه المادة بامتحان تحميل في سنة لاحقة
+  const later = (subject ? (gradesQ.data ?? []) : []).flatMap((g) => {
+    const r = g.carried ? effectiveRow(subject!, g, s.settings).result : null
+    if (!r?.carried) return []
+    const { before, year } = r.carried
+    const name = students.find((st) => st.id === g.student_id)?.full_name ?? ''
+    return [{ id: g.student_id, name, text: `${markText(before.finalTotal, before.finalSpecial)} ← ${markText(r.finalTotal, r.finalSpecial)}، ${yearLabel(year)}` }]
+  })
   const teachers = subject?.teacher_ids.map((id) => displayName(s.profileById(id))).filter(Boolean).join(' + ') ?? ''
 
   // حماية التعديلات غير المحفوظة
@@ -164,18 +200,26 @@ export function GradeSheetPage() {
       if (ok) return blockerRef.current.proceed?.()
       const leave = await confirmRef.current({
         title: 'تغييرات غير محفوظة',
-        message: 'توجد درجات لم تُحفظ (قيم غير صحيحة أو خطأ في الاتصال). هل تريد مغادرة الصفحة وتجاهلها؟',
+        message:
+          editorRef.current.invalidCount > 0
+            ? 'توجد درجات بقيم غير صحيحة (باللون الأحمر) لم تُحفظ. هل تريد مغادرة الصفحة وتجاهلها؟'
+            : 'توجد درجات لم تُحفظ بسبب تعذر الاتصال. إن بقيت في الصفحة ستُعاد المحاولة تلقائياً؛ وإن غادرت الآن فستُهمل. هل تريد المغادرة؟',
         confirmText: 'مغادرة دون حفظ',
         danger: true,
       })
       if (cancelled) return
-      if (leave) blockerRef.current.proceed?.()
-      else blockerRef.current.reset?.()
+      if (leave) {
+        editorRef.current.discard()
+        blockerRef.current.proceed?.()
+      } else blockerRef.current.reset?.()
     })()
     return () => {
       cancelled = true
     }
   }, [blocker.state])
+
+  // تسجيل الخروج يحفظ المعلَّق أولاً (الخروج لا يمر بتنبيه المغادرة)
+  useEffect(() => registerSaver(() => editorRef.current.flush()), [])
 
   useEffect(() => {
     const onUnload = (e: BeforeUnloadEvent) => {
@@ -211,6 +255,8 @@ export function GradeSheetPage() {
   }, [])
 
   if (subjectQ.isLoading || (subject && (studentsQ.isLoading || gradesQ.isLoading))) return <LoadingBlock label="جارٍ تحميل قائمة الدرجات…" />
+  const failed = failedQueries(subjectQ, studentsQ, gradesQ)
+  if (failed.length) return <LoadError queries={failed} title="تعذر تحميل قائمة الدرجات" />
   if (!subject) return <NotFoundPage title="المادة غير موجودة" message="قد تكون المادة محذوفة أو غير مسندة إليك." />
   if (gradesHiddenFor(s.profile, s.settings, dept)) {
     return (
@@ -230,8 +276,22 @@ export function GradeSheetPage() {
 
   const refresh = () => invalidate('subject', 'subjects', 'progress', 'audit', 'grades')
 
+  const onPaste = (plan: PastePlan, undo: PasteUndo) => {
+    const m = pasteMessage(plan)
+    if (m.tone === 'error') toast.error(m.text)
+    else toast[m.tone](m.text, { label: 'تراجع', run: () => undo.forEach(([id, before]) => editor.update(id, before)) })
+  }
+
+  /** يحفظ المعلَّق قبل الإرسال أو الرفع، ويبيّن السبب الحقيقي إن تعذر (قيم غير صحيحة أو اتصال) */
+  const flushBefore = async (what: string) => {
+    if (await editor.flush()) return true
+    const ed = editorRef.current
+    toast.error(ed.invalidCount > 0 ? `صحح الخلايا المظللة باللون الأحمر قبل ${what}` : `توجد درجات لم تُحفظ بعد، ولا يمكن ${what} قبل حفظها. تحقق من الاتصال ثم أعد المحاولة.`)
+    return false
+  }
+
   const doSubmit = async () => {
-    if (!(await editor.flush())) return toast.error('صحح الخلايا المظللة باللون الأحمر قبل الإرسال')
+    if (!(await flushBefore('الإرسال'))) return
     setHighlight(true)
     const missingNow = round === 1 ? incomplete : r2Missing
     const ok = await confirm({
@@ -307,7 +367,7 @@ export function GradeSheetPage() {
 
   // ---------- السعي ----------
   const doSubmitCw = async () => {
-    if (!(await editor.flush())) return toast.error('صحح الخلايا المظللة باللون الأحمر قبل الرفع')
+    if (!(await flushBefore('الرفع'))) return
     setHighlight(true)
     const ok = await confirm({
       title: 'رفع السعي إلى اللجنة الامتحانية',
@@ -386,7 +446,7 @@ export function GradeSheetPage() {
         teachers,
         students,
         rows: editor.parsed,
-        stats,
+        stats: finalStats(results),
       })
       void backend.logEvent('report.export', `تصدير Excel — ${subject.name}`)
     } catch (e) {
@@ -609,6 +669,44 @@ export function GradeSheetPage() {
           </Callout>
         )}
 
+        {editor.recoverable && (
+          <Callout tone="warning" icon={<History className="size-4" />} className="mb-4" title="تعديلات من جلسة سابقة لم تصل إلى الخادم">
+            <div className="flex flex-wrap items-center justify-between gap-3" data-recover-drafts>
+              <span>
+                {editor.recoverable.count > 0 && (
+                  <>
+                    حُفظت على هذا الجهاز تعديلات على درجات {studentsText(editor.recoverable.count)} بتاريخ <span className="tabular-nums">{fmtDateTime(editor.recoverable.at)}</span>.{' '}
+                  </>
+                )}
+                {editor.recoverable.count > 0 && readOnly && 'القائمة مقفلة الآن؛ يمكن استعادتها متى أُتيح تعديلها.'}
+              </span>
+              <span className="flex gap-2">
+                {editor.recoverable.count > 0 && !readOnly && (
+                  <Button size="sm" variant="primary" onClick={editor.restorePrevious}>
+                    استعادتها وحفظها
+                  </Button>
+                )}
+                <Button size="sm" variant="ghost" onClick={editor.forgetPrevious}>
+                  {editor.recoverable.count > 0 ? 'تجاهلها' : 'إخفاء'}
+                </Button>
+              </span>
+            </div>
+            {editor.recoverable.conflicts.length > 0 && (
+              <div className="mt-2" data-recover-conflicts>
+                عدّل مستخدم آخر الخلايا التالية بعد ذلك، فأُبقي على المسجل الآن. راجعها:
+                <ul className="mt-1 list-disc ps-5">
+                  {editor.recoverable.conflicts.slice(0, 8).map((c) => (
+                    <li key={`${c.studentId}-${c.field}`}>
+                      <span className="text-ink">{students.find((st) => st.id === c.studentId)?.full_name}</span> — {FIELD_LABEL[c.field]}: كتبتَ «{valueText(c.mine)}» والمسجل الآن «{valueText(c.current)}»
+                    </li>
+                  ))}
+                  {editor.recoverable.conflicts.length > 8 && <li>و{editor.recoverable.conflicts.length - 8} غيرها</li>}
+                </ul>
+              </div>
+            )}
+          </Callout>
+        )}
+
         <div className="mb-3 flex flex-wrap items-center gap-3">
           <div className="relative w-full sm:w-72">
             <Search className="pointer-events-none absolute inset-y-0 start-3 my-auto size-4 text-faint" />
@@ -619,7 +717,7 @@ export function GradeSheetPage() {
           {!readOnly && (
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted">
               <Info className="size-4 shrink-0 text-faint" />
-              <span>الصق عموداً من Excel مباشرة</span>
+              <span>الصق من Excel: عمود الدرجات بترتيب القائمة، أو الاسم مع الدرجة فتُطابَق بالأسماء</span>
               <span>«غ» غائب، «ح» محروم، «م» مؤجل</span>
               <span className="flex items-center gap-1">
                 الأسهم و<Kbd>Enter</Kbd> للتنقل
@@ -650,7 +748,8 @@ export function GradeSheetPage() {
                 parsed={editor.parsed}
                 readOnly={readOnly}
                 onChange={editor.update}
-                onPasteRows={(n) => toast.info(`تم لصق درجات ${n} طالب`)}
+                roster={r2Students}
+                onPaste={onPaste}
               />
             </div>
           )
@@ -668,9 +767,26 @@ export function GradeSheetPage() {
               highlightMissing={highlight}
               dirtyIds={editor.dirtyIds}
               onChange={editor.update}
-              onPasteRows={(n) => toast.info(`تم لصق درجات ${n} طالب`)}
+              roster={students}
+              onPaste={onPaste}
             />
           </div>
+        )}
+
+        {/* السجل كما اعتُمد في سنته؛ وما حُدّث بعده بامتحان تحميل يُذكر تحته */}
+        {later.length > 0 && (
+          <p className="mt-3 text-meta text-muted" data-carried-later>
+            حُدّثت لاحقاً بامتحان التحميل (والقائمة أعلاه كما اعتُمدت في سنتها):{' '}
+            {later.map((x, i) => (
+              <Fragment key={x.id}>
+                {i > 0 && '، '}
+                <Link to={`/student/${x.id}`} className="font-medium text-ink hover:text-primary-text hover:underline">
+                  {x.name}
+                </Link>{' '}
+                ({x.text})
+              </Fragment>
+            ))}
+          </p>
         )}
 
         {/* الإحصائيات */}
@@ -730,11 +846,24 @@ export function GradeSheetPage() {
         ) : teacherView && cwStats ? (
           <CourseworkPrint subject={subject} students={students} parsed={editor.parsed} stats={cwStats} teachers={teachers} />
         ) : (
-          <SubjectPrint subject={subject} students={students} parsed={editor.parsed} stats={stats} teachers={teachers} />
+          <SubjectPrint subject={subject} students={students} parsed={editor.parsed} stats={finalStats(results)} teachers={teachers} />
         ))}
     </div>
   )
 }
+
+const FIELD_LABEL: Partial<Record<string, string>> = {
+  cw_theory: 'السعي',
+  cw_practical: 'السعي العملي',
+  final_practical: 'العملي النهائي',
+  final_theory: 'الامتحان النهائي',
+  special: 'الحالة الخاصة',
+  note: 'الملاحظة',
+  r2_final_practical: 'العملي النهائي (الدور الثاني)',
+  r2_final_theory: 'الامتحان النهائي (الدور الثاني)',
+  r2_special: 'حالة الدور الثاني',
+}
+const valueText = (v: string) => (v === '' ? 'فارغ' : (SPECIAL_LABEL[v as SpecialCode] ?? v))
 
 /** حالة الحفظ الحية: شكل ولون ونص لكل حالة (الحالات والنصوص كما كانت، وdata-save-state للاختبارات) */
 function SaveIndicator({ editor, readOnly }: { editor: ReturnType<typeof useGradeEditor>; readOnly: boolean }) {
@@ -757,7 +886,7 @@ function SaveIndicator({ editor, readOnly }: { editor: ReturnType<typeof useGrad
       <span data-save-state="error" className={cx(base, 'font-medium text-danger')}>
         <CloudOff className="size-4" /> لم يتم الحفظ: {editor.saveError}
         <button className="font-semibold underline" onClick={() => void editor.save()}>
-          إعادة المحاولة
+          إعادة المحاولة الآن
         </button>
       </span>
     )

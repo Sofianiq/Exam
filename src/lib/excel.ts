@@ -2,7 +2,9 @@
 import type * as ExcelJS from 'exceljs'
 import type { ClassResults } from '../app/results'
 import { componentsOf, type RowResult, type SheetStats } from './calc'
+import { CARRIED_LEGEND } from './carried'
 import { courseworkComponents, courseworkSum, type CourseworkStats } from './coursework'
+import { fmtPct } from './format'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from './labels'
 import type { GradeValues, Settings, Student, Subject } from './types'
 
@@ -12,7 +14,7 @@ const GOLD = 'FFF6EDD8'
 const thin = { style: 'thin' as const, color: { argb: 'FF888888' } }
 const box = { top: thin, left: thin, bottom: thin, right: thin }
 
-async function workbook(): Promise<ExcelJS.Workbook> {
+export async function newWorkbook(): Promise<ExcelJS.Workbook> {
   const mod = await import('exceljs')
   const Excel = (mod as unknown as { default?: typeof ExcelJS }).default ?? (mod as unknown as typeof ExcelJS)
   const wb = new Excel.Workbook()
@@ -212,7 +214,7 @@ function writeSubjectSheet(ws: ExcelJS.Worksheet, e: SubjectExport) {
     ['أعلى درجة', st.max ?? '—'],
     ['أدنى درجة', st.min ?? '—'],
     ['المعدل العام', st.avg ?? '—'],
-    ['نسبة النجاح', st.passRate == null ? '—' : `${(st.passRate * 100).toFixed(1)}%`],
+    ['نسبة النجاح', fmtPct(st.passRate)],
   ]
   for (let i = 0; i < pairs.length; i += 2) {
     infoRow(ws, r++, cols, [pairs[i], pairs[i + 1]].filter(Boolean).map(([k, v]) => [k, String(v)]))
@@ -221,7 +223,7 @@ function writeSubjectSheet(ws: ExcelJS.Worksheet, e: SubjectExport) {
 }
 
 export async function exportSubjectXlsx(e: SubjectExport) {
-  const wb = await workbook()
+  const wb = await newWorkbook()
   const ws = newSheet(wb, safeSheetName(e.subject.name, new Set()))
   writeSubjectSheet(ws, e)
   await downloadWorkbook(wb, `درجات ${e.subject.name} - ${e.deptName} - ${e.yearLabel}.xlsx`)
@@ -240,7 +242,7 @@ export interface CourseworkExport {
 
 /** قائمة السعي في Excel (للتدريسي): درجات السعي ومجموعها فقط */
 export async function exportCourseworkXlsx(e: CourseworkExport) {
-  const wb = await workbook()
+  const wb = await newWorkbook()
   const ws = newSheet(wb, safeSheetName(e.subject.name, new Set()))
   const s = e.subject
   const cw = courseworkComponents(s)
@@ -328,6 +330,7 @@ const MS_FILL = {
   final: 'FFFFFBEA',
   decision: 'FFFFD966',
   carried: 'FFF8CBAD',
+  updated: 'FFC6E0B4',
   fail: 'FFFCE4E1',
   zebra: 'FFFAFAFA',
   sum: 'FFF0EFEA',
@@ -345,8 +348,8 @@ function msHead(c: ExcelJS.Cell, text: string, fill: string, opts: { rotate?: bo
 
 /** الماستر شيت في Excel بترتيب سجل درجات برنامج اللجنة (A3 أفقي بحواف ضيقة، وتتكرر العناوين في كل صفحة) */
 export async function exportMasterXlsx(e: MasterExport) {
-  const { masterCell, masterGroups, masterTotals, groupUnits, totalsCaption } = await import('../app/masterLayout')
-  const wb = await workbook()
+  const { masterCell, masterGroups, masterTotals, groupUnits, TOTALS_CAPTION } = await import('../app/masterLayout')
+  const wb = await newWorkbook()
   const used = new Set<string>()
   const ws = wb.addWorksheet(safeSheetName('الماستر شيت', used), {
     views: [{ rightToLeft: true, state: 'frozen', xSplit: 2, ySplit: 7 }],
@@ -364,7 +367,7 @@ export async function exportMasterXlsx(e: MasterExport) {
   })
   const { subjects, rows, subjectStats } = e.data
   const groups = masterGroups(subjects, rows, e.compact)
-  const caption = totalsCaption(e.settings)
+  const caption = TOTALS_CAPTION
   const first = 3
   const starts: number[] = []
   let c0 = first
@@ -435,7 +438,7 @@ export async function exportMasterXlsx(e: MasterExport) {
   ws.getRow(6).height = e.compact ? 14 : 18
   ws.getRow(7).height = e.compact ? 14 : 78
 
-  const TONE_FILL: Record<string, string> = { r2: MS_FILL.r2, decision: MS_FILL.decision, carried: MS_FILL.carried, fail: MS_FILL.fail }
+  const TONE_FILL: Record<string, string> = { r2: MS_FILL.r2, decision: MS_FILL.decision, carried: MS_FILL.carried, updated: MS_FILL.updated, fail: MS_FILL.fail }
   let r = 8
   rows.forEach((row, i) => {
     const zebra = i % 2 === 1
@@ -462,7 +465,7 @@ export async function exportMasterXlsx(e: MasterExport) {
       })
     })
     const st = row.student
-    const totals = masterTotals(row.summary, e.settings)
+    const totals = masterTotals(row.summary)
     const resultText = st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : row.summary.statusText
     const statusColor = row.summary.status === 'fail' ? 'FFB42318' : row.summary.status === 'carry' ? 'FF8A5200' : st.status === 'active' ? 'FF0B6B3A' : 'FF555555'
     put(after, totals.total, { bold: true, fill: MS_FILL.sum })
@@ -491,21 +494,20 @@ export async function exportMasterXlsx(e: MasterExport) {
   statRow('أدنى درجة', (x) => x.min)
   statRow('عدد الناجحين', (x) => x.pass)
   statRow('عدد الراسبين', (x) => x.fail)
-  statRow('نسبة النجاح', (x) => (x.passRate == null ? '—' : `${(x.passRate * 100).toFixed(1)}%`))
+  statRow('نسبة النجاح', (x) => fmtPct(x.passRate))
 
   // مفتاح القراءة
   r += 1
   const legend: [string, string | null][] = [
     [MS_FILL.decision, 'درجة نهائية معدلة بقرار (درجات القرار) — ق'],
     [MS_FILL.carried, 'مادة محمل بها الطالب'],
+    ...(rows.some((x) => x.before) ? [[MS_FILL.updated, CARRIED_LEGEND] as [string, string]] : []),
     [MS_FILL.r2, 'درجات الدور الثاني'],
     [MS_FILL.fail, 'درجة راسبة'],
     ['', 'غ = غائب · ح = محروم · م = مؤجل' + (e.compact ? ' · د2 = حُسمت في الدور الثاني' : '')],
     [
       '',
-      e.settings.average_mode === 'weighted'
-        ? 'مجموع الدرجات = Σ (الدرجة النهائية × وحدات المادة) — المعدل = مجموع الدرجات ÷ مجموع الوحدات'
-        : 'المعدل = مجموع الدرجات ÷ عدد المواد',
+      'مجموع الدرجات = Σ (الدرجة النهائية × وحدات المادة) — المعدل = مجموع الدرجات ÷ مجموع الوحدات',
     ],
   ]
   for (const [fill, text] of legend) {
@@ -530,7 +532,7 @@ export async function exportMasterXlsx(e: MasterExport) {
 }
 
 export async function exportTableXlsx(opts: { title: string; subtitle?: string; sheet: string; headers: string[]; rows: ExcelJS.CellValue[][]; widths?: number[]; filename: string; settings: Settings }) {
-  const wb = await workbook()
+  const wb = await newWorkbook()
   const ws = newSheet(wb, safeSheetName(opts.sheet, new Set()), opts.headers.length > 7)
   const cols = opts.headers.length
   ws.columns = opts.headers.map((_, i) => ({ width: opts.widths?.[i] ?? 18 }))

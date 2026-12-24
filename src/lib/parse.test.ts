@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeArabic, parseClipboardGrid, parseGradeInput, parseNameList, parsePlanRows, splitDuplicates } from './parse'
+import { arabicPattern, cleanName, normalizeArabic, parseClipboardGrid, parseGender, parseGradeInput, parseNameList, parsePlanRows, parseStudentRows, splitDuplicates } from './parse'
 
 describe('parseNameList', () => {
   it('keeps the pasted order and cleans spaces', () => {
@@ -16,11 +16,59 @@ describe('parseNameList', () => {
   })
 })
 
+describe('parseStudentRows', () => {
+  it('يقرأ الجنس والرقم الجامعي مع الاسم بأي ترتيب للأعمدة', () => {
+    expect(parseStudentRows('ت\tاسم الطالب\tالجنس\tالرقم الجامعي\n1\tأحمد كريم جواد\tذكر\t٢٠٢٥٠٠٠١\n2\tزينب علي\tأنثى\t\n20250003\tنور هادي\tانثى')).toEqual([
+      { name: 'أحمد كريم جواد', gender: 'male', student_no: '20250001' },
+      { name: 'زينب علي', gender: 'female', student_no: null },
+      { name: 'نور هادي', gender: 'female', student_no: '20250003' },
+    ])
+  })
+  it('عمود الأسماء وحده: لا يُستنتج جنس ولا رقم', () => {
+    expect(parseStudentRows('أحمد كريم')).toEqual([{ name: 'أحمد كريم', gender: null, student_no: null }])
+    // التسلسل ليس رقماً جامعياً
+    expect(parseStudentRows('120\tأحمد كريم')[0].student_no).toBeNull()
+  })
+  it('T20: «أنثى» بترميزين مختلفين أنثى في الحالتين', () => {
+    expect(['أنثى'.normalize('NFC'), 'أنثى'.normalize('NFD'), 'انثى', 'أنثي'].map(parseGender)).toEqual(['female', 'female', 'female', 'female'])
+    expect(['ذكر', 'Male', 'علي'].map(parseGender)).toEqual(['male', 'male', null])
+    expect(cleanName('أحمد  علي '.normalize('NFD'))).toBe('أحمد علي'.normalize('NFC'))
+  })
+})
+
+describe('arabicPattern: البحث عن الأسماء', () => {
+  const find = (q: string, name: string) => new RegExp(arabicPattern(q), 'i').test(name)
+  it('يجد الاسم مهما كُتبت الهمزة والتاء المربوطة والألف المقصورة والمسافات', () => {
+    for (const [q, name] of [
+      ['احمد', 'أحمد كريم'],
+      ['أحمد', 'علي احمد'],
+      ['ابراهيم', 'إبراهيم حسن'],
+      ['فاطمه', 'فاطمة علي'],
+      ['مصطفي', 'مصطفى جاسم'],
+      ['عبدالله', 'كرار عبد الله'],
+      ['عبد الله', 'عبدالله كرار'],
+      ['علي حسن', 'علي  حسن كاظم'],
+      ['احمد', 'أحمد كريم'.normalize('NFD')],
+      ['Ali', 'ali hassan'],
+    ])
+      expect(find(q, name), `${q} ← ${name}`).toBe(true)
+  })
+  it('لا يخلط بين أسماء مختلفة، ولا يتأثر برموز خاصة في الطلب', () => {
+    expect(find('احمد', 'محمد علي')).toBe(false)
+    expect(find('علي', 'عباس')).toBe(false)
+    expect(find('علي (كاظم)', 'علي كاظم')).toBe(true)
+    expect(arabicPattern(' .*+()[]"\\ ')).toBe('')
+  })
+})
+
 describe('splitDuplicates', () => {
   it('detects duplicates despite hamza/taa marbuta differences', () => {
-    const r = splitDuplicates(['أحمد علي', 'فاطمة حسن', 'فاطمه حسن', 'زيد'], ['احمد علي'])
-    expect(r.fresh).toEqual(['فاطمة حسن', 'زيد'])
-    expect(r.dup).toEqual(['أحمد علي', 'فاطمه حسن'])
+    const r = splitDuplicates(
+      ['أحمد علي', 'فاطمة حسن', 'فاطمه حسن', 'زيد'].map((name) => ({ name })),
+      ['احمد علي'],
+    )
+    expect(r.fresh.map((x) => x.name)).toEqual(['فاطمة حسن', 'زيد'])
+    expect(r.dup.map((x) => x.name)).toEqual(['أحمد علي', 'فاطمه حسن'])
   })
   it('normalizes Arabic', () => {
     expect(normalizeArabic('إسراء  مُحسّن')).toBe('اسراء محسن')
@@ -30,13 +78,18 @@ describe('splitDuplicates', () => {
 describe('parseGradeInput', () => {
   it('parses numbers including Arabic-Indic digits and decimal comma', () => {
     expect(parseGradeInput('17', 25)).toEqual({ kind: 'number', value: 17 })
-    expect(parseGradeInput('١٧٫٥', 25)).toEqual({ kind: 'number', value: 17.5 })
-    expect(parseGradeInput('12,25', 25)).toEqual({ kind: 'number', value: 12.25 })
+    expect(parseGradeInput('١٧٫٤', 25)).toEqual({ kind: 'number', value: 17 })
+    expect(parseGradeInput('12,75', 25)).toEqual({ kind: 'number', value: 13 })
   })
-  it('rejects values above the maximum, non-numbers and >2 decimals', () => {
+  it('T31: الدرجة تُجبر لأقرب عدد صحيح عند الإدخال، ولا تتجاوز الحد', () => {
+    const v = (t: string, max = 40) => parseGradeInput(t, max)
+    expect(['19.5', '19.4', '0.5', '39.99', '19.49'].map((t) => (v(t) as { value: number }).value)).toEqual([20, 19, 1, 40, 19])
+    expect(v('40.2').kind).toBe('error')
+    expect(v('22.5', 22.5)).toEqual({ kind: 'number', value: 22 })
+  })
+  it('rejects values above the maximum and non-numbers', () => {
     expect(parseGradeInput('26', 25).kind).toBe('error')
     expect(parseGradeInput('abc', 25).kind).toBe('error')
-    expect(parseGradeInput('1.234', 25).kind).toBe('error')
     expect(parseGradeInput('-3', 25).kind).toBe('error')
   })
   it('recognizes special codes', () => {

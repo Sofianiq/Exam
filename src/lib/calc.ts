@@ -1,4 +1,4 @@
-import type { GradeBand, GradeComponent, GradeValues, R2Component, Rounding, Settings, SpecialCode, Subject } from './types'
+import type { GradeBand, GradeComponent, GradeValues, R2Component, Settings, SpecialCode, Subject, Term } from './types'
 
 export type Scheme = Pick<Subject, 'coursework_max' | 'cw_practical_max' | 'practical_max' | 'final_max'> & Partial<Pick<Subject, 'final_min' | 'r2_deduction'>>
 
@@ -46,16 +46,20 @@ export function schemeForPlan(c: { practical_hours: number; ministerial?: boolea
 
 export const finalMaxOf = (coursework: number, practical: number) => round2(100 - coursework - practical)
 
-export function round2(x: number): number {
-  return Math.round((x + Number.EPSILON) * 100) / 100
+/**
+ * التقريب المعتاد (ROUND_HALF_UP) لعدد منازل: النصف يُقرَّب للأعلى دائماً (CLAUDE.md القسم 6).
+ * القيمة مثل 64.225 تُخزَّن ثنائياً 64.22499…، فيُزال فرق التمثيل أولاً (14 رقماً معنوياً) ثم تُقرَّب.
+ */
+export function roundHalfUp(x: number, digits: number): number {
+  const f = 10 ** digits
+  const v = Number((Math.abs(x) * f).toPrecision(14))
+  return (Math.sign(x) * Math.round(v)) / f
 }
 
-export function applyRounding(x: number, mode: Rounding): number {
-  const v = round2(x)
-  if (mode === 'round') return Math.round(v)
-  if (mode === 'ceil') return Math.ceil(v)
-  return v
-}
+export const round2 = (x: number): number => roundHalfUp(x, 2)
+
+/** جبر الكسور: كل درجة عدد صحيح، ونصف الدرجة فأكثر تُجبر إلى الأعلى (49.5 ← 50، 49.4 ← 49). CLAUDE.md القسم 2 البند 2 */
+export const roundGrade = (x: number): number => roundHalfUp(round2(x), 0)
 
 export function gradeLabel(total: number | null, scale: GradeBand[]): string | null {
   if (total == null) return null
@@ -109,9 +113,11 @@ export interface RowResult {
   r2Raw: number | null
   /** الدرجة النهائية مثبتة يدوياً (تسوية) */
   overridden: boolean
+  /** كان الطالب محملاً بالمادة وحُدّثت درجته بامتحان لاحق: سنة الامتحان، والنتيجة قبل التحديث (CLAUDE.md القسم 3-أ) */
+  carried?: { year: string; before: RowResult }
 }
 
-export type CalcSettings = Pick<Settings, 'pass_mark' | 'rounding' | 'grade_scale'> & Partial<Pick<Settings, 'second_round_cap' | 'second_round_deduction'>>
+export type CalcSettings = Pick<Settings, 'pass_mark' | 'grade_scale'> & Partial<Pick<Settings, 'second_round_cap' | 'second_round_deduction'>>
 
 export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined, settings: CalcSettings): RowResult {
   const comps = componentsOf(subject)
@@ -132,7 +138,7 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
   const dec2 = v?.r2_decision ?? 0
   let total: number | null = null
   if (special == null && missing.length === 0 && coursework != null && finalSum != null) {
-    total = applyRounding(coursework + finalSum + dec1, settings.rounding)
+    total = roundGrade(coursework + finalSum + dec1)
   }
   // المادة التقويمية (الوزارية): يُشترط بلوغ الحد الأدنى في الامتحان النهائي إضافة إلى درجة النجاح
   const minOk = (fin: number | null) => subject.final_min == null || (fin ?? 0) >= subject.final_min
@@ -153,15 +159,15 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
     const postponed = special === 'postponed'
     const cap = postponed ? 100 : (settings.second_round_cap ?? 100)
     const deduction = postponed ? 0 : (subject.r2_deduction ?? settings.second_round_deduction ?? 0)
-    r2Raw = applyRounding(coursework + r2FinalSum + dec2, settings.rounding)
+    r2Raw = roundGrade(coursework + r2FinalSum + dec2)
     // يُخصم من الناجح في الدور الثاني فقط، على ألا تقل درجته عن درجة النجاح
     const passes = r2Raw >= settings.pass_mark && minOk(r2FinalSum)
-    const afterDeduction = passes && deduction > 0 ? Math.max(settings.pass_mark, round2(r2Raw - deduction)) : r2Raw
+    const afterDeduction = passes && deduction > 0 ? Math.max(settings.pass_mark, roundGrade(r2Raw - deduction)) : r2Raw
     r2Total = Math.min(afterDeduction, cap)
   }
   const r2Complete = r2Special != null || r2Total != null
   const useR2 = needsR2 && r2Complete
-  const override = v?.final_override ?? null
+  const override = v?.final_override == null ? null : roundGrade(v.final_override)
   const finalTotal = override != null ? override : useR2 ? r2Total : total
   const finalSpecial = override != null ? null : useR2 ? r2Special : special
   const r2BelowMin = r2Raw != null && r2Raw >= settings.pass_mark && !minOk(r2FinalSum)
@@ -226,6 +232,10 @@ export function sheetStats(results: RowResult[]): SheetStats {
   }
 }
 
+/** إحصاء الدرجات النهائية (بعد الدور الثاني والتسوية): يطابق عمود «الدرجة النهائية» في السجل المطبوع */
+export const finalStats = (results: RowResult[]): SheetStats =>
+  sheetStats(results.map((r) => ({ ...r, total: r.finalTotal, passed: r.finalPassed, special: r.finalSpecial })))
+
 /** ترتيب تنافسي (1، 2، 2، 4) تنازلياً — القيم الفارغة بلا ترتيب */
 export function rankDescending(values: (number | null)[]): (number | null)[] {
   return values.map((v) => (v == null ? null : values.filter((o) => o != null && o > v).length + 1))
@@ -245,7 +255,7 @@ export interface StudentSummary {
   sum: number | null
   /** مجموع الدرجات الموزون: Σ(الدرجة النهائية × وحدات المادة)؛ المعدل الموزون = هذا المجموع ÷ الوحدات */
   weightedSum: number | null
-  /** المعدل: Σ(درجة × وحدات) ÷ Σ الوحدات، أو متوسط بسيط حسب الإعدادات */
+  /** المعدل: Σ(درجة × وحدات) ÷ Σ الوحدات */
   average: number | null
   averageLabel: string | null
   units: number
@@ -258,35 +268,45 @@ export interface StudentSummary {
   pendingR2: string[]
   /** المواد المجتازة بدرجات القرار */
   byDecision: string[]
+  /** مواد كان محملاً بها واجتازها في امتحان لاحق */
+  cleared: string[]
   missing: number
   status: ResultStatus
   statusText: string
 }
 
-type SummarySettings = Pick<Settings, 'pass_mark' | 'average_mode' | 'grade_scale'> & Partial<Pick<Settings, 'max_failed_subjects'>>
+/** الفصل الذي لا مواد له في النتيجة السنوية (null = الفصلان موجودان، أو لا يُعرف فصل المواد) */
+export function lackingTerm(subjects: { term?: Term }[]): Term | null {
+  const terms = new Set(subjects.map((x) => x.term).filter((t): t is Term => t != null))
+  return terms.size !== 1 ? null : terms.has(1) ? 2 : 1
+}
+
+type SummarySettings = Pick<Settings, 'pass_mark' | 'grade_scale'> & Partial<Pick<Settings, 'max_failed_subjects'>>
 
 /**
  * المصدر الوحيد لحالة الطالب (CLAUDE.md القسم 3): تُحسب من الدرجات النهائية للمواد بعد الدور الثاني.
  * للنتيجة السنوية تُمرَّر مواد الفصلين معاً، ونتيجة الفصل الواحد وصفية بالعتبات نفسها (القسم 4).
+ * - النتيجة السنوية تتطلب مواد الفصلين؛ ومواد فصل واحد فقط ← لا تُحتسب (الحالة T16)
  * - درجة غير مُدخلة ← «النتيجة غير مكتملة» (لا تُعامل صفراً)
  * - لا مادة غير مجتازة ← ناجح (من الدور الأول، أو من الدور الثاني إن دخله في أي مادة)
  * - مادة أو أكثر ما زالت بانتظار دورها الثاني ← «مكمل» مهما كان عدد المواد (ليست نتيجة نهائية)،
  *   إلا إذا ثبت الرسوب بعد الدور الثاني في 3 مواد فأكثر فالنتيجة «راسب» لأنها لا تتغير
- * - بعد الدور الثاني: 1 أو 2 مادة غير مجتازة ← ناجح ومحمل (المراحل 1–3 فقط)، و3 فأكثر ← راسب
+ * - بعد الدور الثاني: 1 أو 2 مادة غير مجتازة ← ناجح بالتحميل (المراحل 1–3 فقط)، و3 فأكثر ← راسب
  * - المرحلة الرابعة: لا تحميل؛ أي مادة غير مجتازة بعد الدور الثاني ← «undecided» بانتظار قرار اللجنة
  */
 export function summarizeStudent(
-  subjects: { name: string; units: number | null }[],
+  subjects: { name: string; units: number | null; term?: Term }[],
   results: RowResult[],
   settings: SummarySettings,
-  _scope: 'term' | 'annual' = 'term',
+  scope: 'term' | 'annual' = 'term',
   /** مرحلة الطالب؛ بدونها لا يُطبَّق منع التحميل في المرحلة الرابعة */
   stage?: number | null,
 ): StudentSummary {
   const maxCarry = settings.max_failed_subjects ?? 2
+  const lacking = scope === 'annual' ? lackingTerm(subjects) : null
   const nums: { v: number; u: number }[] = []
   results.forEach((r, i) => {
-    if (r.finalTotal != null) nums.push({ v: r.finalTotal, u: subjects[i]?.units && subjects[i].units! > 0 ? subjects[i].units! : 1 })
+    if (r.finalTotal != null && !lacking) nums.push({ v: r.finalTotal, u: subjects[i]?.units && subjects[i].units! > 0 ? subjects[i].units! : 1 })
   })
   const sum = nums.length ? round2(nums.reduce((a, n) => a + n.v, 0)) : null
   const weightedSum = nums.length ? round2(nums.reduce((a, n) => a + n.v * n.u, 0)) : null
@@ -294,33 +314,36 @@ export function summarizeStudent(
   let units = 0
   if (nums.length) {
     units = nums.reduce((a, n) => a + n.u, 0)
-    average =
-      settings.average_mode === 'weighted'
-        ? round2(nums.reduce((a, n) => a + n.v * n.u, 0) / units)
-        : round2(nums.reduce((a, n) => a + n.v, 0) / nums.length)
+    // المعدل السنوي = Σ(الدرجة × الوحدات) ÷ Σ الوحدات لمواد الفصلين معاً، بمنزلتين ودون جبر (CLAUDE.md القسم 6)
+    average = round2(nums.reduce((a, n) => a + n.v * n.u, 0) / units)
   }
   const name = (i: number) => subjects[i]?.name ?? ''
   const r1Failed = results.flatMap((r, i) => (r.complete && r.needsR2 ? [name(i)] : []))
   const finalFailed = results.flatMap((r, i) => (r.complete && r.finalPassed === false ? [name(i)] : []))
-  const pendingR2 = results.flatMap((r, i) => (r.complete && r.needsR2 && !r.r2Complete && !r.overridden ? [name(i)] : []))
+  // من ينتظر الدور الثاني لامتحان التحميل يبقى «ناجحاً بالتحميل» لا «مكملاً»
+  const pendingR2 = results.flatMap((r, i) => (r.complete && r.needsR2 && !r.r2Complete && !r.overridden && !r.carried ? [name(i)] : []))
   const byDecision = results.flatMap((r, i) => (r.byDecision ? [name(i)] : []))
   const missing = results.filter((r) => !r.complete && !r.overridden).length
   const passedCount = results.filter((r) => r.finalPassed === true).length
   const any = results.some((r) => r.complete || r.overridden)
   const passText = (fallback: string) => (byDecision.length ? 'ناجح بقرار' : fallback)
   // الرسوب الثابت: مواد غير مجتازة ولا تنتظر دوراً ثانياً (حُسم دورها الثاني أو لا دور ثانياً لها)
-  const settledFailed = finalFailed.length - results.filter((r) => r.complete && r.finalPassed === false && r.needsR2 && !r.r2Complete && !r.overridden).length
+  const settledFailed = finalFailed.length - results.filter((r) => r.complete && r.finalPassed === false && r.needsR2 && !r.r2Complete && !r.overridden && !r.carried).length
+  const cleared = results.flatMap((r, i) => (r.carried && r.finalPassed === true ? [name(i)] : []))
   const noCarry = stage != null && stage > LAST_CARRY_STAGE
 
   let status: ResultStatus = 'none'
   let statusText = ''
   if (!any) status = 'none'
-  else if (missing > 0) {
+  else if (lacking) {
+    status = 'incomplete'
+    statusText = `النتيجة السنوية غير محتسبة: لا مواد مسجلة ل${lacking === 1 ? 'لفصل الأول' : 'لفصل الثاني'}`
+  } else if (missing > 0) {
     status = 'incomplete'
     statusText = `النتيجة غير مكتملة (${missing} ${missing === 1 ? 'مادة' : 'مواد'})`
   } else if (finalFailed.length === 0) {
-    status = r1Failed.length === 0 ? 'pass' : 'pass_r2'
-    statusText = passText(r1Failed.length === 0 ? 'ناجح' : 'ناجح (الدور الثاني)')
+    status = r1Failed.length === 0 && cleared.length === 0 ? 'pass' : 'pass_r2'
+    statusText = cleared.length ? `ناجح (كان محملاً بـ: ${cleared.join('، ')})` : passText(r1Failed.length === 0 ? 'ناجح' : 'ناجح (الدور الثاني)')
   } else if (pendingR2.length > 0 && (noCarry || settledFailed <= maxCarry)) {
     status = 'carry'
     statusText = `مكمل في: ${finalFailed.join('، ')}`
@@ -345,6 +368,7 @@ export function summarizeStudent(
     finalFailed,
     pendingR2,
     byDecision,
+    cleared,
     missing,
     status,
     statusText,

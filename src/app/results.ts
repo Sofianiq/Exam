@@ -1,7 +1,10 @@
 import { useMemo } from 'react'
-import { RANKED_STATUSES, computeRow, gradeLabel, lowestLabel, rankDescending, sheetStats, summarizeStudent, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
+import { RANKED_STATUSES, computeRow, finalStats, gradeLabel, lowestLabel, rankDescending, summarizeStudent, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
+import { approvedCarried, carriedResult, officialGrade } from '../lib/carried'
 import type { ClassKey, Grade, Settings, Student, Subject, Term, VerifiedResult, VerifiedSubject } from '../lib/types'
-import { useGrades, useStudents, useSubjects } from './queries'
+import { failedQueries, useGrades, useStudents, useSubjects } from './queries'
+
+export { officialGrade } from '../lib/carried'
 
 /** التقدير العام يُذكر للنتيجة الناجحة فقط؛ غير المكتملة والمكمل والراسب لا تقدير عاماً لها */
 export const overallGrade = (s: Pick<StudentSummary, 'status' | 'averageLabel'> | null | undefined) =>
@@ -13,8 +16,13 @@ export interface StudentResultRow {
   results: RowResult[]
   grades: (Grade | undefined)[]
   summary: StudentSummary
+  /** النتيجة عند نهاية السنة، إن حُدّثت بعدها درجة مادة محمل بها */
+  before?: StudentSummary
   rank: number | null
 }
+
+/** نتيجة الطالب عند نهاية السنة: أساس التسلسل والأعداد، وتبقى كما هي بعد امتحان تحميل لاحق */
+export const atYearEnd = (r: Pick<StudentResultRow, 'summary' | 'before'>): StudentSummary => r.before ?? r.summary
 
 export interface ClassResults {
   subjects: Subject[]
@@ -22,30 +30,58 @@ export interface ClassResults {
   subjectStats: SheetStats[]
 }
 
+/**
+ * لم تُرصد للطالب أي درجة في المادة: كل ما سُجل له فارغ أو صفر، ونتيجتها النهائية صفر أو غياب.
+ * (المحروم له سببه، ومن له سعي حضر الفصل: كلاهما ليس غائباً عن المادة كلها)
+ */
+export function noMarks(r: RowResult, g: Grade | undefined): boolean {
+  if (!g || !(r.complete || r.overridden)) return false
+  const marks = [g.cw_theory, g.cw_practical, g.final_practical, g.final_theory, g.r2_final_practical, g.r2_final_theory, g.decision, g.r2_decision]
+  return marks.every((v) => !v) && (r.finalTotal === 0 || r.finalSpecial === 'absent')
+}
+
+/**
+ * النتيجة السارية للمادة: امتحان التحميل المعتمد يحل محل درجةٍ لم يجتزها الطالب، وتبقى النتيجة السابقة في result.carried.
+ * (CLAUDE.md القسم 3-أ البند 2)
+ */
+export function effectiveRow(subject: Subject, grade: Grade | undefined, settings: Settings): { grade: Grade | undefined; result: RowResult } {
+  const before = computeRow(subject, grade, settings)
+  const c = grade?.carried
+  if (!grade || !c || c.approved_round === 0 || before.finalPassed !== false) return { grade, result: before }
+  const values = approvedCarried(c)
+  return { grade: { ...grade, ...values }, result: { ...carriedResult(subject, values, settings), carried: { year: c.exam_year, before } } }
+}
+
 const sortSubjects = (a: Subject, b: Subject) => a.term - b.term || a.sort - b.sort || a.name.localeCompare(b.name, 'ar')
 
 /** يبني نتائج صف كامل لمجموعة مواد (فصل أو سنة) — دالة نقية قابلة للاختبار */
-export function buildClassResults(subjects: Subject[], students: Student[], grades: Grade[], settings: Settings): ClassResults {
+export function buildClassResults(subjects: Subject[], students: Student[], grades: Grade[], settings: Settings, wanted?: 'term' | 'annual'): ClassResults {
   const subs = [...subjects].sort(sortSubjects)
   const gmap = new Map<string, Grade>()
   for (const g of grades) gmap.set(`${g.subject_id}|${g.student_id}`, g)
-  const meta = subs.map((x) => ({ name: x.name, units: x.units }))
-  // مواد الفصلين معاً = نتيجة سنوية (يجوز فيها التحميل)
-  const scope = new Set(subs.map((x) => x.term)).size > 1 ? 'annual' : 'term'
+  const meta = subs.map((x) => ({ name: x.name, units: x.units, term: x.term }))
+  // النتيجة السنوية = مواد الفصلين معاً. يحددها المستدعي، وإلا تُستنتج من وجود مواد الفصلين
+  const scope = wanted ?? (new Set(subs.map((x) => x.term)).size > 1 ? 'annual' : 'term')
   const rows: StudentResultRow[] = students.map((st) => {
-    const gs = subs.map((sub) => gmap.get(`${sub.id}|${st.id}`))
-    const results = subs.map((sub, i) => computeRow(sub, gs[i], settings))
-    return { student: st, grades: gs, results, summary: summarizeStudent(meta, results, settings, scope, st.stage), rank: null }
+    const effective = subs.map((sub) => effectiveRow(sub, gmap.get(`${sub.id}|${st.id}`), settings))
+    const results = effective.map((x) => x.result)
+    const summarize = (list: RowResult[]) => summarizeStudent(meta, list, settings, scope, st.stage)
+    return {
+      student: st,
+      grades: effective.map((x) => x.grade),
+      results,
+      summary: summarize(results),
+      before: results.some((r) => r.carried) ? summarize(results.map((r) => r.carried?.before ?? r)) : undefined,
+      rank: null,
+    }
   })
   const active = rows.filter((r) => r.student.status === 'active')
-  // التسلسل للناجحين فقط (ناجح، ناجح بعد الدور الثاني، ناجح بالتحميل) كما في النظام السابق
-  const ranks = rankDescending(active.map((r) => (RANKED_STATUSES.includes(r.summary.status) ? r.summary.average : null)))
+  // التسلسل للناجحين فقط (ناجح، ناجح بعد الدور الثاني، ناجح بالتحميل) كما في النظام السابق، وبنتيجة نهاية السنة:
+  // امتحان تحميل لاحق لا يغيّر ترتيب بقية الطلبة
+  const ranks = rankDescending(active.map((r) => atYearEnd(r)).map((x) => (RANKED_STATUSES.includes(x.status) ? x.average : null)))
   active.forEach((r, i) => (r.rank = ranks[i]))
-  const subjectStats = subs.map((_, j) =>
-    sheetStats(
-      active.map((r) => ({ ...r.results[j], total: r.results[j].finalTotal, passed: r.results[j].finalPassed })),
-    ),
-  )
+  // إحصاء المادة كذلك: لا تغيّره امتحانات التحميل اللاحقة (CLAUDE.md القسم 3-أ البند 4)
+  const subjectStats = subs.map((_, j) => finalStats(active.map((r) => r.results[j].carried?.before ?? r.results[j])))
   return { subjects: subs, rows, subjectStats }
 }
 
@@ -58,12 +94,14 @@ export function useClassResults(classKey: ClassKey, term: Term | 0, settings: Se
   const subjects = useMemo(() => (term ? all.filter((x) => x.term === term) : all), [all, term])
   const gradesQ = useGrades(all.map((x) => x.id))
   const data = useMemo(
-    () => buildClassResults(subjects, studentsQ.data ?? [], gradesQ.data ?? [], settings),
-    [subjects, studentsQ.data, gradesQ.data, settings],
+    () => buildClassResults(subjects, studentsQ.data ?? [], gradesQ.data ?? [], settings, term === 0 ? 'annual' : 'term'),
+    [subjects, studentsQ.data, gradesQ.data, settings, term],
   )
   return {
     ...data,
     loading: subjectsQ.isLoading || studentsQ.isLoading || (subjects.length > 0 && gradesQ.isLoading),
+    /** استعلامات تعذر تحميلها: لا تُعرض نتائج ناقصة كأنها كاملة */
+    failed: failedQueries(subjectsQ, studentsQ, gradesQ),
     grades: gradesQ.data ?? [],
   }
 }
@@ -85,26 +123,15 @@ export interface StudentReport {
   annual: StudentSummary
 }
 
-/**
- * الدرجات الرسمية فقط (كما تظهر في صفحة التحقق العامة): درجات الدور الأول بعد اعتماد القائمة،
- * ودرجات الدور الثاني بعد اعتماد قائمته
- */
-export function officialGrade(subject: Subject, grade: Grade | undefined): Grade | undefined {
-  if (!grade || subject.status !== 'approved') return undefined
-  if (subject.r2_status === 'approved') return grade
-  return { ...grade, r2_final_practical: null, r2_final_theory: null, r2_special: null }
-}
-
 /** تقرير طالب واحد: كل فصل على حدة + النتيجة السنوية. official = المعتمد فقط (للنتيجة الرسمية المطبوعة) */
 export function buildStudentReport(subjects: Subject[], grades: Grade[], studentId: string, settings: Settings, official = false): StudentReport {
   const gmap = new Map(grades.filter((g) => g.student_id === studentId).map((g) => [g.subject_id, g]))
   const items: ReportItem[] = [...subjects].sort(sortSubjects).map((subject) => {
-    const grade = official ? officialGrade(subject, gmap.get(subject.id)) : gmap.get(subject.id)
-    return { subject, grade, result: computeRow(subject, grade, settings) }
+    return { subject, ...effectiveRow(subject, official ? officialGrade(subject, gmap.get(subject.id)) : gmap.get(subject.id), settings) }
   })
   const summarize = (list: ReportItem[], scope: 'term' | 'annual') =>
     summarizeStudent(
-      list.map((x) => ({ name: x.subject.name, units: x.subject.units })),
+      list.map((x) => ({ name: x.subject.name, units: x.subject.units, term: x.subject.term })),
       list.map((x) => x.result),
       settings,
       scope,
@@ -119,8 +146,15 @@ export function buildStudentReport(subjects: Subject[], grades: Grade[], student
   return { sections, annual: summarize(items, 'annual') }
 }
 
-/** يحوّل نتيجة مادة معتمدة (من صفحة التحقق) إلى صيغة RowResult ليُحسب التقدير والحالة بنفس قواعد النظام */
+/** نتيجة مادة في صفحة التحقق: امتحان التحميل المعتمد يحل محل نتيجةٍ لم يجتزها الطالب (كما في effectiveRow) */
 export function rowFromVerified(x: VerifiedSubject, settings: VerifiedResult['settings']): RowResult {
+  const before = verifiedRow(x, settings)
+  if (!x.carried || before.finalPassed !== false) return before
+  return { ...verifiedRow({ ...x, ...x.carried, override: null, by_decision: false, r2_by_decision: false }, settings), carried: { year: x.carried.year, before } }
+}
+
+/** يحوّل نتيجة مادة معتمدة (من صفحة التحقق) إلى صيغة RowResult ليُحسب التقدير والحالة بنفس قواعد النظام */
+function verifiedRow(x: VerifiedSubject, settings: VerifiedResult['settings']): RowResult {
   const pass = settings.pass_mark
   const labelOf = (t: number | null, ok: boolean | null) =>
     t == null ? null : ok === false && t >= pass ? lowestLabel(settings.grade_scale) : gradeLabel(t, settings.grade_scale)
@@ -174,7 +208,7 @@ export function buildVerifiedReport(v: VerifiedResult): { sections: VerifiedSect
   const items = v.subjects.map((subject) => ({ subject, result: rowFromVerified(subject, v.settings) }))
   const summarize = (list: typeof items, scope: 'term' | 'annual') =>
     summarizeStudent(
-      list.map((x) => ({ name: x.subject.name, units: x.subject.units })),
+      list.map((x) => ({ name: x.subject.name, units: x.subject.units, term: x.subject.term })),
       list.map((x) => x.result),
       v.settings,
       scope,

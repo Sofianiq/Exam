@@ -3,6 +3,7 @@ import { Search, UserRound } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useSession } from '../app/session'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Card, EmptyState, LoadingBlock, PageHeader } from '../components/ui'
 import { backend } from '../data'
 import { yearLabel } from '../lib/format'
@@ -39,6 +40,8 @@ export function StudentsSearchPage() {
           <EmptyState icon={<Search className="size-5" />} title="ابدأ بكتابة اسم الطالب" />
         ) : resultsQ.isLoading ? (
           <LoadingBlock />
+        ) : failedQueries(resultsQ).length ? (
+          <LoadError queries={failedQueries(resultsQ)} title="تعذر البحث" />
         ) : list.length === 0 ? (
           <EmptyState icon={<UserRound className="size-5" />} title="لا توجد نتائج">
             تأكد من السنة الدراسية المختارة في الأعلى.

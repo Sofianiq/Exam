@@ -43,7 +43,7 @@ describe('round 2 follow-up', () => {
   })
 
   it('lists the round-2 attendance roster of a subject in class order', () => {
-    const settings = { pass_mark: 50, rounding: 'round', grade_scale: [{ min: 50, label: 'مقبول' }, { min: 0, label: 'ضعيف' }] } as unknown as Settings
+    const settings = { pass_mark: 50, grade_scale: [{ min: 50, label: 'مقبول' }, { min: 0, label: 'ضعيف' }] } as unknown as Settings
     const sub = subject('s1', { coursework_max: 40, cw_practical_max: 0, practical_max: 0, final_max: 60, final_min: null })
     const st = (id: string, seq: number, extra: Partial<Student> = {}): Student =>
       ({ id, seq, full_name: `طالب ${id}`, status: 'active', year_id: 'y', department_id: 'd1', stage: 1, shift: 'morning', ...extra }) as Student

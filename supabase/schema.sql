@@ -368,6 +368,35 @@ do $$ begin
   end if;
 end $$;
 
+-- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
+-- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
+create or replace function public.schema_version() returns int
+language sql immutable set search_path = '' as $$ select 13 $$;
+
+-- الإصدار 13: امتحان المواد المحمل بها. الطالب «ناجح بالتحميل» يؤدي المادة في سنة لاحقة بسعي وامتحان جديدين (دور أول ثم ثانٍ)،
+-- والدرجة المعتمدة تحل محل القديمة في سجله، والقديمة تبقى في public.grades كما هي. وكل درجة عدد صحيح (49.5 ← 50، 49.4 ← 49).
+create table if not exists public.carried_grades (
+  subject_id          uuid not null references public.subjects (id) on delete cascade,
+  student_id          uuid not null references public.students (id) on delete cascade,
+  exam_year_id        uuid not null references public.academic_years (id) on delete cascade,
+  cw_theory           numeric(5,2),
+  cw_practical        numeric(5,2),
+  final_practical     numeric(5,2),
+  final_theory        numeric(5,2),
+  special             text check (special in ('absent','postponed','banned')),
+  r2_final_practical  numeric(5,2),
+  r2_final_theory     numeric(5,2),
+  r2_special          text check (r2_special in ('absent','postponed','banned')),
+  note                text check (note is null or char_length(note) <= 500),
+  approved_round      smallint not null default 0 check (approved_round in (0,1,2)), -- 0 غير معتمد، 1 الدور الأول، 2 الدور الثاني
+  updated_at          timestamptz not null default now(),
+  updated_by_name     text,
+  approved_at         timestamptz,
+  approved_by_name    text,
+  primary key (subject_id, student_id, exam_year_id)
+);
+create index if not exists carried_grades_student_idx on public.carried_grades (student_id);
+
 create table if not exists public.audit_log (
   id             bigint generated always as identity primary key,
   at             timestamptz not null default now(),
@@ -591,10 +620,8 @@ $$;
 
 create or replace function public.apply_rounding(p numeric) returns numeric
 language sql stable set search_path = '' as $$
-  select case (select rounding from public.settings where id = 1)
-           when 'round' then round(p)
-           when 'ceil'  then ceil(p)
-           else p end
+  -- قاعدة ثابتة لا إعداد: نصف درجة فأكثر تُجبر إلى الأعلى وما دونها يُهمل (CLAUDE.md القسم 2 البند 2)
+  select round(p)
 $$;
 
 -- المجموع النهائي (null إذا كانت الدرجة ناقصة أو للطالب حالة خاصة)
@@ -645,7 +672,7 @@ language sql stable set search_path = '' as $$
     else least(
       case when x.ded > 0 and x.raw >= x.pass_mark
                 and (s.final_min is null or coalesce(g.r2_final_practical,0) + coalesce(g.r2_final_theory,0) >= s.final_min)
-           then greatest(x.pass_mark, x.raw - x.ded)
+           then greatest(x.pass_mark, round(x.raw - x.ded))
            else x.raw end,
       x.cap)
   end
@@ -832,6 +859,14 @@ begin
   v_cw_theory_max := s.coursework_max - s.cw_practical_max;
   if v_cw_theory_max = 0 then new.cw_theory := null; end if;
 
+  -- كل درجة عدد صحيح: يُجبر ما تغيّر في هذه العملية وحده (فلا تتبدّل درجة قديمة لأن غيرها عُدّل)
+  if tg_op = 'INSERT' or new.cw_theory is distinct from old.cw_theory then new.cw_theory := round(new.cw_theory); end if;
+  if tg_op = 'INSERT' or new.cw_practical is distinct from old.cw_practical then new.cw_practical := round(new.cw_practical); end if;
+  if tg_op = 'INSERT' or new.final_practical is distinct from old.final_practical then new.final_practical := round(new.final_practical); end if;
+  if tg_op = 'INSERT' or new.final_theory is distinct from old.final_theory then new.final_theory := round(new.final_theory); end if;
+  if tg_op = 'INSERT' or new.r2_final_practical is distinct from old.r2_final_practical then new.r2_final_practical := round(new.r2_final_practical); end if;
+  if tg_op = 'INSERT' or new.r2_final_theory is distinct from old.r2_final_theory then new.r2_final_theory := round(new.r2_final_theory); end if;
+
   if new.cw_theory < 0 or new.cw_theory > v_cw_theory_max then
     raise exception 'درجة السعي (النظري) يجب أن تكون بين 0 و %', v_cw_theory_max using errcode = '22023';
   end if;
@@ -979,8 +1014,8 @@ begin
     raise exception 'لا يمكن نقل مادة تحتوي على درجات إلى صف آخر' using errcode = '42501';
   end if;
 
-  if (new.coursework_max, new.cw_practical_max, new.practical_max, new.final_min)
-       is distinct from (old.coursework_max, old.cw_practical_max, old.practical_max, old.final_min) then
+  if (new.coursework_max, new.cw_practical_max, new.practical_max, new.final_min, new.r2_deduction)
+       is distinct from (old.coursework_max, old.cw_practical_max, old.practical_max, old.final_min, old.r2_deduction) then
     if (old.status in ('submitted','approved') or old.cw_status in ('submitted','approved')) and not public.is_super() then
       raise exception 'لا يمكن تعديل توزيع الدرجات لقائمة مرسلة أو معتمدة' using errcode = '42501';
     end if;
@@ -990,7 +1025,14 @@ begin
       or g.cw_practical > new.cw_practical_max
       or (new.practical_max = 0 and g.final_practical is not null)
       or g.final_practical > new.practical_max
-      or g.final_theory > 100 - new.coursework_max - new.practical_max)) then
+      or g.final_theory > 100 - new.coursework_max - new.practical_max
+      or (new.practical_max = 0 and g.r2_final_practical is not null)
+      or g.r2_final_practical > new.practical_max
+      or g.r2_final_theory > 100 - new.coursework_max - new.practical_max))
+       or exists (select 1 from public.carried_grades c where c.subject_id = old.id and (
+         c.cw_theory > new.coursework_max - new.cw_practical_max or c.cw_practical > new.cw_practical_max
+      or greatest(c.final_practical, c.r2_final_practical) > new.practical_max
+      or greatest(c.final_theory, c.r2_final_theory) > 100 - new.coursework_max - new.practical_max)) then
       raise exception 'توزيع الدرجات الجديد لا يتوافق مع درجات مُدخلة مسبقاً. عدّل الدرجات أولاً.' using errcode = '22023';
     end if;
   end if;
@@ -1048,7 +1090,7 @@ create or replace function public.students_guard() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   if tg_op = 'INSERT' then
-    new.full_name := regexp_replace(trim(new.full_name), '\s+', ' ', 'g');
+    new.full_name := regexp_replace(trim(normalize(new.full_name, NFC)), '\s+', ' ', 'g');
     new.verify_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 16)); -- لا يُختار يدوياً
     if not public.legacy_mode() then new.legacy_import_id := null; end if;
     new.result_withheld := false; new.withheld_reason := null; new.withheld_at := null; new.withheld_by_name := null;
@@ -1066,7 +1108,7 @@ begin
     end if;
   end if;
   if tg_op = 'DELETE' then return old; end if;
-  new.full_name := regexp_replace(trim(new.full_name), '\s+', ' ', 'g');
+  new.full_name := regexp_replace(trim(normalize(new.full_name, NFC)), '\s+', ' ', 'g');
   new.verify_code := old.verify_code; -- رمز التحقق من النتيجة ثابت لا يُعدَّل
   if not public.legacy_mode() then new.legacy_import_id := old.legacy_import_id; end if;
   -- حجب النتيجة لا يتغير إلا عبر set_result_withheld
@@ -1086,8 +1128,9 @@ language plpgsql security definer set search_path = '' as $$
 begin
   if tg_op = 'INSERT' then return null; end if; -- الإضافة الجماعية تُسجَّل في add_students
   if public.legacy_mode() then return null; end if; -- يُسجَّل الترحيل مرة واحدة
-  if tg_op = 'UPDATE' and (new.full_name, new.status, new.notes, new.year_id, new.department_id, new.stage, new.shift)
-                          is not distinct from (old.full_name, old.status, old.notes, old.year_id, old.department_id, old.stage, old.shift) then
+  if coalesce(current_setting('app.student_details', true), '') = 'on' then return null; end if; -- يُسجَّل مرة واحدة في set_student_details
+  if tg_op = 'UPDATE' and (new.full_name, new.status, new.notes, new.gender, new.student_no, new.year_id, new.department_id, new.stage, new.shift)
+                          is not distinct from (old.full_name, old.status, old.notes, old.gender, old.student_no, old.year_id, old.department_id, old.stage, old.shift) then
     return null; -- تغيير الترتيب فقط
   end if;
   perform public.write_audit(
@@ -1253,7 +1296,7 @@ begin
   select coalesce(max(seq), 0) into v_seq from public.students
    where year_id = p_year_id and department_id = p_department_id and stage = p_stage and shift = p_shift;
   foreach v_name in array p_names loop
-    v_name := regexp_replace(trim(v_name), '\s+', ' ', 'g');
+    v_name := regexp_replace(trim(normalize(v_name, NFC)), '\s+', ' ', 'g');
     continue when v_name = '';
     if exists (select 1 from public.students where year_id = p_year_id and department_id = p_department_id
                and stage = p_stage and shift = p_shift and full_name = v_name) then
@@ -1271,6 +1314,46 @@ begin
       jsonb_build_object('year_id', p_year_id, 'stage', p_stage, 'shift', p_shift, 'count', v_added));
   end if;
   return jsonb_build_object('added', v_added, 'skipped', to_jsonb(v_skipped));
+end $$;
+
+-- إكمال الجنس والرقم الجامعي لمجموعة طلبة: [{"id": …, "gender": "male"|"female"|null, "student_no": …}]
+-- الحقل غير المرسل يبقى كما هو. يعيد عدد من تغيّرت بياناتهم، ويُسجَّل سجل واحد بالقيم قبل التعديل وبعده.
+create or replace function public.set_student_details(p_rows jsonb)
+returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_n int;
+  v_changes jsonb;
+  v_department uuid;
+begin
+  if exists (select 1 from jsonb_array_elements(p_rows) e
+             left join public.students s on s.id = (e ->> 'id')::uuid
+             where s.id is null or not public.can_manage_department(s.department_id)) then
+    raise exception 'ليست لديك صلاحية تعديل بيانات بعض هؤلاء الطلبة' using errcode = '42501';
+  end if;
+  perform set_config('app.student_details', 'on', true);
+  with wanted as (
+    select s.id, s.full_name, s.department_id, s.gender as old_gender, s.student_no as old_no,
+           case when x.e ? 'gender' then x.e ->> 'gender' else s.gender end as gender,
+           case when x.e ? 'student_no' then nullif(trim(x.e ->> 'student_no'), '') else s.student_no end as student_no
+    from (select distinct on (e ->> 'id') e from jsonb_array_elements(p_rows) with ordinality as a(e, i) order by e ->> 'id', i desc) x
+    join public.students s on s.id = (x.e ->> 'id')::uuid
+  ), changed as (
+    select * from wanted w where (w.gender, w.student_no) is distinct from (w.old_gender, w.old_no)
+  ), done as (
+    update public.students s set gender = c.gender, student_no = c.student_no from changed c where s.id = c.id returning s.id
+  )
+  select count(*), (array_agg(c.department_id))[1],
+         jsonb_agg(jsonb_build_object('name', c.full_name, 'old', jsonb_build_object('gender', c.old_gender, 'student_no', c.old_no),
+                                      'new', jsonb_build_object('gender', c.gender, 'student_no', c.student_no)) order by c.full_name)
+    into v_n, v_department, v_changes
+  from done d join changed c on c.id = d.id;
+  perform set_config('app.student_details', '', true);
+  if v_n > 0 then
+    perform public.write_audit('student.details', 'class', null, v_department,
+      'إكمال الجنس والرقم الجامعي لـ ' || v_n || ' طالب', jsonb_build_object('changes', v_changes));
+  end if;
+  return v_n;
 end $$;
 
 -- 6.3 إعادة ترتيب الطلبة يدوياً
@@ -1537,13 +1620,15 @@ begin
         select s.department_id, s.stage, s.shift, s.term,
                count(*)::int as subjects,
                count(*) filter (where s.status = 'approved')::int as approved,
-               greatest(max(g.at), max(s.reviewed_at), max(s.r2_reviewed_at)) as changed_at,
+               greatest(max(g.at), max(s.reviewed_at), max(s.r2_reviewed_at), max(k.at)) as changed_at,
                count(*) filter (where s.coursework_max > 0)::int as cw_subjects,
                count(*) filter (where s.coursework_max > 0 and s.cw_status = 'approved')::int as cw_approved,
                greatest(max(g.cw_at), max(s.cw_reviewed_at)) as cw_changed_at
         from public.subjects s
         left join lateral (select max(g.updated_at) as at, max(g.cw_updated_at) as cw_at
                            from public.grades g where g.subject_id = s.id) g on true
+        -- اعتماد امتحان تحميل يغيّر نتيجة منشورة
+        left join lateral (select max(c.approved_at) as at from public.carried_grades c where c.subject_id = s.id) k on true
         where s.year_id = p_year_id and (v_all or s.department_id = v_dept)
         group by s.department_id, s.stage, s.shift, s.term) x), '[]'::jsonb),
     'withheld', coalesce((
@@ -2526,6 +2611,227 @@ begin
       'role', p_role, 'department_id', v_dept, 'active', p_active)));
 end $$;
 
+-- 6.5 امتحان المواد المحمل بها ----------------------------------------------------------------
+
+-- هل اجتاز الطالب المادة في سنتها بعد الدور الثاني؟ (null = لم تُحسم بعد)
+create or replace function public.grade_final_passed(s public.subjects, g public.grades) returns boolean
+language sql stable set search_path = '' as $$
+  select case
+    when g.subject_id is null or s.status <> 'approved' then null
+    when g.final_override is not null then round(g.final_override) >= (select pass_mark from public.settings where id = 1)
+    when g.special is null and public.grade_total(s, g) is null then null
+    when g.special is null and public.grade_passed(s, g) then true
+    when s.r2_status <> 'approved' then null
+    when g.r2_special is not null then false
+    else public.grade_r2_passed(s, g)
+  end
+$$;
+
+-- درجات التحميل بصيغة سجل درجات، ومادتها بخصم الدور الثاني العام: فتُحسب بدوال الاحتساب نفسها
+create or replace function public.carried_as_grade(c public.carried_grades) returns public.grades
+language sql immutable set search_path = '' as $$ select jsonb_populate_record(null::public.grades, to_jsonb(c)) $$;
+create or replace function public.carried_subject(s public.subjects) returns public.subjects
+language sql immutable set search_path = '' as $$ select jsonb_populate_record(s, '{"r2_deduction": null}'::jsonb) $$;
+
+create or replace function public.carried_block_reason(p_subject_id uuid, p_approve boolean default false) returns text
+language plpgsql stable security definer set search_path = '' as $$
+declare s public.subjects;
+begin
+  select * into s from public.subjects where id = p_subject_id;
+  if not found then return 'المادة غير موجودة'; end if;
+  if public.can_view_all() then return null; end if;
+  if public.my_role() is distinct from 'head' or public.my_department() is distinct from s.department_id then
+    return 'ليست لديك صلاحية على درجات مواد التحميل لهذا القسم';
+  end if;
+  if p_approve then return 'اعتماد درجات مواد التحميل وإلغاؤه من صلاحية اللجنة الامتحانية'; end if;
+  if not coalesce((select entry_open from public.settings where id = 1), true) then return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'; end if;
+  if not coalesce((select entry_open from public.departments where id = s.department_id), true) then return 'إدخال الدرجات مغلق لهذا القسم'; end if;
+  return null;
+end $$;
+
+-- حفظ درجة تحميل (الحقول غير المرسلة تبقى كما هي)، واعتمادها إن طُلب: الدور الأول أولاً، ثم الثاني لمن لم يجتز
+create or replace function public.save_carried_grade(
+  p_subject_id uuid, p_student_id uuid, p_exam_year_id uuid, p_values jsonb, p_approve boolean default false
+) returns public.carried_grades
+language plpgsql security definer set search_path = '' as $$
+declare
+  s public.subjects;
+  st public.students;
+  g public.grades;
+  old public.carried_grades;
+  c public.carried_grades;
+  cg public.grades;
+  v_reason text := public.carried_block_reason(p_subject_id, p_approve);
+  v_exam_year text;
+  v_subject_year text;
+  v_max numeric;
+  v_name text;
+  v_r1_done boolean;
+  v_r1_passed boolean;
+  v_has_r2 boolean;
+  v_failed int;
+  v_settled boolean;
+  v_terms int;
+  v_me text := (select full_name from public.profiles where id = auth.uid());
+  v_fields constant text[] := array['cw_theory','cw_practical','final_practical','final_theory','special','r2_final_practical','r2_final_theory','r2_special','note'];
+begin
+  if v_reason is not null then raise exception '%', v_reason using errcode = '42501'; end if;
+  select * into s from public.subjects where id = p_subject_id;
+  select * into st from public.students where id = p_student_id;
+  if st.id is null or (st.year_id, st.department_id, st.stage, st.shift) is distinct from (s.year_id, s.department_id, s.stage, s.shift) then
+    raise exception 'الطالب لا ينتمي إلى صف هذه المادة' using errcode = '22023';
+  end if;
+  if s.stage > 3 then raise exception 'لا تحميل في المرحلة الرابعة' using errcode = '22023'; end if;
+  select label into v_exam_year from public.academic_years where id = p_exam_year_id;
+  select label into v_subject_year from public.academic_years where id = s.year_id;
+  if v_exam_year is null or v_exam_year <= v_subject_year then
+    raise exception 'امتحان المادة المحمل بها يكون في سنة دراسية لاحقة لسنة التحميل (%)', v_subject_year using errcode = '22023';
+  end if;
+  select * into g from public.grades where subject_id = s.id and student_id = st.id;
+  if public.grade_final_passed(s, g) is distinct from false then
+    raise exception 'الطالب مجتاز لمادة «%» أو لم تُعتمد نتيجتها بعد الدور الثاني، فلا امتحان تحميل له فيها', s.name using errcode = '22023';
+  end if;
+  -- «ناجح بالتحميل» في نتيجة سنته: مواد الفصلين كلها محسومة ومعتمدة، وغير المجتاز منها ضمن حد التحميل (والراسب يعيد سنته)
+  select count(*) filter (where x.p is false), coalesce(bool_and(x.p is not null), false), count(distinct x.term) into v_failed, v_settled, v_terms
+  from (select s2.term, public.grade_final_passed(s2, g2) as p
+        from public.subjects s2 left join public.grades g2 on g2.subject_id = s2.id and g2.student_id = st.id
+        where s2.year_id = s.year_id and s2.department_id = s.department_id and s2.stage = s.stage and s2.shift = s.shift) x;
+  if st.status <> 'active' or not v_settled or v_terms < 2
+     or v_failed > coalesce((select max_failed_subjects from public.settings where id = 1), 2) then
+    raise exception '% ليس «ناجحاً بالتحميل» في نتيجة سنته المعتمدة، فلا امتحان تحميل له', st.full_name using errcode = '22023';
+  end if;
+  s := public.carried_subject(s);
+
+  -- إدخالان للامتحان نفسه في اللحظة نفسها يتتابعان، فلا يمحو أحدهما ما كتبه الآخر
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(s.id::text || st.id::text || p_exam_year_id::text, 0));
+  select * into old from public.carried_grades
+   where subject_id = s.id and student_id = st.id and exam_year_id = p_exam_year_id for update;
+  if old.approved_round = 2 then
+    raise exception 'درجة % معتمدة. ألغِ الاعتماد قبل تعديلها', st.full_name using errcode = '42501';
+  end if;
+  c := jsonb_populate_record(old, coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(coalesce(p_values, '{}')) e where e.key = any (v_fields)), '{}'));
+  c.subject_id := s.id; c.student_id := st.id; c.exam_year_id := p_exam_year_id;
+  c.note := nullif(trim(coalesce(c.note, '')), '');
+  c.approved_round := coalesce(old.approved_round, 0);
+
+  -- كل درجة عدد صحيح، والمكونات غير المستخدمة في المادة تُهمل، والحالة الخاصة بلا درجة امتحان
+  c.cw_theory := case when s.coursework_max - s.cw_practical_max > 0 then round(c.cw_theory) end;
+  c.cw_practical := case when s.cw_practical_max > 0 then round(c.cw_practical) end;
+  c.final_practical := case when s.practical_max > 0 and c.special is null then round(c.final_practical) end;
+  c.final_theory := case when s.final_max > 0 and c.special is null then round(c.final_theory) end;
+  c.r2_final_practical := case when s.practical_max > 0 and c.r2_special is null then round(c.r2_final_practical) end;
+  c.r2_final_theory := case when s.final_max > 0 and c.r2_special is null then round(c.r2_final_theory) end;
+  select x.label, x.max into v_name, v_max from (values
+      ('السعي (النظري)', c.cw_theory, s.coursework_max - s.cw_practical_max), ('السعي (العملي)', c.cw_practical, s.cw_practical_max),
+      ('العملي النهائي', c.final_practical, s.practical_max), ('الامتحان النهائي', c.final_theory, s.final_max),
+      ('العملي النهائي (الدور الثاني)', c.r2_final_practical, s.practical_max), ('الامتحان النهائي (الدور الثاني)', c.r2_final_theory, s.final_max)
+    ) as x(label, v, max) where x.v < 0 or x.v > x.max limit 1;
+  if found then raise exception 'درجة % يجب أن تكون بين 0 و %', v_name, trim_scale(v_max) using errcode = '22023'; end if;
+
+  if c.approved_round = 1 and (c.cw_theory, c.cw_practical, c.final_practical, c.final_theory, c.special)
+                              is distinct from (old.cw_theory, old.cw_practical, old.final_practical, old.final_theory, old.special) then
+    raise exception 'درجات الدور الأول معتمدة. ألغِ الاعتماد قبل تعديلها' using errcode = '42501';
+  end if;
+  cg := public.carried_as_grade(c);
+  v_r1_done := (c.special is not null or public.grade_total(s, cg) is not null)
+               and not (s.coursework_max - s.cw_practical_max > 0 and c.cw_theory is null and c.special is null);
+  v_r1_passed := c.special is null and coalesce(public.grade_passed(s, cg), false);
+  v_has_r2 := (c.r2_final_practical, c.r2_final_theory, c.r2_special) is distinct from (null::numeric, null::numeric, null::text);
+  if v_has_r2 and c.approved_round = 0 then
+    raise exception 'اعتمد درجة الدور الأول قبل إدخال درجة الدور الثاني' using errcode = '22023';
+  end if;
+  if v_has_r2 and v_r1_passed then
+    raise exception 'الطالب مجتاز في الدور الأول ولا يحتاج إلى دور ثانٍ' using errcode = '22023';
+  end if;
+
+  if p_approve then
+    if c.approved_round = 0 then
+      if not v_r1_done then raise exception 'أكمل درجات % قبل اعتمادها', st.full_name using errcode = '22023'; end if;
+      c.approved_round := 1;
+    elsif v_r1_passed then
+      raise exception 'درجة % معتمدة مسبقاً', st.full_name using errcode = '22023';
+    else
+      if not v_has_r2 or (c.r2_special is null and public.grade_r2_total(s, cg) is null) then
+        raise exception 'أكمل درجات الدور الثاني لـ % قبل اعتمادها', st.full_name using errcode = '22023';
+      end if;
+      c.approved_round := 2;
+    end if;
+    c.approved_at := now();
+    c.approved_by_name := v_me;
+  elsif c.approved_round = 0 and (c.cw_theory, c.cw_practical, c.final_practical, c.final_theory, c.special, c.note)
+                                 is not distinct from (null::numeric, null::numeric, null::numeric, null::numeric, null::text, null::text) then
+    raise exception 'أدخل درجة أو حالة واحدة على الأقل' using errcode = '22023';
+  end if;
+  c.updated_at := now();
+  c.updated_by_name := v_me;
+
+  insert into public.carried_grades values (c.*)
+  on conflict (subject_id, student_id, exam_year_id) do update set
+    cw_theory = excluded.cw_theory, cw_practical = excluded.cw_practical, final_practical = excluded.final_practical, final_theory = excluded.final_theory,
+    special = excluded.special, r2_final_practical = excluded.r2_final_practical, r2_final_theory = excluded.r2_final_theory, r2_special = excluded.r2_special,
+    note = excluded.note, approved_round = excluded.approved_round, updated_at = excluded.updated_at, updated_by_name = excluded.updated_by_name,
+    approved_at = excluded.approved_at, approved_by_name = excluded.approved_by_name;
+  perform public.write_audit(case when p_approve then 'carried.approve' else 'carried.save' end, 'carried', s.id::text, s.department_id,
+    s.name || ' — ' || st.full_name || case when p_approve then ' — اعتماد ' || case c.approved_round when 1 then 'الدور الأول' else 'الدور الثاني' end else '' end,
+    jsonb_build_object('subject_id', s.id, 'student_id', st.id, 'exam_year', v_exam_year,
+      'old', case when old.subject_id is not null then to_jsonb(old) - 'subject_id' - 'student_id' - 'exam_year_id' - 'updated_at' - 'updated_by_name' - 'approved_at' - 'approved_by_name' end,
+      'new', to_jsonb(c) - 'subject_id' - 'student_id' - 'exam_year_id' - 'updated_at' - 'updated_by_name' - 'approved_at' - 'approved_by_name'));
+  return c;
+end $$;
+
+-- اعتماد مجموعة دفعة واحدة: [{"subject_id": …, "student_id": …, "exam_year_id": …}]. يفشل كله إن كان أحدها ناقصاً
+create or replace function public.approve_carried_grades(p_items jsonb) returns int
+language plpgsql security definer set search_path = '' as $$
+declare r record; v_n int := 0;
+begin
+  for r in select distinct * from jsonb_to_recordset(p_items) as x(subject_id uuid, student_id uuid, exam_year_id uuid) order by 1, 2, 3 loop
+    perform public.save_carried_grade(r.subject_id, r.student_id, r.exam_year_id, '{}', true);
+    v_n := v_n + 1;
+  end loop;
+  return v_n;
+end $$;
+
+-- إلغاء آخر اعتماد (الثاني ثم الأول) مع ذكر السبب. إلغاء اعتماد الدور الأول يمحو درجات دورٍ ثانٍ لم تُعتمد
+create or replace function public.reopen_carried_grade(p_subject_id uuid, p_student_id uuid, p_exam_year_id uuid, p_reason text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  c public.carried_grades;
+  v_block text := public.carried_block_reason(p_subject_id, true);
+  v_reason text := nullif(trim(coalesce(p_reason, '')), '');
+begin
+  if v_block is not null then raise exception '%', v_block using errcode = '42501'; end if;
+  if v_reason is null then raise exception 'اكتب سبب إلغاء الاعتماد' using errcode = '22023'; end if;
+  select * into c from public.carried_grades where subject_id = p_subject_id and student_id = p_student_id and exam_year_id = p_exam_year_id for update;
+  if coalesce(c.approved_round, 0) = 0 then raise exception 'لا يوجد اعتماد لإلغائه' using errcode = '22023'; end if;
+  update public.carried_grades set
+    approved_round = c.approved_round - 1,
+    r2_final_practical = case when c.approved_round = 2 then c.r2_final_practical end,
+    r2_final_theory = case when c.approved_round = 2 then c.r2_final_theory end,
+    r2_special = case when c.approved_round = 2 then c.r2_special end,
+    updated_at = now(), updated_by_name = (select full_name from public.profiles where id = auth.uid())
+  where subject_id = p_subject_id and student_id = p_student_id and exam_year_id = p_exam_year_id;
+  perform public.write_audit('carried.reopen', 'carried', p_subject_id::text, (select department_id from public.subjects where id = p_subject_id),
+    (select s.name from public.subjects s where s.id = p_subject_id) || ' — ' || (select st.full_name from public.students st where st.id = p_student_id),
+    jsonb_build_object('student_id', p_student_id, 'reason', v_reason, 'old', jsonb_build_object('approved_round', c.approved_round), 'new', jsonb_build_object('approved_round', c.approved_round - 1)));
+end $$;
+
+-- حذف إدخال لم يُعتمد
+create or replace function public.delete_carried_grade(p_subject_id uuid, p_student_id uuid, p_exam_year_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  c public.carried_grades;
+  v_block text := public.carried_block_reason(p_subject_id);
+begin
+  if v_block is not null then raise exception '%', v_block using errcode = '42501'; end if;
+  select * into c from public.carried_grades where subject_id = p_subject_id and student_id = p_student_id and exam_year_id = p_exam_year_id for update;
+  if not found then return; end if;
+  if c.approved_round > 0 then raise exception 'لا تُحذف درجة معتمدة. ألغِ الاعتماد أولاً' using errcode = '42501'; end if;
+  delete from public.carried_grades where subject_id = p_subject_id and student_id = p_student_id and exam_year_id = p_exam_year_id;
+  perform public.write_audit('carried.delete', 'carried', p_subject_id::text, (select department_id from public.subjects where id = p_subject_id),
+    (select s.name from public.subjects s where s.id = p_subject_id) || ' — ' || (select st.full_name from public.students st where st.id = p_student_id),
+    jsonb_build_object('student_id', p_student_id, 'old', to_jsonb(c) - 'subject_id' - 'student_id' - 'exam_year_id'));
+end $$;
+
 -- التحقق العام من نتيجة طالب برمز QR المطبوع على النتيجة (متاح دون تسجيل دخول).
 -- يُعيد نتائج المواد المعتمدة فقط، ولا يكشف أي درجة لم تعتمدها اللجنة الامتحانية.
 create or replace function public.verify_result(p_code text) returns jsonb
@@ -2562,10 +2868,24 @@ begin
                'r2_passed', case when s.status = 'approved' and s.r2_status = 'approved' then public.grade_r2_passed(s, g) end,
                'override', case when s.status = 'approved' then g.final_override end,
                'by_decision', s.status = 'approved' and coalesce(g.decision, 0) > 0,
-               'r2_by_decision', s.status = 'approved' and s.r2_status = 'approved' and coalesce(g.r2_decision, 0) > 0
+               'r2_by_decision', s.status = 'approved' and s.r2_status = 'approved' and coalesce(g.r2_decision, 0) > 0,
+               -- امتحان التحميل المعتمد (آخر سنة): يحل محل الدرجة أعلاه، وتبقى هي معروضة كدرجة سابقة
+               'carried', case when c.subject_id is not null and public.grade_final_passed(s, g) = false then jsonb_build_object(
+                 'year', c.exam_year, 'special', c.special,
+                 'total', public.grade_total(cs, c.cg), 'passed', public.grade_passed(cs, c.cg),
+                 'r2_approved', c.approved_round = 2,
+                 'r2_special', case when c.approved_round = 2 then c.r2_special end,
+                 'r2_total', case when c.approved_round = 2 then public.grade_r2_total(cs, c.cg) end,
+                 'r2_passed', case when c.approved_round = 2 then public.grade_r2_passed(cs, c.cg) end) end
              ) order by s.term, s.sort, s.name)
       from public.subjects s
+      cross join lateral public.carried_subject(s) cs
       left join public.grades g on g.subject_id = s.id and g.student_id = v_st.id
+      left join lateral (
+        select x.subject_id, x.special, x.r2_special, x.approved_round, y.label as exam_year, public.carried_as_grade(x) as cg
+        from public.carried_grades x join public.academic_years y on y.id = x.exam_year_id
+        where x.subject_id = s.id and x.student_id = v_st.id and x.approved_round > 0
+        order by y.label desc limit 1) c on true
       where s.year_id = v_st.year_id and s.department_id = v_st.department_id
         and s.stage = v_st.stage and s.shift = v_st.shift
         and not v_st.result_withheld), '[]'::jsonb) -- النتيجة المحجوبة لا تُعرض موادها
@@ -2603,6 +2923,17 @@ begin
     jsonb_build_object('old', v_p.extra_department_ids, 'new', v_new));
 end $$;
 
+-- إنهاء جلسات حساب بعد تغيير كلمة مروره (تُستثنى الجلسة p_keep): من كان داخلاً بكلمة المرور القديمة يخرج عند تجديد جلسته.
+-- أي منع من Supabase على جدول الجلسات لا يُفشل تغيير كلمة المرور نفسه.
+create or replace function public.end_sessions(p_user_id uuid, p_keep uuid default null)
+returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from auth.sessions where user_id = p_user_id and id is distinct from p_keep;
+exception when others then
+  raise warning 'تعذر إنهاء الجلسات السابقة: %', sqlerrm;
+end $$;
+
 create or replace function public.reset_password(p_user_id uuid, p_password text)
 returns void
 language plpgsql security definer set search_path = '' as $$
@@ -2619,6 +2950,8 @@ begin
   update auth.users set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf', 10)), updated_at = now()
   where id = p_user_id;
   update public.profiles set must_change_password = true where id = p_user_id;
+  -- من يعيد تعيين كلمة مرور حسابه نفسه يبقى داخلاً
+  if p_user_id is distinct from auth.uid() then perform public.end_sessions(p_user_id); end if;
   perform public.write_audit('user.reset_password', 'profile', p_user_id::text, v_p.department_id,
     'إعادة تعيين كلمة مرور: ' || v_p.full_name, null);
 end $$;
@@ -2645,6 +2978,9 @@ end $$;
 create or replace function public.change_my_password(p_current text, p_new text)
 returns void
 language plpgsql security definer set search_path = '' as $$
+declare
+  -- الجلسة الحالية كما في رمز الدخول (تبقى، وتنتهي بقية جلسات الحساب)
+  v_session text := nullif(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'session_id', '');
 begin
   if auth.uid() is null then raise exception 'غير مسجل الدخول' using errcode = '42501'; end if;
   if length(coalesce(p_new, '')) < 6 then
@@ -2657,6 +2993,7 @@ begin
   update auth.users set encrypted_password = extensions.crypt(p_new, extensions.gen_salt('bf', 10)), updated_at = now()
   where id = auth.uid();
   update public.profiles set must_change_password = false where id = auth.uid();
+  if v_session is not null then perform public.end_sessions(auth.uid(), v_session::uuid); end if;
   perform public.write_audit('user.change_password', 'profile', auth.uid()::text, public.my_department(),
     'تغيير كلمة المرور الشخصية', null);
 end $$;
@@ -2695,7 +3032,7 @@ select s.id as subject_id, s.year_id, s.department_id, s.stage, s.shift, s.term,
        s.cw_status,
        coalesce(c.n_cw_complete, 0)::int as n_cw_complete
 from public.subjects s
-cross join (select pass_mark, rounding from public.settings where id = 1) cfg
+cross join (select pass_mark from public.settings where id = 1) cfg
 left join lateral (
   select count(*) as n_students,
          count(*) filter (where x.special is not null or x.total is not null) as n_complete,
@@ -2729,7 +3066,7 @@ left join lateral (
               or (s.cw_practical_max > 0 and g.cw_practical is null)
               or (s.practical_max > 0 and g.final_practical is null)
               or (s.final_max > 0 and g.final_theory is null) then null
-            else (select case cfg.rounding when 'round' then round(v) when 'ceil' then ceil(v) else v end
+            else (select round(v)
                   from (select coalesce(g.cw_theory, 0) + coalesce(g.cw_practical, 0) + coalesce(g.final_practical, 0)
                              + coalesce(g.final_theory, 0) + coalesce(g.decision, 0) as v) q)
           end as total) t
@@ -2761,6 +3098,7 @@ alter table public.portal_attempts     enable row level security;
 alter table public.portal_publications enable row level security;
 alter table public.portal_snapshots    enable row level security;
 alter table public.grade_appeals       enable row level security;
+alter table public.carried_grades      enable row level security;
 drop policy if exists appeals_read on public.grade_appeals;
 create policy appeals_read on public.grade_appeals for select to authenticated using (
   (select public.can_view_all())
@@ -2858,6 +3196,13 @@ drop policy if exists curriculum_write on public.curriculum;
 create policy curriculum_write on public.curriculum for all to authenticated
   using (public.can_manage_department(department_id)) with check (public.can_manage_department(department_id));
 
+-- درجات مواد التحميل: الإدارة واللجنة، ومقرر القسم لقسمه (الكتابة عبر الدوال فقط)
+drop policy if exists carried_read on public.carried_grades;
+create policy carried_read on public.carried_grades for select to authenticated using (
+  (select public.can_view_all()) or ((select public.my_role()) = 'head' and exists (
+    select 1 from public.subjects s where s.id = subject_id and s.department_id = (select public.my_department())))
+);
+
 drop policy if exists audit_read on public.audit_log;
 create policy audit_read on public.audit_log for select to authenticated using (
   (select public.can_view_all()) or ((select public.my_role()) = 'head' and department_id = (select public.my_department()))
@@ -2879,11 +3224,14 @@ revoke insert, update, delete on public.profiles, public.audit_log, public.legac
 -- طلبات إعادة النظر: القراءة حسب الصلاحية، والكتابة عبر الدوال فقط
 grant select on public.grade_appeals to authenticated;
 revoke insert, update, delete on public.grade_appeals from anon, authenticated;
+grant select on public.carried_grades to authenticated;
+revoke insert, update, delete, truncate on public.carried_grades from anon, authenticated;
 
 revoke execute on all functions in schema public from public, anon;
 revoke execute on function public._create_user(text, text, text, text, uuid, text) from authenticated;
 revoke execute on function public.create_first_admin(text, text, text) from authenticated;
 revoke execute on function public.write_audit(text, text, text, uuid, text, jsonb) from authenticated;
+revoke execute on function public.end_sessions(uuid, uuid) from authenticated;
 grant execute on function
   public.my_role(), public.my_department(), public.is_super(), public.can_view_all(),
   public.can_manage_department(uuid), public.is_class_teacher(uuid, uuid, smallint, text),
@@ -2898,6 +3246,10 @@ grant execute on function
   public.log_client_event(text, text, jsonb),
   public.save_grades(uuid, jsonb, text),
   public.add_students(uuid, uuid, smallint, text, text[]),
+  public.set_student_details(jsonb), public.schema_version(),
+  public.grade_final_passed(public.subjects, public.grades), public.carried_as_grade(public.carried_grades), public.carried_subject(public.subjects),
+  public.carried_block_reason(uuid, boolean), public.save_carried_grade(uuid, uuid, uuid, jsonb, boolean),
+  public.approve_carried_grades(jsonb), public.reopen_carried_grade(uuid, uuid, uuid, text), public.delete_carried_grade(uuid, uuid, uuid),
   public.reorder_students(uuid[]),
   public.set_subject_status(uuid, text, text, smallint),
   public.set_entry_open(boolean, uuid),
@@ -3207,6 +3559,9 @@ on conflict (department_id, stage, term, name) do nothing;
 insert into public.settings (id, current_year_id)
 values (1, (select id from public.academic_years where label = '2026-2027'))
 on conflict (id) do nothing;
+
+-- الإصدار 13: جبر الكسور والمعدل الموزون قاعدتان ثابتتان، فيُضبط الإعدادان القديمان عليهما (لا أثر له إن كانا كذلك)
+update public.settings set rounding = 'round', average_mode = 'weighted' where id = 1 and (rounding, average_mode) is distinct from ('round', 'weighted');
 
 -- بوابة الطالب: ربط سجلات الطلبة في السنوات الأخرى بحساباتهم الموجودة ليروا كل مراحلهم (آمن عند إعادة التشغيل،
 -- ولا أثر له إن لم تُنشأ حسابات بعد). يظهر العدد في نتيجة التشغيل.

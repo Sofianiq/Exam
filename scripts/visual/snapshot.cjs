@@ -279,6 +279,8 @@ const PRINTS = [
         const cls = db.subjects.filter((x) => x.year_id === y && x.stage === 2 && x.shift === 'morning' && x.department_id === 'd-rad').sort((a, b) => a.term - b.term)
         const st = db.students.find((x) => x.department_id === 'd-rad' && x.stage === 2 && x.shift === 'morning' && x.year_id === y && x.status === 'active')
         cls.forEach((sub, i) => {
+          // القائمة من الدرجات المعتمدة وحدها
+          Object.assign(sub, { status: 'approved', r2_status: 'approved' })
           let g = db.grades.find((x) => x.subject_id === sub.id && x.student_id === st.id)
           if (!g) db.grades.push((g = { subject_id: sub.id, student_id: st.id, note: null, updated_at: new Date().toISOString(), updated_by: null }))
           const f = i === 0 ? 0.3 : 0.8
@@ -325,6 +327,32 @@ const PRINTS = [
     },
     trigger: async () => {},
     ready: '.print-only',
+  },
+  {
+    id: '15',
+    name: 'القوائم الرسمية (الكلية كلها)',
+    file: '15-official-lists',
+    path: () => '/official',
+    setup: async (page) => {
+      await page.evaluate(`(${require('../demo-complete.cjs')})(45)`)
+      await page.reload()
+      await page.waitForSelector('aside nav')
+    },
+    before: async (page) => {
+      await page.waitForSelector('[data-verify="ok"]', { timeout: 20000 })
+      await page.locator('[data-verify] input[type=checkbox]').check()
+    },
+    trigger: (page) => page.click('[data-print-official]'),
+    ready: '.of-sheet',
+  },
+  {
+    id: '16',
+    name: 'درجات امتحان المواد المحمل بها',
+    file: '16-carried-exams',
+    path: () => '/carried?tab=exams',
+    before: (page) => page.waitForSelector('[data-carried-exam]', { timeout: 20000 }),
+    trigger: (page) => printButton(page, 'طباعة / PDF'),
+    ready: '.print-only table',
   },
 ]
 

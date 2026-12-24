@@ -4,16 +4,22 @@ import { Button, Field, Input, Modal, Textarea, cx } from './ui'
 
 // ---------------- التنبيهات المنبثقة ----------------
 type ToastKind = 'success' | 'error' | 'info' | 'warning'
+/** زر في التنبيه (مثل «تراجع»)؛ يبقى التنبيه وقتاً أطول ليتسع للضغط عليه */
+export interface ToastAction {
+  label: string
+  run: () => void
+}
 interface ToastItem {
   id: number
   kind: ToastKind
   text: string
+  action?: ToastAction
 }
 interface ToastApi {
   success: (t: string) => void
   error: (t: string | unknown) => void
-  info: (t: string) => void
-  warning: (t: string) => void
+  info: (t: string, action?: ToastAction) => void
+  warning: (t: string, action?: ToastAction) => void
 }
 
 const ToastCtx = createContext<ToastApi | null>(null)
@@ -40,17 +46,21 @@ const ConfirmCtx = createContext<ConfirmFn | null>(null)
 export function FeedbackProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const seq = useRef(0)
-  const push = useCallback((kind: ToastKind, text: string) => {
-    const id = ++seq.current
-    setToasts((t) => [...t.slice(-3), { id, kind, text }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 7000 : 3800)
-  }, [])
+  const drop = useCallback((id: number) => setToasts((t) => t.filter((x) => x.id !== id)), [])
+  const push = useCallback(
+    (kind: ToastKind, text: string, action?: ToastAction) => {
+      const id = ++seq.current
+      setToasts((t) => [...t.slice(-3), { id, kind, text, action }])
+      setTimeout(() => drop(id), action ? 15_000 : kind === 'error' ? 7000 : kind === 'warning' ? 6000 : 3800)
+    },
+    [drop],
+  )
   const api = useMemo<ToastApi>(
     () => ({
       success: (t) => push('success', t),
       error: (t) => push('error', errorText(t)),
-      info: (t) => push('info', t),
-      warning: (t) => push('warning', t),
+      info: (t, action) => push('info', t, action),
+      warning: (t, action) => push('warning', t, action),
     }),
     [push],
   )
@@ -87,8 +97,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           size="sm"
           footer={
             <>
-              <Button onClick={() => close(false)}>{dlg?.cancelText ?? 'إلغاء'}</Button>
-              <Button variant={dlg?.danger ? 'danger' : 'primary'} disabled={needsValue || !typedOk} onClick={submit} data-autofocus={!dlg?.input && !dlg?.typeToConfirm ? true : undefined}>
+              <Button onClick={() => close(false)} data-autofocus={dlg?.danger && !dlg.input && !dlg.typeToConfirm ? true : undefined}>
+                {dlg?.cancelText ?? 'إلغاء'}
+              </Button>
+              <Button variant={dlg?.danger ? 'danger' : 'primary'} disabled={needsValue || !typedOk} onClick={submit} data-autofocus={!dlg?.danger && !dlg?.input && !dlg?.typeToConfirm ? true : undefined}>
                 {dlg?.confirmText ?? 'تأكيد'}
               </Button>
             </>
@@ -131,7 +143,20 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
               {t.kind === 'error' && <XCircle className="mt-0.5 size-4 shrink-0 text-danger" />}
               {t.kind === 'info' && <Info className="mt-0.5 size-4 shrink-0 text-info" />}
               {t.kind === 'warning' && <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warning" />}
-              <span className="leading-6">{t.text}</span>
+              <span className="min-w-0 flex-1 leading-6">{t.text}</span>
+              {t.action && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="-my-1 shrink-0"
+                  onClick={() => {
+                    drop(t.id)
+                    t.action!.run()
+                  }}
+                >
+                  {t.action.label}
+                </Button>
+              )}
             </div>
           ))}
         </div>

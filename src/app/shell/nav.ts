@@ -8,6 +8,7 @@ import {
   FileBarChart2,
   History,
   LayoutDashboard,
+  ListChecks,
   Lock,
   Megaphone,
   MessageSquareWarning,
@@ -75,6 +76,7 @@ export function useNavItems() {
   const T = 'التقارير والتدقيق'
   if (staff) items.push({ section: T, to: '/progress', label: 'تقرير الإنجاز', icon: FileBarChart2 })
   if (staff) items.push({ section: T, to: '/statistics', label: 'إحصائيات اللجنة الامتحانية', icon: BarChart3 })
+  if (staff) items.push({ section: T, to: '/official', label: 'القوائم الرسمية', icon: ListChecks })
   if (staff) items.push({ section: T, to: '/health', label: 'فحص سلامة البيانات', icon: ShieldCheck })
   const A = 'البوابة والإدارة'
   if (staff) items.push({ section: A, to: '/portal', label: 'بوابة الطلبة', icon: Smartphone })

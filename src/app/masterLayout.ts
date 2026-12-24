@@ -1,6 +1,7 @@
 import { fmtNum, unitsLabel } from '../lib/format'
 import type { RowResult, StudentSummary } from '../lib/calc'
-import type { Grade, Settings, SpecialCode, Subject } from '../lib/types'
+import { CARRIED_MARK, carriedNote } from '../lib/carried'
+import type { Grade, SpecialCode, Subject } from '../lib/types'
 
 /**
  * ترتيب أعمدة الماستر شيت كما في سجل درجات برنامج اللجنة الامتحانية:
@@ -31,15 +32,17 @@ export interface MsGroup {
   cols: MsCol[]
 }
 
-export type MsTone = 'r2' | 'decision' | 'carried' | 'fail' | 'special'
+export type MsTone = 'r2' | 'decision' | 'carried' | 'updated' | 'fail' | 'special'
 
 export interface MsCell {
   text: string
   /** القيمة الرقمية (لتصدير Excel) */
   value: number | string | null
   tone?: MsTone
-  /** علامة صغيرة بجانب الدرجة: ق = ناجح بقرار، د2 = حُسمت في الدور الثاني (في النتيجة السنوية) */
-  mark?: 'ق' | 'د2'
+  /** علامة صغيرة بجانب الدرجة: ق = ناجح بقرار، ت = حُدّثت بامتحان التحميل، د2 = حُسمت في الدور الثاني (في النتيجة السنوية) */
+  mark?: 'ق' | 'ت' | 'د2'
+  /** تفصيل العلامة (تلميح على الشاشة) */
+  hint?: string
 }
 
 /** الحالات الخاصة برمز مختصر داخل الأعمدة الضيقة */
@@ -100,7 +103,7 @@ export function masterCell(group: MsGroup, col: MsCol, row: MasterRow, compact: 
       return { ...num(v), tone: 'r2' }
     }
     case 'final': {
-      if (r.finalSpecial) return special(r.finalSpecial)
+      if (r.finalSpecial) return r.carried ? { ...special(r.finalSpecial), mark: CARRIED_MARK, hint: carriedNote(r) } : special(r.finalSpecial)
       if (r.finalTotal == null) return { text: '', value: null }
       const cell: MsCell = num(r.finalTotal)
       if (r.byDecision) {
@@ -109,6 +112,13 @@ export function masterCell(group: MsGroup, col: MsCol, row: MasterRow, compact: 
       } else if (r.finalPassed === false) {
         // المادة الراسبة لطالب «ناجح بالتحميل» = مادة محمل بها
         cell.tone = row.summary.status === 'pass_carry' ? 'carried' : 'fail'
+      } else if (r.carried) {
+        cell.tone = 'updated'
+      }
+      // درجة كان محملاً بمادتها وحُدّثت بامتحان لاحق: لا تُقرأ كأنها درجة سنتها
+      if (r.carried) {
+        cell.mark = CARRIED_MARK
+        cell.hint = carriedNote(r)
       }
       if (compact && r.finalRound === 2 && !cell.mark) cell.mark = 'د2'
       return cell
@@ -116,16 +126,10 @@ export function masterCell(group: MsGroup, col: MsCol, row: MasterRow, compact: 
   }
 }
 
-/** مجموع الدرجات حسب النظام المعتمد (الموزون: الدرجة × الوحدات) والمعدل (المجموع ÷ الوحدات) */
-export function masterTotals(summary: StudentSummary, settings: Pick<Settings, 'average_mode'>) {
-  const weighted = settings.average_mode === 'weighted'
-  return { total: weighted ? summary.weightedSum : summary.sum, average: summary.average, units: summary.units }
-}
+/** مجموع الدرجات الموزون (الدرجة × الوحدات) والمعدل (المجموع ÷ الوحدات) */
+export const masterTotals = (summary: StudentSummary) => ({ total: summary.weightedSum, average: summary.average, units: summary.units })
 
-export const totalsCaption = (settings: Pick<Settings, 'average_mode'>) =>
-  settings.average_mode === 'weighted'
-    ? { total: 'الدرجة × الوحدات', average: 'المجموع ÷ الوحدات' }
-    : { total: 'مجموع الدرجات', average: 'المجموع ÷ عدد المواد' }
+export const TOTALS_CAPTION = { total: 'الدرجة × الوحدات', average: 'المجموع ÷ الوحدات' }
 
 /** ترتيب طلبة الماستر شيت: التسلسل المعتمد، أو أبجدياً، أو تنازلياً حسب المعدل */
 export type MsOrder = 'seq' | 'name' | 'avg'
@@ -142,12 +146,15 @@ export const MS_SHOW_LABEL: Record<MsShow, string> = {
   incomplete: 'غير المكتملة',
 }
 
-type ArrangeRow = { student: { full_name: string; status: string }; summary: Pick<StudentSummary, 'status' | 'average'> }
+type Brief = Pick<StudentSummary, 'status' | 'average'>
+type ArrangeRow = { student: { full_name: string; status: string }; summary: Brief; before?: Brief }
+/** التصفية والأعداد والترتيب بنتيجة نهاية السنة، فتطابق القوائم الرسمية ولو حُدّثت بعدها درجة مادة محمل بها */
+const settled = (r: ArrangeRow): Brief => r.before ?? r.summary
 
 export function msMatches(show: MsShow, row: ArrangeRow): boolean {
   if (show === 'all') return true
   if (row.student.status !== 'active') return false
-  const st = row.summary.status
+  const st = settled(row).status
   if (show === 'pass') return st === 'pass' || st === 'pass_r2' || st === 'pass_carry'
   if (show === 'incomplete') return st === 'incomplete' || st === 'none'
   return st === show
@@ -157,6 +164,6 @@ export function arrangeRows<T extends ArrangeRow>(rows: T[], order: MsOrder, sho
   const list = rows.filter((r) => msMatches(show, r))
   if (order === 'name') return [...list].sort((a, b) => a.student.full_name.localeCompare(b.student.full_name, 'ar'))
   if (order === 'avg')
-    return [...list].sort((a, b) => (b.summary.average ?? -1) - (a.summary.average ?? -1) || a.student.full_name.localeCompare(b.student.full_name, 'ar'))
+    return [...list].sort((a, b) => (settled(b).average ?? -1) - (settled(a).average ?? -1) || a.student.full_name.localeCompare(b.student.full_name, 'ar'))
   return list
 }

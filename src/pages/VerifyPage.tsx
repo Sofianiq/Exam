@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, BadgeCheck, ShieldX, EyeOff } from 'lucide-react'
 import { buildVerifiedReport, overallGrade } from '../app/results'
-import { formatCode } from '../components/ResultSlip'
+import { CLEARED_TEXT, CLEARED_TITLE, clearedOf, formatCode } from '../components/ResultSlip'
 import { Spinner, cx } from '../components/ui'
 import { backend } from '../data'
 import type { ResultStatus, RowResult } from '../lib/calc'
@@ -35,6 +35,7 @@ export function VerifyPage({ code }: { code: string }) {
   const v = q.data
   const report = v ? buildVerifiedReport(v) : null
   const pending = v ? v.subjects.filter((x) => !x.approved).length : 0
+  const approved = v ? v.subjects.length - pending : 0
 
   return (
     <div className="verify-page min-h-dvh bg-[var(--v-bg)] text-[var(--v-ink)]">
@@ -81,8 +82,14 @@ export function VerifyPage({ code }: { code: string }) {
           </div>
         ) : (
           <div className="space-y-5">
-            <Notice tone={pending ? 'warn' : 'ok'} icon={pending ? <AlertTriangle className="size-5" /> : <BadgeCheck className="size-5" />} title={pending ? 'نتيجة موثقة جزئياً' : 'النتيجة موثقة'}>
-              {pending
+            <Notice
+              tone={pending || !approved ? 'warn' : 'ok'}
+              icon={pending || !approved ? <AlertTriangle className="size-5" /> : <BadgeCheck className="size-5" />}
+              title={!approved ? 'لا توجد نتيجة معتمدة بعد' : pending ? 'نتيجة موثقة جزئياً' : 'النتيجة موثقة'}
+            >
+              {!approved
+                ? 'رمز التحقق صحيح ويعود إلى الطالب أدناه، لكن اللجنة الامتحانية لم تعتمد له أي درجة بعد.'
+                : pending
                 ? `البيانات أدناه صادرة من نظام اللجنة الامتحانية، وما زالت ${pending} ${pending === 1 ? 'مادة' : 'مواد'} بانتظار الاعتماد.`
                 : 'البيانات أدناه صادرة مباشرة من نظام اللجنة الامتحانية وهي المعتمدة رسمياً. قارنها بالورقة المطبوعة.'}
             </Notice>
@@ -132,7 +139,7 @@ export function VerifyPage({ code }: { code: string }) {
                     </tbody>
                   </table>
                 </div>
-                <StatusBar status={sec.summary.status} failed={failedOf(sec.summary)} />
+                <StatusBar status={sec.summary.status} failed={failedOf(sec.summary)} cleared={clearedIn(sec.items)} />
               </section>
             ))}
 
@@ -145,12 +152,12 @@ export function VerifyPage({ code }: { code: string }) {
                   </span>
                 </div>
                 <div className="mt-3">
-                  <StatusBar status={report.annual.status} failed={failedOf(report.annual)} boxed />
+                  <StatusBar status={report.annual.status} failed={failedOf(report.annual)} cleared={clearedIn(report.sections.flatMap((x) => x.items))} boxed />
                 </div>
               </section>
             )}
 
-            {!pending && (
+            {!pending && approved > 0 && (
               <div className="flex flex-col items-center gap-1 pt-1">
                 <img src="./seal.png" alt="ختم: معتمد من اللجنة الامتحانية" width={132} height={132} className="-rotate-[9deg] opacity-95 select-none" draggable={false} />
                 <span className="text-xs font-semibold text-[var(--v-ok)]">نتيجة معتمدة من اللجنة الامتحانية</span>
@@ -171,6 +178,8 @@ export function VerifyPage({ code }: { code: string }) {
   )
 }
 
+const clearedIn = (items: { subject: { name: string }; result: RowResult }[]) => clearedOf(items.map((x) => ({ name: x.subject.name, result: x.result })))
+
 function failedOf(s: { status: ResultStatus; finalFailed: string[]; r1Failed: string[]; pendingR2: string[] }) {
   if (s.status === 'fail') return s.finalFailed.length ? s.finalFailed : s.r1Failed
   if (s.status === 'carry') return s.pendingR2.length ? s.pendingR2 : s.r1Failed
@@ -180,20 +189,25 @@ function failedOf(s: { status: ResultStatus; finalFailed: string[]; r1Failed: st
 
 function SubjectState({ approved, r }: { approved: boolean; r: RowResult }) {
   if (!approved) return <span className="text-xs text-[var(--v-faint)]">بانتظار الاعتماد</span>
-  if (r.finalPassed === true) return <span className="font-medium text-[var(--v-ok)]">{r.finalRound === 2 ? 'ناجح (د2)' : 'ناجح'}</span>
+  if (r.finalPassed === true) return <span className="font-medium text-[var(--v-ok)]">{r.carried ? 'ناجح (تحميل)' : r.finalRound === 2 ? 'ناجح (د2)' : 'ناجح'}</span>
   if (r.finalPassed === false) return <span className="font-medium text-[var(--v-bad)]">{r.needsR2 && !r.r2Complete ? 'غير مجتاز' : 'راسب'}</span>
   return <span className="text-[var(--v-faint)]">—</span>
 }
 
-function StatusBar({ status, failed, boxed }: { status: ResultStatus; failed: string[]; boxed?: boolean }) {
+function StatusBar({ status, failed, cleared, boxed }: { status: ResultStatus; failed: string[]; cleared: ReturnType<typeof clearedOf>; boxed?: boolean }) {
   return (
     <div className={cx('flex flex-wrap items-center gap-x-4 gap-y-1 border px-4 py-2.5 text-sm', STATUS_CLASS[status], boxed ? 'rounded-lg' : 'border-x-0 border-b-0')}>
       <span>
-        حالة الطالب: <b>{STATUS_TEXT[status]}</b>
+        حالة الطالب: <b>{cleared && status === 'pass_r2' ? CLEARED_TEXT : STATUS_TEXT[status]}</b>
       </span>
       {failed.length > 0 && (
         <span>
           {status === 'fail' ? 'المواد الراسب فيها' : status === 'pass_carry' ? 'المواد المحملة' : status === 'undecided' ? 'المواد غير المجتازة' : 'المواد المكمل فيها'}: {failed.join('، ')}
+        </span>
+      )}
+      {cleared && (
+        <span>
+          {CLEARED_TITLE}: {cleared.names.join('، ')} — امتحان {yearLabel(cleared.year)}
         </span>
       )}
     </div>

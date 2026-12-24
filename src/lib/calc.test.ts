@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bandCounts, componentsOf, computeRow, rankDescending, sheetStats, summarizeStudent, type RowResult } from './calc'
+import { bandCounts, componentsOf, computeRow, rankDescending, finalStats, sheetStats, summarizeStudent, type RowResult } from './calc'
 import type { Settings } from './types'
 
 const settings: Settings = {
@@ -7,7 +7,6 @@ const settings: Settings = {
   college_name: '',
   entry_open: true,
   pass_mark: 50,
-  rounding: 'none',
   grade_scale: [
     { min: 90, label: 'امتياز' },
     { min: 80, label: 'جيد جداً' },
@@ -16,7 +15,6 @@ const settings: Settings = {
     { min: 50, label: 'مقبول' },
     { min: 0, label: 'راسب' },
   ],
-  average_mode: 'simple',
   idle_minutes: 60,
   hide_grades_when_closed: true,
   dean_name: null,
@@ -85,13 +83,14 @@ describe('computeRow', () => {
     expect(r.passed).toBe(false)
     expect(r.label).toBe('راسب')
   })
-  it('applies rounding modes', () => {
-    expect(computeRow(theory, g(10.5, null, null, 39), { ...settings, rounding: 'round' }).total).toBe(50)
-    expect(computeRow(theory, g(10.25, null, null, 39), { ...settings, rounding: 'ceil' }).total).toBe(50)
-    expect(computeRow(theory, g(10.25, null, null, 39), settings).total).toBe(49.25)
+  it('gives whole-number totals only: half a mark or more rounds up, less is dropped', () => {
+    expect(computeRow(theory, g(10.5, null, null, 39), settings).total).toBe(50)
+    expect(computeRow(theory, g(10.25, null, null, 39), settings).total).toBe(49)
+    expect(computeRow(theory, g(10, null, null, 39), settings).total).toBe(49)
   })
-  it('avoids floating point drift', () => {
-    expect(computeRow(theory, g(10.1, null, null, 39.2), settings).total).toBe(49.3)
+  it('avoids floating point drift before rounding', () => {
+    // 4.35 + 45.15 = 49.5 تماماً، وتمثيلها الثنائي 49.49999…
+    expect(computeRow(theory, g(4.35, null, null, 45.15), settings).total).toBe(50)
   })
   it('does not convert special cases to zero', () => {
     const r = computeRow(theory, { ...g(20, null, null, null), special: 'absent' }, settings)
@@ -136,6 +135,11 @@ describe('statistics', () => {
     const rows = [g(20, null, null, 60), g(10, null, null, 30), g(25, null, null, 70), g(null, null, null, null)].map((v) => computeRow(theory, v, settings))
     const s = sheetStats(rows)
     expect(s).toMatchObject({ count: 4, complete: 3, graded: 3, pass: 2, fail: 1, max: 95, min: 40, avg: 71.67 })
+  })
+  it('final statistics follow the final grade after the second round (as the printed sheet shows)', () => {
+    const rows = [g(20, null, null, 60), { ...g(20, null, null, 10), r2_final_theory: 45 }, { ...g(20, null, null, null), special: 'absent' as const, r2_final_theory: 40 }].map((v) => computeRow(theory, v, { ...settings, second_round_deduction: 0 }))
+    expect(sheetStats(rows)).toMatchObject({ pass: 1, fail: 1, special: 1 })
+    expect(finalStats(rows)).toMatchObject({ count: 3, pass: 3, fail: 0, special: 0, min: 60, max: 80 })
   })
   it('ranks with ties like Excel RANK', () => {
     expect(rankDescending([80, 90, 80, null, 70])).toEqual([2, 1, 2, null, 4])
@@ -225,15 +229,12 @@ describe('student result', () => {
     { name: 'المادة ج', units: 4 },
   ]
   it('computes the weighted average exactly as in the example (82.22)', () => {
-    const s = summarizeStudent(subs, [R(80), R(70), R(90)], { ...settings, average_mode: 'weighted' })
+    const s = summarizeStudent(subs, [R(80), R(70), R(90)], settings)
     expect(s.sum).toBe(240)
     expect(s.average).toBe(82.22)
     expect(s.averageLabel).toBe('جيد جداً')
     expect(s.status).toBe('pass')
     expect(s.statusText).toBe('ناجح')
-  })
-  it('supports a simple average when configured', () => {
-    expect(summarizeStudent(subs, [R(80), R(70), R(90)], { ...settings, average_mode: 'simple' }).average).toBe(80)
   })
   it('marks مكمل before round 2 when failing up to two subjects', () => {
     const s = summarizeStudent(subs, [R(80), R(40), R(45)], settings)

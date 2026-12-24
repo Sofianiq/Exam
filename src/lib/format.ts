@@ -1,12 +1,14 @@
+import { roundHalfUp } from './calc'
 import { SHIFT_LABEL, stageLabel } from './labels'
 import type { Department, Profile, Shift } from './types'
 
 export function fmtNum(n: number | null | undefined, digits = 2): string {
   if (n == null || Number.isNaN(n)) return ''
-  return Number(n.toFixed(digits)).toString()
+  return roundHalfUp(n, digits).toString()
 }
 
-export const fmtPct = (r: number | null | undefined) => (r == null ? '—' : `${(r * 100).toFixed(1)}%`)
+/** النسبة المئوية لمنزلة عشرية واحدة بالتقريب المعتاد (CLAUDE.md القسم 6) */
+export const fmtPct = (r: number | null | undefined) => (r == null ? '—' : `${roundHalfUp(r * 100, 1).toFixed(1)}%`)
 
 const dateFmt = new Intl.DateTimeFormat('ar-IQ-u-nu-latn', { year: 'numeric', month: '2-digit', day: '2-digit' })
 const timeFmt = new Intl.DateTimeFormat('ar-IQ-u-nu-latn', { hour: '2-digit', minute: '2-digit' })

@@ -4,12 +4,10 @@ import { nameKey, runHealthCheck } from './health'
 
 const settings = {
   pass_mark: 50,
-  rounding: 'round',
   grade_scale: [
     { min: 50, label: 'مقبول' },
     { min: 0, label: 'ضعيف' },
   ],
-  average_mode: 'weighted',
   max_failed_subjects: 2,
   second_round_deduction: 0,
   second_round_cap: null,
@@ -51,13 +49,13 @@ describe('data health check', () => {
 
   it('reports nothing for clean data', () => {
     const r = runHealthCheck({
-      subjects: [subject('a')],
-      students: [student('s1', 'علي حسن'), student('s2', 'زينب علي')],
-      grades: [grade('a', 's1', { cw_theory: 30, final_theory: 40 }), grade('a', 's2', { cw_theory: 20, final_theory: 40 })],
+      subjects: [subject('a'), subject('b', { term: 2 })],
+      students: [student('s1', 'علي حسن', { gender: 'male' }), student('s2', 'زينب علي', { gender: 'female' })],
+      grades: ['a', 'b'].flatMap((x) => [grade(x, 's1', { cw_theory: 30, final_theory: 40 }), grade(x, 's2', { cw_theory: 20, final_theory: 40 })]),
       settings,
     })
     expect(r.issues).toEqual([])
-    expect(r.checked).toEqual({ subjects: 1, students: 2, grades: 2 })
+    expect(r.checked).toEqual({ subjects: 2, students: 2, grades: 4 })
   })
 
   it('finds missing grades in approved lists, pending round 2 and duplicate students', () => {
@@ -85,7 +83,7 @@ describe('data health check', () => {
 
   it('flags subjects without units, ministerial subjects without a minimum, unassigned subjects and settlements that hide a failure', () => {
     const r = runHealthCheck({
-      subjects: [subject('a', { units: null }), subject('b', { ministerial: true }), subject('c', { teacher_ids: [] }), subject('d', { final_min: 30 }), subject('e', { teacher_ids: [], legacy: true })],
+      subjects: [subject('a', { units: null }), subject('b', { ministerial: true }), subject('c', { teacher_ids: [] }), subject('d', { ministerial: true, final_min: 30 }), subject('e', { teacher_ids: [], legacy: true })],
       students: [student('s1', 'علي حسن')],
       grades: [
         grade('a', 's1', { cw_theory: 30, final_theory: 40 }),
@@ -104,5 +102,72 @@ describe('data health check', () => {
     // المادة المرحّلة من النظام السابق لا تحتاج تدريسياً
     expect(by('no_teacher').map((i) => i.link)).toEqual(['/class/d1/1/morning?tab=subjects&term=1'])
     expect(by('override_below_min')[0]).toMatchObject({ level: 'warning', names: ['علي حسن'] })
+  })
+
+  const kindsOf = (r: ReturnType<typeof runHealthCheck>) => r.issues.map((i) => i.kind)
+  const one = (subjects: Subject[], v: Partial<Grade>[], over: Partial<Settings> = {}, st: Partial<Student> = {}) =>
+    runHealthCheck({ subjects, students: [student('s1', 'علي حسن', { gender: 'male', ...st })], grades: subjects.map((x, i) => grade(x.id, 's1', v[i] ?? v[0])), settings: { ...settings, ...over } })
+
+  it('درجة مخزونة بكسر (قبل اعتماد الجبر) تُعرض لتُعاد كتابتها عدداً صحيحاً', () => {
+    const old = one([subject('a')], [{ cw_theory: 19.5, final_theory: 30 }]).issues.find((i) => i.kind === 'fractional')!
+    expect(old).toMatchObject({ level: 'warning', link: '/subjects/a', names: ['علي حسن'] })
+    expect(old.detail).toContain('علي حسن (19.5)')
+    // حتى إن اجتمع الكسران عدداً صحيحاً: المطلوب ألا تبقى درجة بكسر
+    expect(kindsOf(one([subject('a')], [{ cw_theory: 19.5, final_theory: 30.5 }]))).toContain('fractional')
+    expect(kindsOf(one([subject('a')], [{ cw_theory: 30, final_theory: 40 }]))).not.toContain('fractional')
+  })
+
+  it('T11 وT12: الغياب عن فصل كامل يُعرض للتأكد من الوضع الإداري، والمؤجل رسمياً لا يُفحص', () => {
+    const subs = [subject('a'), subject('b'), subject('c', { term: 2 }), subject('d', { term: 2 })]
+    const zero = { cw_theory: 0, final_theory: 0 }
+    const ok = { cw_theory: 30, final_theory: 40 }
+    const issue = one(subs, [ok, ok, { special: 'absent' }, zero]).issues.find((i) => i.kind === 'term_absent')!
+    expect(issue).toMatchObject({ level: 'warning', names: ['علي حسن'], link: '/class/d1/1/morning?tab=master&term=2' })
+    expect(one(subs, [zero, zero, zero, zero]).issues.filter((i) => i.kind === 'term_absent')).toHaveLength(2)
+    expect(kindsOf(one(subs, [ok, ok, ok, zero]))).not.toContain('term_absent')
+    expect(kindsOf(one(subs, [zero, zero, zero, zero], {}, { status: 'postponed' }))).not.toContain('term_absent')
+  })
+
+  it('إعدادات الاحتساب التي تخالف القواعد المعتمدة خطأ', () => {
+    expect(one([subject('a')], [{ cw_theory: 30, final_theory: 40 }], { pass_mark: 45, max_failed_subjects: 3 }).issues.filter((i) => i.kind === 'rule_settings')).toHaveLength(2)
+  })
+
+  it('درجة أعلى من الحد بعد تغيير توزيع الدرجة، ومنها درجات الدور الثاني', () => {
+    expect(one([subject('a', { final_max: 60 })], [{ cw_theory: 10, final_theory: 20, r2_final_theory: 65 }]).issues.find((i) => i.kind === 'out_of_range')).toMatchObject({ level: 'error' })
+  })
+
+  it('T15: سجل باسم غير مكتمل، وطالب بلا جنس مسجل', () => {
+    const r = one([subject('a')], [{ cw_theory: 30, final_theory: 40 }], {}, { full_name: '56', gender: null })
+    expect(kindsOf(r)).toEqual(expect.arrayContaining(['short_name', 'no_gender']))
+  })
+
+  it('T27: شرط تقويمي على مادة غير وزارية، أو وزارية بشرط يخالف 30 من 60', () => {
+    const v = [{ cw_theory: 30, final_theory: 40 }]
+    expect(one([subject('a', { final_min: 30 })], v).issues.find((i) => i.kind === 'ministerial_min')).toMatchObject({ level: 'error' })
+    expect(one([subject('a', { ministerial: true, final_min: 25 })], v).issues.find((i) => i.kind === 'ministerial_min')).toMatchObject({ level: 'warning' })
+    expect(kindsOf(one([subject('a', { ministerial: true, final_min: 30 })], v))).not.toContain('ministerial_min')
+  })
+
+  it('T16: صف بمواد فصل واحد بينما للصفوف الأخرى مواد الفصلين', () => {
+    const r = runHealthCheck({
+      subjects: [subject('a'), subject('b', { term: 2 }), subject('c', { stage: 2 })],
+      students: [student('s1', 'علي حسن', { gender: 'male' }), student('s2', 'زينب علي', { gender: 'female', stage: 2 })],
+      grades: [],
+      settings,
+    })
+    expect(r.issues.filter((i) => i.kind === 'single_term')).toMatchObject([{ stage: 2, title: 'صف بلا مواد في الفصل الثاني' }])
+  })
+  it('امتحان تحميل معتمد لطالب تغيّرت درجاته الأصلية فلم يعد ناجحاً بالتحميل', () => {
+    const subs = [subject('a', { r2_status: 'approved' }), subject('b', { term: 2, r2_status: 'approved' })]
+    const carried = { exam_year: '2026-2027', approved_round: 1, cw_theory: 30, final_theory: 40 } as Grade['carried']
+    const run = (cw: number) =>
+      runHealthCheck({
+        subjects: subs,
+        students: [student('s1', 'علي حسن', { gender: 'male' })],
+        grades: [{ ...grade('a', 's1', { cw_theory: cw, final_theory: 20, r2_final_theory: 20 }), carried }, grade('b', 's1', { cw_theory: 30, final_theory: 40 })],
+        settings,
+      })
+    expect(kindsOf(run(10))).not.toContain('carried_orphan')
+    expect(run(35).issues.find((i) => i.kind === 'carried_orphan')).toMatchObject({ level: 'error', names: ['علي حسن'], link: '/student/s1' })
   })
 })

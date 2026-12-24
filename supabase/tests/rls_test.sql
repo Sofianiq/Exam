@@ -84,6 +84,40 @@ select t.ok((select max(seq) from public.students where department_id = :'rad') 
 select t.expect_error(format($$select public.add_students(%L, %L, 2::smallint, 'morning', array['x y z'])$$, :'y', :'rad'), '%صلاحية%');
 select t.ok((select count(*) from public.students where department_id = :'rad') = 0, 'ANS head cannot read RAD students');
 
+-- ===== الجنس والرقم الجامعي (الإصدار 12) =====
+:as_radhead
+select t.ok(public.schema_version() = 13, 'schema version');
+select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
+select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
+select t.ok(public.set_student_details(jsonb_build_array(
+  jsonb_build_object('id', :'st1', 'gender', 'male', 'student_no', ' 20250001 '),
+  jsonb_build_object('id', :'st2', 'gender', 'female'))) = 2, 'details saved in one call');
+select t.ok((select (gender, student_no) = ('male', '20250001') from public.students where id = :'st1'), 'gender and trimmed number');
+-- الحقل غير المرسل يبقى كما هو، وما لم يتغير لا يُعد تعديلاً
+select t.ok(public.set_student_details(jsonb_build_array(
+  jsonb_build_object('id', :'st1', 'gender', 'male'), jsonb_build_object('id', :'st2', 'student_no', '20250002'))) = 1, 'only real changes counted');
+select t.ok((select student_no from public.students where id = :'st1') = '20250001', 'number kept when not sent');
+select t.ok((select count(*) from public.audit_log where action = 'student.details') = 2, 'one audit entry per call');
+select t.ok((select details -> 'changes' -> 0 -> 'old' ->> 'gender' is null and details -> 'changes' -> 0 -> 'new' ->> 'gender' is not null
+             from public.audit_log where action = 'student.details' order by id limit 1), 'audit keeps old and new values');
+select t.expect_error(format($$select public.set_student_details('[{"id":"%s","gender":"x"}]')$$, :'st1'), '%students_gender_check%');
+-- التعديل المفرد للجنس يُسجَّل أيضاً
+update public.students set gender = null where id = :'st2';
+select t.ok((select count(*) from public.audit_log where action = 'student.update' and entity_id = :'st2') = 1, 'single gender change audited');
+update public.students set gender = 'female' where id = :'st2';
+:as_anshead
+select t.expect_error(format($$select public.set_student_details('[{"id":"%s","gender":"male"}]')$$, :'st1'), '%صلاحية%');
+:as_t1
+select t.expect_error(format($$select public.set_student_details('[{"id":"%s","gender":"male"}]')$$, :'st1'), '%صلاحية%');
+-- الأسماء تُحفظ بترميز موحّد (NFC): «أ» المركّبة من حرفين تساوي «أ» المفردة فلا يتكرر الطالب
+:as_radhead
+select t.ok((public.add_students(:'y', :'rad', 3::smallint, 'morning', array[U&'\0627\0654\062D\0645\062F \0639\0644\064A', U&'\0623\062D\0645\062F \0639\0644\064A']) ->> 'added')::int = 1, 'decomposed hamza is the same name');
+select t.ok((select full_name from public.students where department_id = :'rad' and stage = 3) = U&'\0623\062D\0645\062F \0639\0644\064A', 'name stored as NFC');
+delete from public.students where department_id = :'rad' and stage = 3;
+-- تُعاد البيانات كما كانت لبقية الاختبارات (الربط بالرقم الجامعي في بوابة الطالب)
+select t.ok(public.set_student_details(jsonb_build_array(
+  jsonb_build_object('id', :'st1', 'gender', null, 'student_no', ''), jsonb_build_object('id', :'st2', 'gender', null, 'student_no', null))) = 2, 'details cleared');
+
 -- ===== المواد =====
 :as_radhead
 insert into public.subjects (year_id, department_id, stage, shift, term, name, teacher_ids)
@@ -865,6 +899,137 @@ select t.ok((select pass_mark from public.settings) = 50, 'assistant dean cannot
 update public.settings set rounding = 'ceil' where id = 1;
 select t.ok((select count(*) >= 1 from public.audit_log where action = 'settings.update' and details -> 'new' ->> 'rounding' = 'ceil'), 'settings audited');
 select t.ok((select count(*) >= 2 from public.audit_log where action in ('entry.close','entry.open')), 'lock audited');
+
+-- ===== توزيع الدرجة ودرجات الدور الثاني (الإصدار 12) =====
+:as_admin
+insert into public.subjects (year_id, department_id, stage, shift, term, name, coursework_max, cw_practical_max, practical_max)
+values (:'y', :'rad', 2, 'morning', 1, 'مادة دور ثان', 40, 0, 0) returning id as r2s \gset
+reset role;
+alter table public.grades disable trigger user;
+insert into public.grades (subject_id, student_id, r2_final_theory) select :'r2s', id, 58 from public.students where department_id = :'rad' and seq = 1 limit 1;
+alter table public.grades enable trigger user;
+:as_admin
+select t.expect_error(format($$update public.subjects set coursework_max = 50 where id = %L$$, :'r2s'), '%لا يتوافق مع درجات%');
+update public.subjects set coursework_max = 41 where id = :'r2s';
+-- خصم الدور الثاني جزء من توزيع الدرجة: لا يغيّره مقرر القسم في قائمة معتمدة
+select set_config('app.status_rpc', 'on', false);
+update public.subjects set status = 'approved' where id = :'r2s';
+select set_config('app.status_rpc', '', false);
+:as_radhead
+select t.expect_error(format($$update public.subjects set r2_deduction = 0 where id = %L$$, :'r2s'), '%مرسلة أو معتمدة%');
+:as_admin
+delete from public.subjects where id = :'r2s';
+
+-- ===== تغيير كلمة المرور يُنهي الجلسات الأخرى (الإصدار 12) =====
+reset role;
+insert into auth.sessions (id, user_id) values
+  ('00000000-0000-0000-0000-0000000000a1', :'cmt_id'), ('00000000-0000-0000-0000-0000000000a2', :'cmt_id'), ('00000000-0000-0000-0000-0000000000b1', :'dean_id');
+select set_config('request.jwt.claims', json_build_object('sub', :'cmt_id', 'session_id', '00000000-0000-0000-0000-0000000000a1')::text, false);
+set role authenticated;
+select public.change_my_password('secret123', 'secret456');
+reset role;
+select t.ok((select array_agg(id::text) from auth.sessions where user_id = :'cmt_id') = array['00000000-0000-0000-0000-0000000000a1'], 'own password change keeps this session only');
+:as_admin
+select public.reset_password(:'cmt_id', 'secret123');
+reset role;
+select t.ok((select count(*) from auth.sessions where user_id = :'cmt_id') = 0, 'reset by admin ends every session of the account');
+select t.ok((select count(*) from auth.sessions where user_id = :'dean_id') = 1, 'other accounts keep their sessions');
+
+-- ===== جبر الكسور (الإصدار 13): كل درجة عدد صحيح =====
+reset role;
+select t.ok((select array_agg(public.apply_rounding(x) order by x) from unnest(array[49.4, 49.5, 49.49, 50]) x) = array[49, 49, 50, 50]::numeric[], 'half a mark or more rounds up, less is dropped (whatever the old setting says)');
+
+-- ===== امتحان المواد المحمل بها (الإصدار 13) =====
+select id as y0 from public.academic_years where label = '2025-2026' \gset
+alter table public.subjects disable trigger user;
+alter table public.students disable trigger user;
+alter table public.grades disable trigger user;
+insert into public.students (year_id, department_id, stage, shift, seq, full_name, verify_code) values
+  (:'y0', :'rad', 1, 'morning', 1, 'محمل بمادة', 'CARRIED000000001') returning id as cst \gset
+insert into public.students (year_id, department_id, stage, shift, seq, full_name, verify_code) values
+  (:'y0', :'rad', 1, 'morning', 2, 'ناجح تماماً', 'CARRIED000000002') returning id as cok \gset
+-- المادة المرحّلة خصم دورها الثاني صفر، وامتحان التحميل يتبع الخصم العام
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max, status, r2_status, cw_status, r2_deduction)
+values (:'y0', :'rad', 1, 'morning', 1, 'مادة التحميل', 3, 40, 0, 0, 'approved', 'approved', 'approved', 0) returning id as csub \gset
+insert into public.grades (subject_id, student_id, cw_theory, final_theory, r2_final_theory) values (:'csub', :'cst', 18, 15, 20), (:'csub', :'cok', 30, 40, null);
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max, status, r2_status, cw_status)
+values (:'y0', :'rad', 1, 'morning', 2, 'مادة ثانية', 2, 40, 0, 0, 'approved', 'approved', 'approved') returning id as csub2 \gset
+insert into public.grades (subject_id, student_id, cw_theory, final_theory) values (:'csub2', :'cst', 30, 40), (:'csub2', :'cok', 30, 40);
+alter table public.subjects enable trigger user;
+alter table public.students enable trigger user;
+alter table public.grades enable trigger user;
+update public.settings set second_round_deduction = 10, second_round_cap = null where id = 1;
+\set save 'public.save_carried_grade(:''csub'', :''cst'', :''y'','
+
+:as_radhead
+select t.ok((:save '{"cw_theory": 29.5, "final_theory": 14.4}')).approved_round = 0, 'head enters a carried exam of the department');
+select t.ok((select (cw_theory, final_theory, approved_round) = (30::numeric, 14::numeric, 0::smallint) from public.carried_grades where student_id = :'cst'), 'fractions rounded, not approved yet');
+select t.ok((select x -> 'carried' = 'null'::jsonb from jsonb_array_elements(public.verify_result('CARRIED000000001') -> 'subjects') x where x ->> 'name' = 'مادة التحميل'), 'an unapproved carried grade changes nothing');
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{}', true)$$, :'csub', :'cst', :'y'), '%اللجنة الامتحانية%');
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"final_theory": 61}')$$, :'csub', :'cst', :'y'), '%بين 0 و 60%');
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"r2_final_theory": 40}')$$, :'csub', :'cst', :'y'), '%الدور الأول%');
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"final_theory": 40}')$$, :'csub', :'cok', :'y'), '%مجتاز%');
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"final_theory": 40}')$$, :'csub', :'cst', :'y0'), '%لاحقة%');
+-- الراسب في ثلاث مواد، ومن لم تكتمل نتيجته، ليسا محملين
+reset role;
+alter table public.subjects disable trigger user;
+update public.subjects set status = 'submitted' where id = :'csub2';
+:as_radhead
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"final_theory": 40}')$$, :'csub', :'cst', :'y'), '%ناجحاً بالتحميل%');
+reset role;
+update public.subjects set status = 'approved' where id = :'csub2';
+update public.settings set max_failed_subjects = 0 where id = 1;
+:as_radhead
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"final_theory": 40}')$$, :'csub', :'cst', :'y'), '%ناجحاً بالتحميل%');
+reset role;
+update public.settings set max_failed_subjects = 2 where id = 1;
+alter table public.subjects enable trigger user;
+:as_radhead
+select t.expect_error($$insert into public.carried_grades (subject_id, student_id, exam_year_id) select subject_id, student_id, exam_year_id from public.carried_grades$$, '%permission denied%');
+:as_anshead
+select t.ok((select count(*) from public.carried_grades) = 0, 'other department heads do not see them');
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"final_theory": 40}')$$, :'csub', :'cst', :'y'), '%صلاحية%');
+:as_t1
+select t.ok((select count(*) from public.carried_grades) = 0, 'teachers do not see them');
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"final_theory": 40}')$$, :'csub', :'cst', :'y'), '%صلاحية%');
+
+-- اللجنة تعتمد الدور الأول (44: غير مجتاز)، ثم يُدخل الدور الثاني ويُعتمد
+:as_cmt
+select t.ok(public.approve_carried_grades(jsonb_build_array(jsonb_build_object('subject_id', :'csub', 'student_id', :'cst', 'exam_year_id', :'y'))) = 1, 'committee approves in bulk');
+select t.ok((select (x -> 'carried' ->> 'total')::numeric = 44 and not (x -> 'carried' ->> 'passed')::boolean and x -> 'carried' ->> 'year' = '2026-2027' and (x ->> 'r2_total')::numeric = 38
+             from jsonb_array_elements(public.verify_result('CARRIED000000001') -> 'subjects') x where x ->> 'name' = 'مادة التحميل'), 'verify page shows the new grade and keeps the old one');
+:as_radhead
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"cw_theory": 40}')$$, :'csub', :'cst', :'y'), '%معتمدة%');
+select t.ok((:save '{"r2_final_theory": 35}')).approved_round = 1, 'head enters the second round');
+select t.ok((select x -> 'carried' -> 'r2_total' = 'null'::jsonb from jsonb_array_elements(public.verify_result('CARRIED000000001') -> 'subjects') x where x ->> 'name' = 'مادة التحميل'), 'second round hidden until approved');
+:as_cmt
+select t.ok((:save '{}', true)).approved_round = 2, 'committee approves the second round');
+-- 30 + 35 = 65، ناقص خصم الدور الثاني العام = 55
+select t.ok((select (x -> 'carried' ->> 'r2_total')::numeric = 55 and (x -> 'carried' ->> 'r2_passed')::boolean from jsonb_array_elements(public.verify_result('CARRIED000000001') -> 'subjects') x where x ->> 'name' = 'مادة التحميل'), 'second round with the general deduction');
+select t.expect_error(format($$select public.save_carried_grade(%L, %L, %L, '{"r2_final_theory": 50}')$$, :'csub', :'cst', :'y'), '%ألغِ الاعتماد%');
+select t.expect_error(format($$select public.reopen_carried_grade(%L, %L, %L, '  ')$$, :'csub', :'cst', :'y'), '%سبب%');
+select public.reopen_carried_grade(:'csub', :'cst', :'y', 'خطأ في الإدخال');
+select t.ok((select approved_round = 1 from public.carried_grades where student_id = :'cst'), 'reopening goes back one round');
+:as_radhead
+select t.expect_error(format($$select public.reopen_carried_grade(%L, %L, %L, 'سبب')$$, :'csub', :'cst', :'y'), '%اللجنة الامتحانية%');
+select t.expect_error(format($$select public.delete_carried_grade(%L, %L, %L)$$, :'csub', :'cst', :'y'), '%معتمد%');
+reset role;
+select t.ok((select array_agg(action order by id) from public.audit_log where action like 'carried.%')
+            = array['carried.save','carried.approve','carried.save','carried.approve','carried.reopen'], 'every step audited');
+select t.ok((select details ->> 'reason' = 'خطأ في الإدخال' from public.audit_log where action = 'carried.reopen'), 'reason kept');
+-- إلغاء الدور الأول يمحو درجة الدور الثاني غير المعتمدة، والمعتمد المجتاز لا يُعتمد ثانية
+:as_cmt
+select public.reopen_carried_grade(:'csub', :'cst', :'y', 'تصحيح الدور الأول');
+select t.ok((select approved_round = 0 and r2_final_theory is null and final_theory = 14 from public.carried_grades where student_id = :'cst'), 'reopening the first round clears the pending second round');
+select t.ok((:save '{"final_theory": 40}', true)).approved_round = 1, 'corrected and approved');
+select t.expect_error(format($$select public.approve_carried_grades(jsonb_build_array(jsonb_build_object('subject_id', %L::uuid, 'student_id', %L::uuid, 'exam_year_id', %L::uuid)))$$, :'csub', :'cst', :'y'), '%معتمدة مسبقاً%');
+reset role;
+-- السجل الأصلي لم يُمس
+select t.ok((select (cw_theory, final_theory, r2_final_theory) = (18::numeric, 15::numeric, 20::numeric) from public.grades where subject_id = :'csub' and student_id = :'cst'), 'the original grade is untouched');
+:as_admin
+update public.settings set second_round_deduction = 0 where id = 1;
+delete from public.subjects where id in (:'csub', :'csub2');
+select t.ok((select count(*) from public.carried_grades) = 0, 'deleting the subject removes its carried exams');
 
 -- ===== حذف السنة (تسلسلي) =====
 :as_dean

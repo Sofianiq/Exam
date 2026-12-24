@@ -7,6 +7,7 @@ import { useSession } from '../app/session'
 import { useToast } from '../components/feedback'
 import { PrintHeader, PrintSignatures } from '../components/PrintParts'
 import { CourseworkBadge } from '../components/grades/CourseworkPanel'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Card, LoadingBlock, PageHeader, ProgressBar, Segmented, Select, StatusBadge, cx } from '../components/ui'
 import { backend } from '../data'
 import { displayName, fmtNum, fmtPct, yearLabel } from '../lib/format'
@@ -122,6 +123,8 @@ export function ProgressPage() {
           </div>
           {subjectsQ.isLoading || progressQ.isLoading ? (
             <LoadingBlock />
+          ) : failedQueries(subjectsQ, progressQ).length ? (
+            <LoadError queries={failedQueries(subjectsQ, progressQ)} title="تعذر تحميل تقرير الإنجاز" />
           ) : view === 'subjects' ? (
             <div className="overflow-x-auto">
               <table className="table-base">

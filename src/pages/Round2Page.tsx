@@ -1,9 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, CheckCircle2, ClipboardCheck, ClipboardPen, Hourglass, PencilLine, Printer, RotateCcw, Search, Users } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { printPage, usePrinting } from '../app/print'
-import { useGrades, useProgress, useSubjects } from '../app/queries'
+import { useGrades, useProgress, useSubjects, useYearStudents } from '../app/queries'
 import { ROUND2_STATE_LABEL, round2Roster, round2Rows, round2Summary, visibleForRound2, type Round2Row, type Round2State } from '../app/round2'
 import { useSession } from '../app/session'
 import { errorText } from '../components/feedback'
@@ -248,7 +247,7 @@ function AttendanceDialog({ rows, onClose, onPrint }: { rows: Round2Row[]; onClo
   const [date, setDate] = useState('')
   const [hall, setHall] = useState('')
   const chosen = rows.filter((r) => picked.has(r.subject.id))
-  const studentsQ = useQuery({ queryKey: ['year-students', s.yearId], queryFn: () => backend.listYearStudents(s.yearId), enabled: !!s.yearId })
+  const studentsQ = useYearStudents(s.yearId)
   const gradesQ = useGrades(chosen.map((r) => r.subject.id))
   const loading = studentsQ.isLoading || (chosen.length > 0 && gradesQ.isLoading)
   const error = studentsQ.error ?? gradesQ.error

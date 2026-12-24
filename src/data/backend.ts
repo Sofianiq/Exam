@@ -13,6 +13,8 @@ import type { AppealStatus, GradeAppeal,
   AccountUpdate,
   AuditEntry,
   AuditFilter,
+  CarriedKey,
+  CarriedValues,
   ClassKey,
   CurriculumInput,
   CurriculumItem,
@@ -30,6 +32,7 @@ import type { AppealStatus, GradeAppeal,
   SubjectStatus,
   Term,
   VerifiedResult,
+  YearCarried,
 } from '../lib/types'
 
 export interface SubjectFilter {
@@ -41,11 +44,20 @@ export interface SubjectFilter {
   teacher_id?: string
 }
 
-export interface StudentPatch {
+/** الجنس والرقم الجامعي: الحقل غير المرسل يبقى كما هو */
+export interface StudentDetails {
+  gender?: Student['gender']
+  student_no?: string | null
+}
+
+export interface StudentPatch extends StudentDetails {
   full_name?: string
   status?: StudentStatus
   notes?: string | null
 }
+
+/** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
+export const SCHEMA_VERSION = 13
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -82,6 +94,8 @@ export interface Backend {
   searchStudents(yearId: string, query: string): Promise<Student[]>
   addStudents(k: ClassKey, names: string[]): Promise<{ added: number; skipped: string[] }>
   updateStudent(id: string, patch: StudentPatch): Promise<void>
+  /** الجنس والرقم الجامعي لمجموعة طلبة دفعة واحدة. يعيد عدد من تغيّرت بياناتهم */
+  setStudentDetails(rows: ({ id: string } & StudentDetails)[]): Promise<number>
   deleteStudent(id: string): Promise<void>
   reorderStudents(ids: string[]): Promise<void>
 
@@ -138,16 +152,45 @@ export interface Backend {
   saveAnnouncement(a: AnnouncementInput): Promise<void>
   deleteAnnouncement(id: string): Promise<void>
 
-  /** درجات المواد (حسب الصلاحية). التدريسي يتسلّم السعي فقط: درجات الامتحان النهائي لا تصله أصلاً */
+  /**
+   * درجات المواد (حسب الصلاحية)، ومعها آخر امتحان تحميل معتمد (Grade.carried).
+   * التدريسي يتسلّم السعي فقط: درجات الامتحان النهائي لا تصله أصلاً
+   */
   getGrades(subjectIds: string[]): Promise<Grade[]>
   saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string>
 
+  // امتحان المواد المحمل بها: درجات جديدة في سنة لاحقة تحل محل القديمة بعد اعتمادها (CLAUDE.md القسم 3-أ)
+  /** كل امتحانات التحميل في هذه المواد، المعتمد وغيره، في كل السنوات */
+  listCarried(subjectIds: string[]): Promise<YearCarried[]>
+  /** يحفظ الحقول المرسلة وحدها، ويعتمد الدور إن طُلب (الأول، ثم الثاني لمن لم يجتز) */
+  saveCarried(k: CarriedKey, values: Partial<CarriedValues>, approve?: boolean): Promise<void>
+  /** اعتماد مجموعة دفعة واحدة: كلها أو لا شيء. يعيد عددها */
+  approveCarried(keys: CarriedKey[]): Promise<number>
+  /** إلغاء آخر اعتماد مع ذكر السبب، فتعود الدرجة السابقة إلى سجل الطالب */
+  reopenCarried(k: CarriedKey, reason: string): Promise<void>
+  /** حذف إدخال لم يُعتمد */
+  deleteCarried(k: CarriedKey): Promise<void>
+
   listProgress(yearId: string): Promise<SubjectProgress[]>
   listAudit(f: AuditFilter): Promise<AuditEntry[]>
+  /** إصدار قاعدة البيانات (0 = أقدم من أول إصدار يُعلن رقمه) */
+  schemaVersion(): Promise<number>
   logEvent(action: string, summary?: string | null, details?: Record<string, unknown> | null): Promise<void>
 
   /** نسخة احتياطية كاملة لكل البيانات المسموح للمستخدم برؤيتها */
   exportSnapshot(): Promise<Record<string, unknown>>
 }
 
-export class AppError extends Error {}
+export class AppError extends Error {
+  /** خطأ اتصال مؤقت (إنترنت منقطع أو خادم لا يستجيب): تُعاد المحاولة تلقائياً ولا يعني أن البيانات غير موجودة */
+  readonly network: boolean
+  /** قاعدة البيانات أقدم من الواجهة: الدالة أو العمود المطلوب غير موجود بعد */
+  readonly outdated: boolean
+  constructor(message: string, opts: { network?: boolean; outdated?: boolean } = {}) {
+    super(message)
+    this.network = !!opts.network
+    this.outdated = !!opts.outdated
+  }
+}
+
+export const isNetworkError = (e: unknown): boolean => e instanceof AppError && e.network
