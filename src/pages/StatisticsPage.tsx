@@ -798,7 +798,7 @@ function SubjectsCard({ c, scope }: { c: ClassStat; scope: StatScope }) {
 // ---------------------------------------------------------------------
 
 const P = {
-  h2: { fontSize: '12pt', fontWeight: 700, margin: '12px 0 4px', color: '#0b5a3a', breakAfter: 'avoid', pageBreakAfter: 'avoid' } as const,
+  h2: { fontSize: '12pt', fontWeight: 700, margin: '6px 0 4px', paddingTop: '6px', color: '#0b5a3a', breakAfter: 'avoid', pageBreakAfter: 'avoid' } as const,
   note: { fontSize: '9pt', color: '#555', margin: '2px 0 6px' } as const,
 }
 
@@ -847,22 +847,64 @@ function PrintGroup({ title, rows, note }: { title: string; rows: { label: strin
   )
 }
 
+/** ترقيم أقسام التقرير المطبوع بالترتيب الفعلي: قسم بلا بيانات لا يُطبع ولا يترك فجوة في الترقيم */
+const ORDINALS = ['أولاً', 'ثانياً', 'ثالثاً', 'رابعاً', 'خامساً', 'سادساً', 'سابعاً', 'ثامناً', 'تاسعاً']
+const numbering = () => {
+  let n = 0
+  return (title: string) => `${ORDINALS[n++]}: ${title}`
+}
+
+/** أثر الدور الثاني على الطلبة: من أُحيلوا إليه موزّعون على نتائجهم النهائية (CLAUDE.md القسم 6) */
+function PrintReferral({ title, rows }: { title: string; rows: { label: string; c: Counts }[] }) {
+  return (
+    <div style={{ breakInside: 'avoid' }}>
+      <div style={P.h2}>{title}</div>
+      <table className="print-table">
+        <thead>
+          <tr>
+            {['الفئة', 'ناجح من الدور الأول', 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح ومحمل', 'راسب', 'بانتظار الحسم'].map((h) => (
+              <th key={h}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ label, c }) => (
+            <tr key={label}>
+              <td className="name">{label}</td>
+              <td>{c.passR1}</td>
+              <td>{c.referred}</td>
+              <td>{c.passR2}</td>
+              <td>{c.passCarry}</td>
+              <td>{c.fail}</td>
+              <td>{c.carry + c.undecided}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
 function CollegePrint({ st, official }: { st: CollegeStat; official: boolean }) {
+  const num = numbering()
   return (
     <>
       <PrintHeader title={`إحصائيات اللجنة الامتحانية — ${SCOPE_LABEL[st.scope]}`} extra={<PrintBasis official={official} st={st} />} />
       <PrintGroup
-        title="أولاً: النتائج حسب القسم"
+        title={num('النتائج حسب القسم')}
         rows={[...st.departments.map((d) => ({ label: d.department.name, c: d.counts })), { label: 'الكلية', c: st.counts }]}
         note={st.scope === 0 ? undefined : TERM_NOTE}
       />
-      <PrintGroup title="ثانياً: النتائج حسب المرحلة الدراسية" rows={st.byStage.map((g) => ({ label: g.label, c: g.counts }))} />
-      <PrintGroup title="ثالثاً: النتائج حسب نوع الدراسة" rows={st.byShift.map((g) => ({ label: g.label, c: g.counts }))} />
-      <PrintGroup title="رابعاً: النتائج حسب الجنس" rows={st.byGender.map((g) => ({ label: g.label, c: g.counts }))} />
-      <PrintBands bands={st.bands} title="خامساً: توزيع معدلات الطلبة حسب التقدير" />
+      {st.counts.referred > 0 && (
+        <PrintReferral title={num('أثر الدور الثاني')} rows={[...st.departments.map((d) => ({ label: d.department.name, c: d.counts })), { label: 'الكلية', c: st.counts }]} />
+      )}
+      <PrintGroup title={num('النتائج حسب المرحلة الدراسية')} rows={st.byStage.map((g) => ({ label: g.label, c: g.counts }))} />
+      <PrintGroup title={num('النتائج حسب نوع الدراسة')} rows={st.byShift.map((g) => ({ label: g.label, c: g.counts }))} />
+      {st.byGender.length > 0 && <PrintGroup title={num('النتائج حسب الجنس')} rows={st.byGender.map((g) => ({ label: g.label, c: g.counts }))} />}
+      <PrintBands bands={st.bands} title={num('توزيع معدلات الطلبة حسب التقدير')} />
       {st.hardest.length > 0 && (
         <>
-          <div style={P.h2}>سادساً: المواد الأقل نسبة نجاح</div>
+          <div style={P.h2}>{num('المواد الأقل نسبة نجاح')}</div>
           <table className="print-table">
             <thead>
               <tr>
@@ -897,7 +939,7 @@ function CollegePrint({ st, official }: { st: CollegeStat; official: boolean }) 
       )}
       {st.top.length > 0 && (
         <>
-          <div style={P.h2}>سابعاً: أوائل الكلية</div>
+          <div style={P.h2}>{num('أوائل الكلية')}</div>
           <PrintTop rows={st.top.map((t) => ({ name: t.student.full_name, sub: `${t.department.name} — ${stageLabel(t.cls.stage)} — ${SHIFT_LABEL[t.cls.shift]}`, average: t.average, label: t.label }))} />
         </>
       )}
