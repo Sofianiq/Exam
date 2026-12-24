@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bandCounts, componentsOf, computeRow, rankDescending, sheetStats, summarizeStudent, type RowResult } from './calc'
+import { bandCounts, componentsOf, computeRow, rankDescending, finalStats, sheetStats, summarizeStudent, type RowResult } from './calc'
 import type { Settings } from './types'
 
 const settings: Settings = {
@@ -136,6 +136,11 @@ describe('statistics', () => {
     const rows = [g(20, null, null, 60), g(10, null, null, 30), g(25, null, null, 70), g(null, null, null, null)].map((v) => computeRow(theory, v, settings))
     const s = sheetStats(rows)
     expect(s).toMatchObject({ count: 4, complete: 3, graded: 3, pass: 2, fail: 1, max: 95, min: 40, avg: 71.67 })
+  })
+  it('final statistics follow the final grade after the second round (as the printed sheet shows)', () => {
+    const rows = [g(20, null, null, 60), { ...g(20, null, null, 10), r2_final_theory: 45 }, { ...g(20, null, null, null), special: 'absent' as const, r2_final_theory: 40 }].map((v) => computeRow(theory, v, { ...settings, second_round_deduction: 0 }))
+    expect(sheetStats(rows)).toMatchObject({ pass: 1, fail: 1, special: 1 })
+    expect(finalStats(rows)).toMatchObject({ count: 3, pass: 3, fail: 0, special: 0, min: 60, max: 80 })
   })
   it('ranks with ties like Excel RANK', () => {
     expect(rankDescending([80, 90, 80, null, 70])).toEqual([2, 1, 2, null, 4])

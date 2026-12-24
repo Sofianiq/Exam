@@ -1,11 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
-import { CheckCircle2, DatabaseBackup, Lock, LockOpen, Undo2 } from 'lucide-react'
+import { CheckCircle2, DatabaseBackup, DatabaseZap, Lock, LockOpen, Undo2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { isActive, useAnnouncements } from '../app/announcements'
 import { BACKUP_EVERY_DAYS, backupAgeDays, backupAgeText, backupDue } from '../app/backup'
 import { useBackupDownload, useLastBackup } from '../app/useBackup'
-import { completionOf, studentCount, useCourseworkDone, useProgress, useSubjects } from '../app/queries'
+import { completionOf, studentCount, useCourseworkDone, useProgress, useSchemaOutdated, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { SubjectCard } from '../components/SubjectCard'
 import { AnnouncementCard } from '../components/AnnouncementCard'
@@ -13,9 +13,9 @@ import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, EmptyState, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, STATUS_TONE, StatusBar, StatusMark, buttonClass, cx } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime, fmtPct, yearLabel } from '../lib/format'
-import { ACTION_LABEL, CW_STATUS_LABEL, ROLE_LABEL, STATUS_LABEL } from '../lib/labels'
-import { canEditSettings, canSeeAudit, canToggleEntry, canViewAll, entryOpenFor, gradesHiddenFor } from '../lib/perm'
-import type { SubjectProgress, SubjectStatus } from '../lib/types'
+import { ACTION_LABEL, CW_STATUS_LABEL, ROLE_LABEL, SHIFT_LABEL, STATUS_LABEL, stageShort } from '../lib/labels'
+import { canEditSettings, canReview, canSeeAudit, canToggleEntry, canViewAll, entryOpenFor, gradesHiddenFor } from '../lib/perm'
+import type { Subject, SubjectProgress, SubjectStatus } from '../lib/types'
 
 /*
  * لوحة المتابعة بلغة «السجلّ». البيانات والاستعلامات والشروط كما كانت؛ تغيّر العرض فقط:
@@ -388,34 +388,69 @@ function AttentionList({ rows }: { rows: SubjectProgress[] }) {
   const s = useSession()
   const subjectsQ = useSubjects({ year_id: s.yearId }, canViewAll(s.profile) || s.profile.role === 'head')
   const names = new Map(subjectsQ.data?.map((x) => [x.id, x]))
-  const returned = rows.filter((r) => r.status === 'returned')
-  const submitted = rows.filter((r) => r.status === 'submitted')
   const notStarted = rows.filter((r) => r.n_students > 0 && r.n_complete === 0 && r.status === 'draft')
-  const items = [...submitted.map((r) => ({ r, status: 'submitted' as const })), ...returned.map((r) => ({ r, status: 'returned' as const }))].slice(0, 6)
+  // ما ينتظر اللجنة في المسارات الثلاثة (القائمة، والسعي، والدور الثاني)، ثم القوائم المعادة
+  const pick = (test: (x: Subject, r: SubjectProgress) => boolean, status: SubjectStatus, label: string, query = '') =>
+    rows.flatMap((r) => {
+      const x = names.get(r.subject_id)
+      return x && test(x, r) ? [{ key: `${label}|${x.id}`, x, status, label, to: `/subjects/${x.id}${query}` }] : []
+    })
+  const waiting = [
+    ...pick((x) => x.status === 'submitted', 'submitted', STATUS_LABEL.submitted),
+    ...pick((x) => x.coursework_max > 0 && x.cw_status === 'submitted', 'submitted', 'سعي بانتظار الاعتماد'),
+    ...pick((x) => x.status === 'approved' && x.r2_status === 'submitted', 'submitted', 'دور ثانٍ بانتظار التدقيق', '?round=2'),
+  ]
+  const all = [...waiting, ...pick((x) => x.status === 'returned', 'returned', STATUS_LABEL.returned)]
+  const items = all.slice(0, 6)
   return (
     <Section title="يتطلب انتباهك" subtitle={`${notStarted.length} مادة لم يبدأ إدخال درجاتها بعد`}>
       <ul className="divide-y divide-line">
         {canEditSettings(s.profile) && <BackupReminder />}
-        {items.map(({ r, status }) => {
-          const sub = names.get(r.subject_id)
-          return (
-            <li key={r.subject_id}>
-              <Link to={`/subjects/${r.subject_id}`} className="flex items-center justify-between gap-3 px-5 py-2.5 transition-colors hover:bg-surface-2/60">
-                <span className="min-w-0">
-                  <span className="block truncate text-body font-medium text-ink">{sub?.name ?? '…'}</span>
-                  <span className="block truncate text-meta text-muted">{s.deptById(r.department_id)?.name}</span>
+        {s.profile.role === 'admin' && <SchemaNotice />}
+        {items.map(({ key, x, status, label, to }) => (
+          <li key={key}>
+            <Link to={to} className="flex items-center justify-between gap-3 px-5 py-2.5 transition-colors hover:bg-surface-2/60">
+              <span className="min-w-0">
+                <span className="block truncate text-body font-medium text-ink">{x.name}</span>
+                <span className="block truncate text-meta text-muted">
+                  {s.deptById(x.department_id)?.name} · {stageShort(x.stage)} · {SHIFT_LABEL[x.shift]}
                 </span>
-                <StatusMark tone={STATUS_TONE[status]} shape={STATUS_SHAPE[status]}>
-                  {STATUS_LABEL[status]}
-                </StatusMark>
-              </Link>
-            </li>
-          )
-        })}
+              </span>
+              <StatusMark tone={STATUS_TONE[status]} shape={STATUS_SHAPE[status]}>
+                {label}
+              </StatusMark>
+            </Link>
+          </li>
+        ))}
+        {canReview(s.profile) && waiting.length > 6 && (
+          <li>
+            <Link to="/review" className="block px-5 py-2.5 text-center text-meta font-medium text-primary-text hover:underline">
+              كل ما ينتظر التدقيق ({waiting.length})
+            </Link>
+          </li>
+        )}
         {items.length === 0 && <li className="px-5 py-5 text-center text-meta text-muted">لا توجد قوائم بانتظار إجراء.</li>}
       </ul>
       {canToggleEntry(s.profile) && <EntryLine />}
     </Section>
+  )
+}
+
+/** قاعدة البيانات أقدم من التطبيق: لا يتوقف شيء، لكن بعض المزايا تعمل جزئياً حتى يُشغَّل الملف */
+function SchemaNotice() {
+  if (!useSchemaOutdated(true)) return null
+  return (
+    <li className="border-s-[3px] border-s-warning px-5 py-3.5" data-schema-notice>
+      <div className="flex items-start gap-2.5">
+        <DatabaseZap className="mt-0.5 size-4 shrink-0 text-warning" />
+        <div className="min-w-0 flex-1">
+          <div className="text-body font-medium text-ink">قاعدة البيانات تحتاج إلى تحديث</div>
+          <p className="text-meta text-muted">
+            انسخ ملف <span dir="ltr">supabase/schema.sql</span> الأحدث إلى SQL Editor في Supabase ثم اضغط Run. لا يحذف الملف أي بيانات، ويعمل النظام قبله كالمعتاد مع نقص في المزايا الجديدة.
+          </p>
+        </div>
+      </div>
+    </li>
   )
 }
 

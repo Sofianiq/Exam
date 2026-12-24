@@ -32,7 +32,8 @@ import type { AppealStatus, GradeAppeal,
   Term,
   VerifiedResult,
 } from '../lib/types'
-import { AppError, type Backend, type StudentPatch, type SubjectFilter } from './backend'
+import { arabicPattern, toLatinDigits } from '../lib/parse'
+import { AppError, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
 
 interface PgError {
   message: string
@@ -76,7 +77,7 @@ export function translateError(e: PgError | Error | unknown): AppError {
   }
   // دالة أو عمود غير موجود: الواجهة أحدث من قاعدة البيانات
   if (err.code === 'PGRST202' || err.code === '42883' || err.code === '42703' || /Could not find the function|schema cache/i.test(msg)) {
-    return new AppError('هذه الخاصية تتطلب تحديث قاعدة البيانات: شغّل ملف supabase/schema.sql الأحدث في SQL Editor ثم أعد المحاولة.')
+    return new AppError('هذه الخاصية تتطلب تحديث قاعدة البيانات: شغّل ملف supabase/schema.sql الأحدث في SQL Editor ثم أعد المحاولة.', { outdated: true })
   }
   if (err.code === '23503') return new AppError('لا يمكن تنفيذ العملية لوجود بيانات مرتبطة.')
   if (err.code === '23514' || err.code === '22P02') return new AppError('قيمة غير صالحة. تحقق من البيانات المدخلة.')
@@ -340,12 +341,19 @@ export class SupabaseBackend implements Backend {
   }
 
   async searchStudents(yearId: string, query: string): Promise<Student[]> {
-    const term = query.replace(/[,()%*\\]/g, ' ').trim()
+    const term = toLatinDigits(query).replace(/[,()%*\\]/g, ' ').trim()
     if (term.length < 2) return []
-    let q = this.sb.from('students').select('*').eq('year_id', yearId)
+    const find = async (column: string, op: string, value: string) =>
+      must(await this.sb.from('students').select('*').eq('year_id', yearId).filter(column, op, value).order('full_name').limit(60)) as Student[]
     // البحث بالرقم الجامعي إذا كان النص أرقاماً
-    q = /^\d{4,}$/.test(term) ? q.like('student_no', `%${term}%`) : q.ilike('full_name', `%${term}%`)
-    return must(await q.order('full_name').limit(60)) as Student[]
+    if (/^\d{4,}$/.test(term)) return find('student_no', 'like', `%${term}%`)
+    const pattern = arabicPattern(term)
+    if (!pattern) return []
+    // «احمد» يجد «أحمد»، و«عبدالله» يجد «عبد الله». إن لم يدعم الخادم البحث بالأنماط يُستعمل البحث الحرفي
+    return find('full_name', 'imatch', pattern).catch((e) => {
+      if (e instanceof AppError && e.network) throw e
+      return find('full_name', 'ilike', `%${term}%`)
+    })
   }
 
   async findStudentsByNo(studentNo: string): Promise<Student[]> {
@@ -366,6 +374,18 @@ export class SupabaseBackend implements Backend {
   async updateStudent(id: string, patch: StudentPatch): Promise<void> {
     const rows = must(await this.sb.from('students').update(patch).eq('id', id).select('id'))
     if (!rows || rows.length === 0) throw new AppError('ليست لديك صلاحية تعديل هذا الطالب.')
+  }
+
+  async setStudentDetails(rows: ({ id: string } & StudentDetails)[]): Promise<number> {
+    if (!rows.length) return 0
+    try {
+      return await this.rpc<number>('set_student_details', { p_rows: rows })
+    } catch (e) {
+      if (!(e instanceof AppError) || !e.outdated) throw e
+      // قاعدة بيانات أقدم من الإصدار 12: تعديل كل طالب على حدة (الصلاحية نفسها)
+      await parallel(rows, 6, ({ id, ...patch }) => this.updateStudent(id, patch))
+      return rows.length
+    }
   }
 
   async deleteStudent(id: string): Promise<void> {
@@ -648,9 +668,18 @@ export class SupabaseBackend implements Backend {
     if (f.department_id) q = q.eq('department_id', f.department_id)
     if (f.action_prefix) q = q.like('action', `${f.action_prefix}%`)
     if (f.before_id) q = q.lt('id', f.before_id)
-    const term = f.search?.replace(/[,()%*\\]/g, ' ').trim()
-    if (term) q = q.or(`summary.ilike.*${term}*,user_name.ilike.*${term}*`)
+    const pattern = arabicPattern(f.search ?? '')
+    if (pattern) q = q.or(`summary.imatch."${pattern}",user_name.imatch."${pattern}"`)
     return must(await q) as AuditEntry[]
+  }
+
+  async schemaVersion(): Promise<number> {
+    try {
+      return await this.rpc<number>('schema_version', {})
+    } catch (e) {
+      if (e instanceof AppError && e.outdated) return 0
+      throw e
+    }
   }
 
   async exportSnapshot(): Promise<Record<string, unknown>> {

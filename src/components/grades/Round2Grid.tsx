@@ -2,9 +2,10 @@ import { memo, useMemo, useRef, type ClipboardEvent, type KeyboardEvent } from '
 import { componentsOf, R2_OF, type ComponentDef } from '../../lib/calc'
 import { fmtNum } from '../../lib/format'
 import { SPECIAL_LABEL } from '../../lib/labels'
-import { parseClipboardGrid, parseGradeInput } from '../../lib/parse'
+import { parseGradeInput } from '../../lib/parse'
 import type { R2Component, SpecialCode, Student, Subject } from '../../lib/types'
 import { cx } from '../ui'
+import { pickOld, planPaste, type PastePlan, type PasteUndo } from './pasteGrades'
 import type { DraftRow, ParsedRow } from './useGradeEditor'
 
 /** جدول الدور الثاني: السعي الفصلي ثابت، ويُعاد إدخال درجات الامتحان النهائي فقط */
@@ -16,7 +17,8 @@ export function Round2Grid({
   parsed,
   readOnly,
   onChange,
-  onPasteRows,
+  roster = students,
+  onPaste,
 }: {
   subject: Subject
   students: Student[]
@@ -25,7 +27,8 @@ export function Round2Grid({
   parsed: Record<string, ParsedRow>
   readOnly: boolean
   onChange: (studentId: string, patch: Partial<DraftRow>) => void
-  onPasteRows?: (count: number) => void
+  roster?: Student[]
+  onPaste?: (plan: PastePlan, undo: PasteUndo) => void
 }) {
   const cols = useMemo<R2Col[]>(
     () => componentsOf(subject).filter((c) => c.group === 'final').map((c) => ({ ...c, key2: R2_OF[c.key] as R2Component })),
@@ -33,8 +36,8 @@ export function Round2Grid({
   )
   const showSum = cols.length > 1
   const tableRef = useRef<HTMLTableElement>(null)
-  const latest = useRef({ students, cols, onChange, onPasteRows })
-  latest.current = { students, cols, onChange, onPasteRows }
+  const latest = useRef({ students, cols, drafts, onChange, roster, onPaste })
+  latest.current = { students, cols, drafts, onChange, roster, onPaste }
 
   // معالجات ثابتة المرجع حتى لا تُعاد رسم كل الصفوف عند الكتابة في صف واحد
   const h = useMemo<R2Handlers>(() => {
@@ -64,11 +67,10 @@ export function Round2Grid({
         const text = e.clipboardData.getData('text/plain')
         if (!/[\t\n]/.test(text.trim())) return
         e.preventDefault()
-        const { students: list, cols: cs, onChange: change, onPasteRows: pasted } = latest.current
-        let rows = 0
-        parseClipboardGrid(text).forEach((cells, dr) => {
-          const st = list[r + dr]
-          if (!st) return
+        const { students: list, cols: cs, onChange: change } = latest.current
+        const plan = planPaste(text, list, r, latest.current.roster)
+        const undo: PasteUndo = []
+        for (const { student: st, cells } of plan.rows) {
           const patch: Partial<DraftRow> = {}
           cells.forEach((raw, dc) => {
             const col = cs[c + dc]
@@ -79,10 +81,10 @@ export function Round2Grid({
               patch[col.key2] = ''
             } else patch[col.key2] = raw.trim()
           })
+          undo.push([st.id, pickOld(latest.current.drafts[st.id], patch)])
           change(st.id, patch)
-          rows++
-        })
-        pasted?.(rows)
+        }
+        latest.current.onPaste?.(plan, undo)
       },
     }
   }, [])

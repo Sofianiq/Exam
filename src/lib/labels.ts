@@ -48,6 +48,8 @@ export const STUDENT_STATUS_LABEL: Record<StudentStatus, string> = {
   postponed: 'مؤجل',
 }
 
+export const GENDER_LABEL: Record<'male' | 'female', string> = { male: 'ذكر', female: 'أنثى' }
+
 export const ACTION_LABEL: Record<string, string> = {
   'auth.login': 'تسجيل دخول',
   'auth.logout': 'تسجيل خروج',
@@ -66,6 +68,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'subject.cw_returned': 'إعادة فتح السعي للتدريسي',
   'student.import': 'إضافة طلبة',
   'student.update': 'تعديل طالب',
+  'student.details': 'إكمال بيانات طلبة',
   'student.delete': 'حذف طالب',
   'entry.open': 'فتح الإدخال',
   'entry.close': 'غلق الإدخال',
@@ -90,6 +93,10 @@ export const ACTION_LABEL: Record<string, string> = {
   'portal.settings': 'إعدادات بوابة الطالب',
   'portal.appeals': 'فتح/إغلاق طلبات إعادة النظر',
   'appeal.respond': 'رد على طلب إعادة نظر',
+  'announcement.create': 'نشر إعلان',
+  'announcement.update': 'تعديل إعلان',
+  'announcement.delete': 'حذف إعلان',
+  'user.departments': 'تعديل أقسام تدريسي',
   'legacy.import': 'ترحيل بيانات النظام السابق',
   'legacy.undo': 'التراجع عن ترحيل',
 }
@@ -102,6 +109,65 @@ export const APPEAL_STATUS_LABEL: Record<AppealStatus, string> = {
 }
 
 export const TITLES = ['أ.د.', 'أ.م.د.', 'م.د.', 'م.م.', 'م.', 'د.', 'أ.']
+
+/** أسماء حقول الدرجات كما تظهر في سجل العمليات */
+export const GRADE_FIELD_LABEL: Record<string, string> = {
+  cw_theory: 'السعي',
+  cw_practical: 'السعي العملي',
+  final_practical: 'العملي النهائي',
+  final_theory: 'الامتحان النهائي',
+  special: 'الحالة الخاصة',
+  decision: 'درجات القرار',
+  r2_final_practical: 'العملي النهائي (الدور الثاني)',
+  r2_final_theory: 'الامتحان النهائي (الدور الثاني)',
+  r2_special: 'حالة الدور الثاني',
+  r2_decision: 'درجات القرار (الدور الثاني)',
+  final_override: 'الدرجة المثبتة',
+  note: 'الملاحظة',
+}
+
+/** أسماء حقول بقية السجلات (الطلبة، المواد، الحسابات، الإعدادات) كما تظهر في سجل العمليات */
+export const RECORD_FIELD_LABEL: Record<string, string> = {
+  full_name: 'الاسم',
+  status: 'الحالة',
+  notes: 'الملاحظات',
+  gender: 'الجنس',
+  student_no: 'الرقم الجامعي',
+  stage: 'المرحلة',
+  shift: 'الدراسة',
+  term: 'الفصل',
+  name: 'الاسم',
+  code: 'الرمز',
+  units: 'الوحدات',
+  teacher_ids: 'التدريسيون',
+  coursework_max: 'السعي من',
+  cw_practical_max: 'السعي العملي من',
+  practical_max: 'العملي النهائي من',
+  final_max: 'الامتحان النهائي من',
+  ministerial: 'مادة وزارية',
+  final_min: 'حد الامتحان التقويمي',
+  r2_deduction: 'خصم الدور الثاني',
+  title: 'اللقب',
+  role: 'الدور',
+  department_id: 'القسم',
+  extra_department_ids: 'الأقسام الإضافية',
+  active: 'الحساب فعّال',
+  username: 'اسم المستخدم',
+  university_name: 'اسم الجامعة',
+  college_name: 'اسم الكلية',
+  pass_mark: 'درجة النجاح',
+  rounding: 'التقريب',
+  grade_scale: 'جدول التقديرات',
+  average_mode: 'طريقة المعدل',
+  idle_minutes: 'دقائق الخمول قبل الخروج',
+  current_year_id: 'السنة الدراسية الحالية',
+  max_failed_subjects: 'أقصى عدد مواد التحميل',
+  second_round_cap: 'سقف الدور الثاني',
+  second_round_deduction: 'خصم الدور الثاني',
+  hide_grades_when_closed: 'حجب الدرجات عند الغلق',
+  dean_name: 'اسم العميد',
+  committee_head_name: 'اسم رئيس اللجنة',
+}
 
 /** التسمية المختصرة لنتيجة الطالب في القوائم (نُقلت حرفياً من صفحة النتائج لتُستعمل في أكثر من مكان) */
 export const RESULT_SHORT: Record<ResultStatus, string> = {

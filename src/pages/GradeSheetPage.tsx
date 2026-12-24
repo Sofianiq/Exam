@@ -30,13 +30,14 @@ import { AttendancePrint } from '../components/grades/AttendancePrint'
 import { CourseworkBadge, CourseworkStaffBar, CourseworkTeacherPanel } from '../components/grades/CourseworkPanel'
 import { CourseworkPrint } from '../components/grades/CourseworkPrint'
 import { GradeGrid } from '../components/grades/GradeGrid'
+import { pasteMessage, type PastePlan, type PasteUndo } from '../components/grades/pasteGrades'
 import { draftKey, studentsText } from '../components/grades/localDrafts'
 import { Round2Grid } from '../components/grades/Round2Grid'
 import { SubjectPrint } from '../components/grades/SubjectPrint'
 import { useGradeEditor } from '../components/grades/useGradeEditor'
 import { Button, Callout, Card, Checkbox, Figures, Kbd, LoadingBlock, PageHeader, ProgressBar, Segmented, Shape, StatusBadge, StatusMark, cx } from '../components/ui'
 import { backend } from '../data'
-import { bandCounts, sheetStats } from '../lib/calc'
+import { bandCounts, finalStats, sheetStats } from '../lib/calc'
 import { courseworkComplete, courseworkStats } from '../lib/coursework'
 import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, yearLabel } from '../lib/format'
 import { CW_STATUS_LABEL, SHIFT_LABEL, SPECIAL_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
@@ -265,6 +266,12 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
 
   const refresh = () => invalidate('subject', 'subjects', 'progress', 'audit', 'grades')
 
+  const onPaste = (plan: PastePlan, undo: PasteUndo) => {
+    const m = pasteMessage(plan)
+    if (m.tone === 'error') toast.error(m.text)
+    else toast[m.tone](m.text, { label: 'تراجع', run: () => undo.forEach(([id, before]) => editor.update(id, before)) })
+  }
+
   /** يحفظ المعلَّق قبل الإرسال أو الرفع، ويبيّن السبب الحقيقي إن تعذر (قيم غير صحيحة أو اتصال) */
   const flushBefore = async (what: string) => {
     if (await editor.flush()) return true
@@ -429,7 +436,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
         teachers,
         students,
         rows: editor.parsed,
-        stats,
+        stats: finalStats(results),
       })
       void backend.logEvent('report.export', `تصدير Excel — ${subject.name}`)
     } catch (e) {
@@ -700,7 +707,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
           {!readOnly && (
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted">
               <Info className="size-4 shrink-0 text-faint" />
-              <span>الصق عموداً من Excel مباشرة</span>
+              <span>الصق من Excel: عمود الدرجات بترتيب القائمة، أو الاسم مع الدرجة فتُطابَق بالأسماء</span>
               <span>«غ» غائب، «ح» محروم، «م» مؤجل</span>
               <span className="flex items-center gap-1">
                 الأسهم و<Kbd>Enter</Kbd> للتنقل
@@ -731,7 +738,8 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
                 parsed={editor.parsed}
                 readOnly={readOnly}
                 onChange={editor.update}
-                onPasteRows={(n) => toast.info(`تم لصق درجات ${n} طالب`)}
+                roster={r2Students}
+                onPaste={onPaste}
               />
             </div>
           )
@@ -749,7 +757,8 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
               highlightMissing={highlight}
               dirtyIds={editor.dirtyIds}
               onChange={editor.update}
-              onPasteRows={(n) => toast.info(`تم لصق درجات ${n} طالب`)}
+              roster={students}
+              onPaste={onPaste}
             />
           </div>
         )}
@@ -811,7 +820,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
         ) : teacherView && cwStats ? (
           <CourseworkPrint subject={subject} students={students} parsed={editor.parsed} stats={cwStats} teachers={teachers} />
         ) : (
-          <SubjectPrint subject={subject} students={students} parsed={editor.parsed} stats={stats} teachers={teachers} />
+          <SubjectPrint subject={subject} students={students} parsed={editor.parsed} stats={finalStats(results)} teachers={teachers} />
         ))}
     </div>
   )

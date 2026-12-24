@@ -606,6 +606,8 @@ async function main() {
       .sort((a, b) => a.term - b.term)
     const st = db.students.find((x) => x.department_id === 'd-rad' && x.stage === 2 && x.shift === 'morning' && x.year_id === y && x.status === 'active')
     cls.forEach((sub, i) => {
+      // القائمة من الدرجات المعتمدة وحدها
+      Object.assign(sub, { status: 'approved', r2_status: 'approved' })
       let g = db.grades.find((x) => x.subject_id === sub.id && x.student_id === st.id)
       if (!g) db.grades.push((g = { subject_id: sub.id, student_id: st.id, note: null, updated_at: new Date().toISOString(), updated_by: null }))
       const f = i === 0 ? 0.3 : 0.8

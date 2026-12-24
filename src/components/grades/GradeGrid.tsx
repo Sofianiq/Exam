@@ -2,9 +2,10 @@ import { memo, useLayoutEffect, useMemo, useRef, type ClipboardEvent, type Keybo
 import { componentsOf, type ComponentDef } from '../../lib/calc'
 import { fmtNum } from '../../lib/format'
 import { SPECIAL_LABEL } from '../../lib/labels'
-import { parseClipboardGrid, parseGradeInput } from '../../lib/parse'
+import { parseGradeInput } from '../../lib/parse'
 import type { GradeComponent, SpecialCode, Student, Subject } from '../../lib/types'
 import { cx } from '../ui'
+import { pickOld, planPaste, type PastePlan, type PasteUndo } from './pasteGrades'
 import type { DraftRow, ParsedRow } from './useGradeEditor'
 
 interface Props {
@@ -17,7 +18,9 @@ interface Props {
   readOnly: boolean
   highlightMissing: boolean
   onChange: (studentId: string, patch: Partial<DraftRow>) => void
-  onPasteRows?: (count: number) => void
+  /** كل طلبة القائمة (للمطابقة بالأسماء عند اللصق ولو كان الجدول مصفّى) */
+  roster?: Student[]
+  onPaste?: (plan: PastePlan, undo: PasteUndo) => void
   /** الطلبة الذين عُدّلت درجاتهم ولم تُحفظ بعد (للإشارة في الجدول) */
   dirtyIds?: ReadonlySet<string>
   /**
@@ -49,7 +52,7 @@ interface Handlers {
   commitSpecial: (studentId: string, key: GradeComponent, raw: string, max: number) => void
 }
 
-export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnly, highlightMissing, onChange, onPasteRows, dirtyIds, lock, courseworkOnly = false }: Props) {
+export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnly, highlightMissing, onChange, roster = students, onPaste, dirtyIds, lock, courseworkOnly = false }: Props) {
   const lockCw = lock ? lock.coursework : readOnly
   const lockFin = lock ? lock.final : readOnly
   const layout = useMemo<Layout>(() => {
@@ -85,8 +88,8 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
     return () => ro.disconnect()
   }, [])
 
-  const latest = useRef({ students, layout, onChange, onPasteRows })
-  latest.current = { students, layout, onChange, onPasteRows }
+  const latest = useRef({ students, layout, drafts, onChange, roster, onPaste })
+  latest.current = { students, layout, drafts, onChange, roster, onPaste }
 
   const handlers = useMemo<Handlers>(() => {
     const focusCell = (r: number, c: number) => {
@@ -120,11 +123,10 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
         const text = e.clipboardData.getData('text/plain')
         if (!/[\t\n]/.test(text.trim())) return
         e.preventDefault()
-        const { students: list, layout: lay, onChange: change, onPasteRows: pasted } = latest.current
-        let rows = 0
-        parseClipboardGrid(text).forEach((cells, dr) => {
-          const st = list[r + dr]
-          if (!st) return
+        const { students: list, layout: lay, onChange: change } = latest.current
+        const plan = planPaste(text, list, r, latest.current.roster)
+        const undo: PasteUndo = []
+        for (const { student: st, cells } of plan.rows) {
           const patch: Partial<DraftRow> = {}
           cells.forEach((raw, dc) => {
             const comp = lay.comps[c + dc]
@@ -139,10 +141,10 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
               patch[comp.key] = raw.trim()
             }
           })
+          undo.push([st.id, pickOld(latest.current.drafts[st.id], patch)])
           change(st.id, patch)
-          rows++
-        })
-        pasted?.(rows)
+        }
+        latest.current.onPaste?.(plan, undo)
       },
     }
   }, [])

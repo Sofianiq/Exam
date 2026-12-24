@@ -54,4 +54,10 @@ describe('carried students', () => {
     // صف ليست له إلا مواد فصل واحد: لا نتيجة سنوية بعد
     expect(buildCarriedReport(subs.slice(0, 2), studs, grades, settings).students).toEqual([])
   })
+
+  it('lists carried students from approved grades only', () => {
+    // قائمة مادة d لم تُعتمد بعد، أو دور ثانٍ لم يُعتمد: النتيجة ليست نهائية فلا يُدرج أحد
+    expect(buildCarriedReport([subs[0], subs[1], subs[2], subject('d', 2, { status: 'submitted' })], studs, grades, settings).students).toEqual([])
+    expect(buildCarriedReport([subject('a', 1, { r2_status: 'submitted' }), subs[1], subs[2], subs[3]], studs, grades, settings).students).toEqual([])
+  })
 })

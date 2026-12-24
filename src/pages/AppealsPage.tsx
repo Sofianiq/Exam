@@ -230,7 +230,7 @@ function WindowCard({ canEdit }: { canEdit: boolean }) {
       {canEdit && q.data && (
         <div className="flex flex-wrap items-end gap-3 px-5 py-4">
           <Field label="ملاحظة للطلبة (اختيارية)" hint="مثلاً: تُقبل الطلبات حتى نهاية الأسبوع." className="min-w-64 flex-1">
-            <Input value={noteValue} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+            <Input value={noteValue} maxLength={300} onChange={(e) => setNote(e.target.value)} />
           </Field>
           {open && note !== null && note !== (q.data.settings.appeals_note ?? '') && (
             <Button loading={busy} onClick={() => void save(true)}>

@@ -13,4 +13,5 @@ const key = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim
 export const backend: Backend = url && key ? new SupabaseBackend(url, key) : new DemoBackend()
 export const isDemo = backend.mode === 'demo'
 export { AppError, isNetworkError } from './backend'
-export type { Backend, SubjectFilter, StudentPatch } from './backend'
+export { SCHEMA_VERSION } from './backend'
+export type { Backend, SubjectFilter, StudentDetails, StudentPatch } from './backend'

@@ -38,13 +38,14 @@ export function CarriedPage() {
   const gradesQ = useGrades(subjects.map((x) => x.id))
   const loading = subjectsQ.isLoading || studentsQ.isLoading || (subjects.length > 0 && gradesQ.isLoading)
   const error = subjectsQ.error ?? studentsQ.error ?? gradesQ.error
-  const report = useMemo(() => (loading ? null : buildCarriedReport(subjects, students, gradesQ.data ?? [], s.settings)), [loading, subjects, students, gradesQ.data, s.settings])
+  const report = useMemo(() => (loading ? null : buildCarriedReport(subjects, students, gradesQ.data ?? [], s.settings, s.departments)), [loading, subjects, students, gradesQ.data, s.settings, s.departments])
   const stages = useMemo(() => [...new Set((subjectsQ.data ?? []).filter((x) => !dept || x.department_id === dept).map((x) => x.stage))].sort(), [subjectsQ.data, dept])
 
   if (!canViewAll(s.profile) && !isHead) return <NotFoundPage />
 
   const deptName = dept ? (s.deptById(dept)?.name ?? '') : 'كل الأقسام'
   const scopeText = [dept ? `قسم ${deptName}` : 'كل الأقسام', stage ? `المرحلة ${stageShort(stage)}` : '', shift ? SHIFT_LABEL[shift] : ''].filter(Boolean).join(' — ')
+  const unapproved = subjects.filter((x) => x.status !== 'approved' || (x.r2_status !== 'approved' && x.r2_status !== 'draft')).length
   const totalSubjects = report?.students.reduce((a, c) => a + c.subjects.length, 0) ?? 0
 
   const exportExcel = async () => {
@@ -209,11 +210,17 @@ export function CarriedPage() {
               />
             </div>
 
+            {unapproved > 0 && (
+              <Callout tone="warning">
+                {unapproved === 1 ? 'قائمة واحدة غير معتمدة' : unapproved === 2 ? 'قائمتان غير معتمدتين' : `${unapproved} ${unapproved <= 10 ? 'قوائم' : 'قائمة'} غير معتمدة`} بعد في هذا النطاق. لا يظهر طلبة صفوفها هنا حتى تعتمد
+                اللجنة قوائم الفصلين والدور الثاني.
+              </Callout>
+            )}
             <Card>
               <CardHeader title="قائمة الطلبة المحمّلين" subtitle={scopeText} icon={<UsersRound className="size-5" />} />
               {report.students.length === 0 ? (
                 <EmptyState icon={<UsersRound className="size-5" />} title="لا يوجد طلبة محمّلون">
-                  لا يوجد طالب «ناجح بالتحميل» في هذا النطاق حتى الآن. تظهر القائمة بعد رصد نتائج الدور الثاني.
+                  لا يوجد طالب «ناجح بالتحميل» في هذا النطاق حتى الآن. تظهر القائمة بعد اعتماد قوائم الفصلين ونتائج الدور الثاني.
                 </EmptyState>
               ) : (
                 <div className="overflow-x-auto">{table(false)}</div>

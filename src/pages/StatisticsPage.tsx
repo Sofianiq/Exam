@@ -1,4 +1,4 @@
-import { AlertTriangle, Award, BarChart3, BookMarked, FileSpreadsheet, GraduationCap, Printer, RotateCcw, TrendingDown, TrendingUp, UserX, Users } from 'lucide-react'
+import { AlertTriangle, Award, BarChart3, BookMarked, CircleSlash, FileSpreadsheet, GraduationCap, Printer, RotateCcw, TrendingDown, TrendingUp, UserX, Users } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { printPage, usePrinting } from '../app/print'
 import { useGrades, useSubjects, useYearStudents } from '../app/queries'
@@ -248,8 +248,8 @@ function Kpis({ c, excluded }: { c: Counts; excluded: Excluded }) {
   const of = (n: number) => fmtPct(c.students ? n / c.students : null)
   const unsettled = c.incomplete ? `${c.incomplete} نتيجة غير محسومة${c.undecided ? ` (منها ${c.undecided} بانتظار قرار اللجنة — مرحلة رابعة)` : ''}` : 'كل النتائج مكتملة'
   return (
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
-      <StatCard label="الطلبة" value={c.students} hint={[unsettled, excludedText(excluded)].filter(Boolean).join(' · ')} icon={<Users className="size-5" />} />
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <StatCard label="الطلبة" value={c.students} hint={unsettled} icon={<Users className="size-5" />} />
       <StatCard
         label="نسبة النجاح"
         value={fmtPct(c.passRate)}
@@ -265,6 +265,12 @@ function Kpis({ c, excluded }: { c: Counts; excluded: Excluded }) {
       <StatCard label="ناجح ومحمل" value={c.passCarry} hint={`نسبة التحميل ${of(c.passCarry)}`} icon={<BookMarked className="size-5" />} />
       <StatCard label="مكمل" value={c.carry} hint={c.carry ? 'بانتظار الدور الثاني' : `أُحيل إلى الدور الثاني ${c.referred} طالب`} icon={<RotateCcw className="size-5" />} />
       <StatCard label="راسب" value={c.fail} hint={`نسبة الرسوب ${of(c.fail)}`} icon={<UserX className="size-5" />} />
+      <StatCard
+        label="المستبعدون"
+        value={excluded.postponed + excluded.withdrawn}
+        hint={excluded.postponed + excluded.withdrawn ? `مؤجل ${excluded.postponed} · منسحب ${excluded.withdrawn}` : 'لا يوجد مؤجل أو منسحب'}
+        icon={<CircleSlash className="size-5" />}
+      />
       <StatCard label="المعدل العام" value={fmtNum(c.average) || '—'} hint={c.highest != null ? `أعلى معدل ${fmtNum(c.highest)}` : undefined} icon={<Award className="size-5" />} />
     </div>
   )
@@ -330,11 +336,13 @@ function CountCells({ c }: { c: Counts }) {
 
 const COUNT_HEADS = ['الطلبة', 'ناجح', 'ناجح ومحمل', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'تركيب النتيجة', 'المعدل']
 
-function GroupTable({ title, rows }: { title: string; rows: GroupStat[] }) {
-  if (!rows.length) return null
+/** النتائج حسب المرحلة ونوع الدراسة والجنس في جدول واحد، فتُقارن الأعمدة بين الأقسام الثلاثة */
+function BreakdownCard({ sections }: { sections: { title: string; rows: GroupStat[] }[] }) {
+  const shown = sections.filter((x) => x.rows.length > 0)
+  if (!shown.length) return null
   return (
     <Card>
-      <CardHeader title={title} />
+      <CardHeader title="حسب المرحلة ونوع الدراسة والجنس" icon={<Users className="size-5" />} />
       <div className="overflow-x-auto">
         <table className="table-base">
           <thead>
@@ -347,14 +355,21 @@ function GroupTable({ title, rows }: { title: string; rows: GroupStat[] }) {
               ))}
             </tr>
           </thead>
-          <tbody>
-            {rows.map((g) => (
-              <tr key={g.label}>
-                <td className="font-medium whitespace-nowrap">{g.label}</td>
-                <CountCells c={g.counts} />
+          {shown.map((x) => (
+            <tbody key={x.title}>
+              <tr>
+                <th scope="rowgroup" colSpan={COUNT_HEADS.length + 1} className="bg-surface-2 text-start">
+                  {x.title}
+                </th>
               </tr>
-            ))}
-          </tbody>
+              {x.rows.map((g) => (
+                <tr key={g.label}>
+                  <td className="font-medium whitespace-nowrap">{g.label}</td>
+                  <CountCells c={g.counts} />
+                </tr>
+              ))}
+            </tbody>
+          ))}
         </table>
       </div>
     </Card>
@@ -411,13 +426,13 @@ function CollegeView({ st, onOpen }: { st: CollegeStat; onOpen: (id: string) => 
 
       <ReferralCard rows={[...st.departments.map((d) => ({ label: d.department.name, c: d.counts })), { label: 'الكلية', c: st.counts }]} />
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <GroupTable title="حسب المرحلة الدراسية" rows={st.byStage} />
-        <div className="space-y-6">
-          <GroupTable title="حسب نوع الدراسة" rows={st.byShift} />
-          <GroupTable title="حسب الجنس" rows={st.byGender} />
-        </div>
-      </div>
+      <BreakdownCard
+        sections={[
+          { title: 'المرحلة', rows: st.byStage },
+          { title: 'نوع الدراسة', rows: st.byShift },
+          { title: 'الجنس', rows: st.byGender },
+        ]}
+      />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <BandsChart bands={st.bands} />

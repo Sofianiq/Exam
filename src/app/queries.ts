@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { backend, type SubjectFilter } from '../data'
+import { SCHEMA_VERSION, backend, type SubjectFilter } from '../data'
 import { courseworkComplete } from '../lib/coursework'
 import type { ClassKey, Grade, GradeRowInput, Shift, Subject, SubjectProgress } from '../lib/types'
 
@@ -94,6 +94,12 @@ export function patchSavedGrades(qc: QueryClient, subjectId: string, rows: Grade
     const ids = q.queryKey[1]
     if (Array.isArray(ids) && ids.includes(subjectId)) qc.setQueryData<Grade[]>(q.queryKey, (old) => (old ? applySaved(old, subjectId, rows, at) : old))
   }
+}
+
+/** إصدار قاعدة البيانات أقدم مما تحتاجه الواجهة: لم يُشغَّل ملف schema.sql الأحدث بعد (لمن يدير النظام) */
+export function useSchemaOutdated(enabled: boolean): boolean {
+  const q = useQuery({ queryKey: ['schema-version'], queryFn: () => backend.schemaVersion(), enabled, staleTime: 30 * 60_000 })
+  return q.data !== undefined && q.data < SCHEMA_VERSION
 }
 
 /** كل طلبة السنة الدراسية (للإحصاءات والفحص والقوائم): مفتاح واحد لكل الصفحات، ويتحدّث مع أي تعديل على الطلبة */

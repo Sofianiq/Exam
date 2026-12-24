@@ -234,6 +234,10 @@ export function sheetStats(results: RowResult[]): SheetStats {
   }
 }
 
+/** إحصاء الدرجات النهائية (بعد الدور الثاني والتسوية): يطابق عمود «الدرجة النهائية» في السجل المطبوع */
+export const finalStats = (results: RowResult[]): SheetStats =>
+  sheetStats(results.map((r) => ({ ...r, total: r.finalTotal, passed: r.finalPassed, special: r.finalSpecial })))
+
 /** ترتيب تنافسي (1، 2، 2، 4) تنازلياً — القيم الفارغة بلا ترتيب */
 export function rankDescending(values: (number | null)[]): (number | null)[] {
   return values.map((v) => (v == null ? null : values.filter((o) => o != null && o > v).length + 1))

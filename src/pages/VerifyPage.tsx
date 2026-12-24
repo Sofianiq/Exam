@@ -35,6 +35,7 @@ export function VerifyPage({ code }: { code: string }) {
   const v = q.data
   const report = v ? buildVerifiedReport(v) : null
   const pending = v ? v.subjects.filter((x) => !x.approved).length : 0
+  const approved = v ? v.subjects.length - pending : 0
 
   return (
     <div className="verify-page min-h-dvh bg-[var(--v-bg)] text-[var(--v-ink)]">
@@ -81,8 +82,14 @@ export function VerifyPage({ code }: { code: string }) {
           </div>
         ) : (
           <div className="space-y-5">
-            <Notice tone={pending ? 'warn' : 'ok'} icon={pending ? <AlertTriangle className="size-5" /> : <BadgeCheck className="size-5" />} title={pending ? 'نتيجة موثقة جزئياً' : 'النتيجة موثقة'}>
-              {pending
+            <Notice
+              tone={pending || !approved ? 'warn' : 'ok'}
+              icon={pending || !approved ? <AlertTriangle className="size-5" /> : <BadgeCheck className="size-5" />}
+              title={!approved ? 'لا توجد نتيجة معتمدة بعد' : pending ? 'نتيجة موثقة جزئياً' : 'النتيجة موثقة'}
+            >
+              {!approved
+                ? 'رمز التحقق صحيح ويعود إلى الطالب أدناه، لكن اللجنة الامتحانية لم تعتمد له أي درجة بعد.'
+                : pending
                 ? `البيانات أدناه صادرة من نظام اللجنة الامتحانية، وما زالت ${pending} ${pending === 1 ? 'مادة' : 'مواد'} بانتظار الاعتماد.`
                 : 'البيانات أدناه صادرة مباشرة من نظام اللجنة الامتحانية وهي المعتمدة رسمياً. قارنها بالورقة المطبوعة.'}
             </Notice>
@@ -150,7 +157,7 @@ export function VerifyPage({ code }: { code: string }) {
               </section>
             )}
 
-            {!pending && (
+            {!pending && approved > 0 && (
               <div className="flex flex-col items-center gap-1 pt-1">
                 <img src="./seal.png" alt="ختم: معتمد من اللجنة الامتحانية" width={132} height={132} className="-rotate-[9deg] opacity-95 select-none" draggable={false} />
                 <span className="text-xs font-semibold text-[var(--v-ok)]">نتيجة معتمدة من اللجنة الامتحانية</span>

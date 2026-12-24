@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeArabic, parseClipboardGrid, parseGradeInput, parseNameList, parsePlanRows, splitDuplicates } from './parse'
+import { arabicPattern, cleanName, normalizeArabic, parseClipboardGrid, parseGender, parseGradeInput, parseNameList, parsePlanRows, parseStudentRows, splitDuplicates } from './parse'
 
 describe('parseNameList', () => {
   it('keeps the pasted order and cleans spaces', () => {
@@ -16,11 +16,59 @@ describe('parseNameList', () => {
   })
 })
 
+describe('parseStudentRows', () => {
+  it('يقرأ الجنس والرقم الجامعي مع الاسم بأي ترتيب للأعمدة', () => {
+    expect(parseStudentRows('ت\tاسم الطالب\tالجنس\tالرقم الجامعي\n1\tأحمد كريم جواد\tذكر\t٢٠٢٥٠٠٠١\n2\tزينب علي\tأنثى\t\n20250003\tنور هادي\tانثى')).toEqual([
+      { name: 'أحمد كريم جواد', gender: 'male', student_no: '20250001' },
+      { name: 'زينب علي', gender: 'female', student_no: null },
+      { name: 'نور هادي', gender: 'female', student_no: '20250003' },
+    ])
+  })
+  it('عمود الأسماء وحده: لا يُستنتج جنس ولا رقم', () => {
+    expect(parseStudentRows('أحمد كريم')).toEqual([{ name: 'أحمد كريم', gender: null, student_no: null }])
+    // التسلسل ليس رقماً جامعياً
+    expect(parseStudentRows('120\tأحمد كريم')[0].student_no).toBeNull()
+  })
+  it('T20: «أنثى» بترميزين مختلفين أنثى في الحالتين', () => {
+    expect(['أنثى'.normalize('NFC'), 'أنثى'.normalize('NFD'), 'انثى', 'أنثي'].map(parseGender)).toEqual(['female', 'female', 'female', 'female'])
+    expect(['ذكر', 'Male', 'علي'].map(parseGender)).toEqual(['male', 'male', null])
+    expect(cleanName('أحمد  علي '.normalize('NFD'))).toBe('أحمد علي'.normalize('NFC'))
+  })
+})
+
+describe('arabicPattern: البحث عن الأسماء', () => {
+  const find = (q: string, name: string) => new RegExp(arabicPattern(q), 'i').test(name)
+  it('يجد الاسم مهما كُتبت الهمزة والتاء المربوطة والألف المقصورة والمسافات', () => {
+    for (const [q, name] of [
+      ['احمد', 'أحمد كريم'],
+      ['أحمد', 'علي احمد'],
+      ['ابراهيم', 'إبراهيم حسن'],
+      ['فاطمه', 'فاطمة علي'],
+      ['مصطفي', 'مصطفى جاسم'],
+      ['عبدالله', 'كرار عبد الله'],
+      ['عبد الله', 'عبدالله كرار'],
+      ['علي حسن', 'علي  حسن كاظم'],
+      ['احمد', 'أحمد كريم'.normalize('NFD')],
+      ['Ali', 'ali hassan'],
+    ])
+      expect(find(q, name), `${q} ← ${name}`).toBe(true)
+  })
+  it('لا يخلط بين أسماء مختلفة، ولا يتأثر برموز خاصة في الطلب', () => {
+    expect(find('احمد', 'محمد علي')).toBe(false)
+    expect(find('علي', 'عباس')).toBe(false)
+    expect(find('علي (كاظم)', 'علي كاظم')).toBe(true)
+    expect(arabicPattern(' .*+()[]"\\ ')).toBe('')
+  })
+})
+
 describe('splitDuplicates', () => {
   it('detects duplicates despite hamza/taa marbuta differences', () => {
-    const r = splitDuplicates(['أحمد علي', 'فاطمة حسن', 'فاطمه حسن', 'زيد'], ['احمد علي'])
-    expect(r.fresh).toEqual(['فاطمة حسن', 'زيد'])
-    expect(r.dup).toEqual(['أحمد علي', 'فاطمه حسن'])
+    const r = splitDuplicates(
+      ['أحمد علي', 'فاطمة حسن', 'فاطمه حسن', 'زيد'].map((name) => ({ name })),
+      ['احمد علي'],
+    )
+    expect(r.fresh.map((x) => x.name)).toEqual(['فاطمة حسن', 'زيد'])
+    expect(r.dup.map((x) => x.name)).toEqual(['أحمد علي', 'فاطمه حسن'])
   })
   it('normalizes Arabic', () => {
     expect(normalizeArabic('إسراء  مُحسّن')).toBe('اسراء محسن')

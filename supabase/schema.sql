@@ -368,6 +368,11 @@ do $$ begin
   end if;
 end $$;
 
+-- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
+-- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
+create or replace function public.schema_version() returns int
+language sql immutable set search_path = '' as $$ select 12 $$;
+
 create table if not exists public.audit_log (
   id             bigint generated always as identity primary key,
   at             timestamptz not null default now(),
@@ -979,8 +984,8 @@ begin
     raise exception 'لا يمكن نقل مادة تحتوي على درجات إلى صف آخر' using errcode = '42501';
   end if;
 
-  if (new.coursework_max, new.cw_practical_max, new.practical_max, new.final_min)
-       is distinct from (old.coursework_max, old.cw_practical_max, old.practical_max, old.final_min) then
+  if (new.coursework_max, new.cw_practical_max, new.practical_max, new.final_min, new.r2_deduction)
+       is distinct from (old.coursework_max, old.cw_practical_max, old.practical_max, old.final_min, old.r2_deduction) then
     if (old.status in ('submitted','approved') or old.cw_status in ('submitted','approved')) and not public.is_super() then
       raise exception 'لا يمكن تعديل توزيع الدرجات لقائمة مرسلة أو معتمدة' using errcode = '42501';
     end if;
@@ -990,7 +995,10 @@ begin
       or g.cw_practical > new.cw_practical_max
       or (new.practical_max = 0 and g.final_practical is not null)
       or g.final_practical > new.practical_max
-      or g.final_theory > 100 - new.coursework_max - new.practical_max)) then
+      or g.final_theory > 100 - new.coursework_max - new.practical_max
+      or (new.practical_max = 0 and g.r2_final_practical is not null)
+      or g.r2_final_practical > new.practical_max
+      or g.r2_final_theory > 100 - new.coursework_max - new.practical_max)) then
       raise exception 'توزيع الدرجات الجديد لا يتوافق مع درجات مُدخلة مسبقاً. عدّل الدرجات أولاً.' using errcode = '22023';
     end if;
   end if;
@@ -1048,7 +1056,7 @@ create or replace function public.students_guard() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
   if tg_op = 'INSERT' then
-    new.full_name := regexp_replace(trim(new.full_name), '\s+', ' ', 'g');
+    new.full_name := regexp_replace(trim(normalize(new.full_name, NFC)), '\s+', ' ', 'g');
     new.verify_code := upper(substr(replace(gen_random_uuid()::text, '-', ''), 1, 16)); -- لا يُختار يدوياً
     if not public.legacy_mode() then new.legacy_import_id := null; end if;
     new.result_withheld := false; new.withheld_reason := null; new.withheld_at := null; new.withheld_by_name := null;
@@ -1066,7 +1074,7 @@ begin
     end if;
   end if;
   if tg_op = 'DELETE' then return old; end if;
-  new.full_name := regexp_replace(trim(new.full_name), '\s+', ' ', 'g');
+  new.full_name := regexp_replace(trim(normalize(new.full_name, NFC)), '\s+', ' ', 'g');
   new.verify_code := old.verify_code; -- رمز التحقق من النتيجة ثابت لا يُعدَّل
   if not public.legacy_mode() then new.legacy_import_id := old.legacy_import_id; end if;
   -- حجب النتيجة لا يتغير إلا عبر set_result_withheld
@@ -1086,8 +1094,9 @@ language plpgsql security definer set search_path = '' as $$
 begin
   if tg_op = 'INSERT' then return null; end if; -- الإضافة الجماعية تُسجَّل في add_students
   if public.legacy_mode() then return null; end if; -- يُسجَّل الترحيل مرة واحدة
-  if tg_op = 'UPDATE' and (new.full_name, new.status, new.notes, new.year_id, new.department_id, new.stage, new.shift)
-                          is not distinct from (old.full_name, old.status, old.notes, old.year_id, old.department_id, old.stage, old.shift) then
+  if coalesce(current_setting('app.student_details', true), '') = 'on' then return null; end if; -- يُسجَّل مرة واحدة في set_student_details
+  if tg_op = 'UPDATE' and (new.full_name, new.status, new.notes, new.gender, new.student_no, new.year_id, new.department_id, new.stage, new.shift)
+                          is not distinct from (old.full_name, old.status, old.notes, old.gender, old.student_no, old.year_id, old.department_id, old.stage, old.shift) then
     return null; -- تغيير الترتيب فقط
   end if;
   perform public.write_audit(
@@ -1253,7 +1262,7 @@ begin
   select coalesce(max(seq), 0) into v_seq from public.students
    where year_id = p_year_id and department_id = p_department_id and stage = p_stage and shift = p_shift;
   foreach v_name in array p_names loop
-    v_name := regexp_replace(trim(v_name), '\s+', ' ', 'g');
+    v_name := regexp_replace(trim(normalize(v_name, NFC)), '\s+', ' ', 'g');
     continue when v_name = '';
     if exists (select 1 from public.students where year_id = p_year_id and department_id = p_department_id
                and stage = p_stage and shift = p_shift and full_name = v_name) then
@@ -1271,6 +1280,46 @@ begin
       jsonb_build_object('year_id', p_year_id, 'stage', p_stage, 'shift', p_shift, 'count', v_added));
   end if;
   return jsonb_build_object('added', v_added, 'skipped', to_jsonb(v_skipped));
+end $$;
+
+-- إكمال الجنس والرقم الجامعي لمجموعة طلبة: [{"id": …, "gender": "male"|"female"|null, "student_no": …}]
+-- الحقل غير المرسل يبقى كما هو. يعيد عدد من تغيّرت بياناتهم، ويُسجَّل سجل واحد بالقيم قبل التعديل وبعده.
+create or replace function public.set_student_details(p_rows jsonb)
+returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_n int;
+  v_changes jsonb;
+  v_department uuid;
+begin
+  if exists (select 1 from jsonb_array_elements(p_rows) e
+             left join public.students s on s.id = (e ->> 'id')::uuid
+             where s.id is null or not public.can_manage_department(s.department_id)) then
+    raise exception 'ليست لديك صلاحية تعديل بيانات بعض هؤلاء الطلبة' using errcode = '42501';
+  end if;
+  perform set_config('app.student_details', 'on', true);
+  with wanted as (
+    select s.id, s.full_name, s.department_id, s.gender as old_gender, s.student_no as old_no,
+           case when x.e ? 'gender' then x.e ->> 'gender' else s.gender end as gender,
+           case when x.e ? 'student_no' then nullif(trim(x.e ->> 'student_no'), '') else s.student_no end as student_no
+    from (select distinct on (e ->> 'id') e from jsonb_array_elements(p_rows) with ordinality as a(e, i) order by e ->> 'id', i desc) x
+    join public.students s on s.id = (x.e ->> 'id')::uuid
+  ), changed as (
+    select * from wanted w where (w.gender, w.student_no) is distinct from (w.old_gender, w.old_no)
+  ), done as (
+    update public.students s set gender = c.gender, student_no = c.student_no from changed c where s.id = c.id returning s.id
+  )
+  select count(*), (array_agg(c.department_id))[1],
+         jsonb_agg(jsonb_build_object('name', c.full_name, 'old', jsonb_build_object('gender', c.old_gender, 'student_no', c.old_no),
+                                      'new', jsonb_build_object('gender', c.gender, 'student_no', c.student_no)) order by c.full_name)
+    into v_n, v_department, v_changes
+  from done d join changed c on c.id = d.id;
+  perform set_config('app.student_details', '', true);
+  if v_n > 0 then
+    perform public.write_audit('student.details', 'class', null, v_department,
+      'إكمال الجنس والرقم الجامعي لـ ' || v_n || ' طالب', jsonb_build_object('changes', v_changes));
+  end if;
+  return v_n;
 end $$;
 
 -- 6.3 إعادة ترتيب الطلبة يدوياً
@@ -2603,6 +2652,17 @@ begin
     jsonb_build_object('old', v_p.extra_department_ids, 'new', v_new));
 end $$;
 
+-- إنهاء جلسات حساب بعد تغيير كلمة مروره (تُستثنى الجلسة p_keep): من كان داخلاً بكلمة المرور القديمة يخرج عند تجديد جلسته.
+-- أي منع من Supabase على جدول الجلسات لا يُفشل تغيير كلمة المرور نفسه.
+create or replace function public.end_sessions(p_user_id uuid, p_keep uuid default null)
+returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from auth.sessions where user_id = p_user_id and id is distinct from p_keep;
+exception when others then
+  raise warning 'تعذر إنهاء الجلسات السابقة: %', sqlerrm;
+end $$;
+
 create or replace function public.reset_password(p_user_id uuid, p_password text)
 returns void
 language plpgsql security definer set search_path = '' as $$
@@ -2619,6 +2679,8 @@ begin
   update auth.users set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf', 10)), updated_at = now()
   where id = p_user_id;
   update public.profiles set must_change_password = true where id = p_user_id;
+  -- من يعيد تعيين كلمة مرور حسابه نفسه يبقى داخلاً
+  if p_user_id is distinct from auth.uid() then perform public.end_sessions(p_user_id); end if;
   perform public.write_audit('user.reset_password', 'profile', p_user_id::text, v_p.department_id,
     'إعادة تعيين كلمة مرور: ' || v_p.full_name, null);
 end $$;
@@ -2645,6 +2707,9 @@ end $$;
 create or replace function public.change_my_password(p_current text, p_new text)
 returns void
 language plpgsql security definer set search_path = '' as $$
+declare
+  -- الجلسة الحالية كما في رمز الدخول (تبقى، وتنتهي بقية جلسات الحساب)
+  v_session text := nullif(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'session_id', '');
 begin
   if auth.uid() is null then raise exception 'غير مسجل الدخول' using errcode = '42501'; end if;
   if length(coalesce(p_new, '')) < 6 then
@@ -2657,6 +2722,7 @@ begin
   update auth.users set encrypted_password = extensions.crypt(p_new, extensions.gen_salt('bf', 10)), updated_at = now()
   where id = auth.uid();
   update public.profiles set must_change_password = false where id = auth.uid();
+  if v_session is not null then perform public.end_sessions(auth.uid(), v_session::uuid); end if;
   perform public.write_audit('user.change_password', 'profile', auth.uid()::text, public.my_department(),
     'تغيير كلمة المرور الشخصية', null);
 end $$;
@@ -2884,6 +2950,7 @@ revoke execute on all functions in schema public from public, anon;
 revoke execute on function public._create_user(text, text, text, text, uuid, text) from authenticated;
 revoke execute on function public.create_first_admin(text, text, text) from authenticated;
 revoke execute on function public.write_audit(text, text, text, uuid, text, jsonb) from authenticated;
+revoke execute on function public.end_sessions(uuid, uuid) from authenticated;
 grant execute on function
   public.my_role(), public.my_department(), public.is_super(), public.can_view_all(),
   public.can_manage_department(uuid), public.is_class_teacher(uuid, uuid, smallint, text),
@@ -2898,6 +2965,7 @@ grant execute on function
   public.log_client_event(text, text, jsonb),
   public.save_grades(uuid, jsonb, text),
   public.add_students(uuid, uuid, smallint, text, text[]),
+  public.set_student_details(jsonb), public.schema_version(),
   public.reorder_students(uuid[]),
   public.set_subject_status(uuid, text, text, smallint),
   public.set_entry_open(boolean, uuid),

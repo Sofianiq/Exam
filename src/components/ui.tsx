@@ -1,15 +1,5 @@
 import { Loader2, X } from 'lucide-react'
-import {
-  forwardRef,
-  useEffect,
-  useId,
-  useRef,
-  type ButtonHTMLAttributes,
-  type InputHTMLAttributes,
-  type ReactNode,
-  type SelectHTMLAttributes,
-  type TextareaHTMLAttributes,
-} from 'react'
+import { isValidElement, cloneElement, forwardRef, useEffect, useId, useRef, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
 import { STATUS_LABEL } from '../lib/labels'
 import type { ResultStatus } from '../lib/calc'
@@ -437,12 +427,29 @@ export function Segmented<T extends string | number>({
   )
 }
 
+/** حقل بتسمية مرتبطة به: الضغط على التسمية ينقل إلى الحقل، وقارئ الشاشة يقرأ التسمية والتوضيح والخطأ معه */
 export function Field({ label, hint, error, children, className }: { label?: ReactNode; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string }) {
+  const auto = useId()
+  const child = isValidElement<{ id?: string; 'aria-describedby'?: string }>(children) ? children : null
+  const id = child?.props.id ?? auto
+  const note = error || hint ? `${id}-note` : undefined
   return (
     <div className={className}>
-      {label && <label className="label">{label}</label>}
-      {children}
-      {error ? <p className="mt-1 text-caption text-danger">{error}</p> : hint ? <p className="mt-1 text-caption text-muted">{hint}</p> : null}
+      {label && (
+        <label className="label" htmlFor={child ? id : undefined}>
+          {label}
+        </label>
+      )}
+      {child ? cloneElement(child, { id, 'aria-describedby': child.props['aria-describedby'] ?? note, ...(error ? { 'aria-invalid': true } : {}) }) : children}
+      {error ? (
+        <p id={note} className="mt-1 text-caption text-danger">
+          {error}
+        </p>
+      ) : hint ? (
+        <p id={note} className="mt-1 text-caption text-muted">
+          {hint}
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -499,6 +506,10 @@ export function Switch({ checked, onChange, disabled, label }: { checked: boolea
 
 /* ---------- النوافذ والتنبيهات ---------- */
 
+/** النوافذ المفتوحة بالترتيب: مفتاح Escape يغلق العليا وحدها، ويعود تمرير الصفحة بعد إغلاق آخرها */
+const openModals: object[] = []
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
 export function Modal({
   open,
   onClose,
@@ -530,15 +541,31 @@ export function Modal({
       const el = panel.current?.querySelector<HTMLElement>('[data-autofocus], input:not([type=hidden]):not([disabled]), textarea, select')
       ;(el ?? panel.current)?.focus()
     }, 30)
+    const self = {}
+    openModals.push(self)
     const onKey = (e: KeyboardEvent) => {
+      if (openModals[openModals.length - 1] !== self) return
       if (e.key === 'Escape' && dismissable) closeRef.current()
+      if (e.key !== 'Tab' || !panel.current) return
+      // التنقل بمفتاح Tab يبقى داخل النافذة
+      const items = [...panel.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null)
+      const first = items[0]
+      const last = items[items.length - 1]
+      const at = document.activeElement
+      const outside = !panel.current.contains(at)
+      if (!first || !last) return
+      if (e.shiftKey ? at === first || at === panel.current || outside : at === last || outside) {
+        e.preventDefault()
+        ;(e.shiftKey ? last : first).focus()
+      }
     }
     document.addEventListener('keydown', onKey)
     document.body.style.overflow = 'hidden'
     return () => {
       clearTimeout(t)
       document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
+      openModals.splice(openModals.indexOf(self), 1)
+      if (!openModals.length) document.body.style.overflow = ''
       prev?.focus?.()
     }
   }, [open, dismissable])

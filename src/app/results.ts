@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { RANKED_STATUSES, computeRow, gradeLabel, lowestLabel, rankDescending, sheetStats, summarizeStudent, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
+import { RANKED_STATUSES, computeRow, finalStats, gradeLabel, lowestLabel, rankDescending, summarizeStudent, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
 import type { ClassKey, Grade, Settings, Student, Subject, Term, VerifiedResult, VerifiedSubject } from '../lib/types'
 import { failedQueries, useGrades, useStudents, useSubjects } from './queries'
 
@@ -51,11 +51,7 @@ export function buildClassResults(subjects: Subject[], students: Student[], grad
   // التسلسل للناجحين فقط (ناجح، ناجح بعد الدور الثاني، ناجح بالتحميل) كما في النظام السابق
   const ranks = rankDescending(active.map((r) => (RANKED_STATUSES.includes(r.summary.status) ? r.summary.average : null)))
   active.forEach((r, i) => (r.rank = ranks[i]))
-  const subjectStats = subs.map((_, j) =>
-    sheetStats(
-      active.map((r) => ({ ...r.results[j], total: r.results[j].finalTotal, passed: r.results[j].finalPassed })),
-    ),
-  )
+  const subjectStats = subs.map((_, j) => finalStats(active.map((r) => r.results[j])))
   return { subjects: subs, rows, subjectStats }
 }
 

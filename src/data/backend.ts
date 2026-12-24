@@ -41,11 +41,20 @@ export interface SubjectFilter {
   teacher_id?: string
 }
 
-export interface StudentPatch {
+/** الجنس والرقم الجامعي: الحقل غير المرسل يبقى كما هو */
+export interface StudentDetails {
+  gender?: Student['gender']
+  student_no?: string | null
+}
+
+export interface StudentPatch extends StudentDetails {
   full_name?: string
   status?: StudentStatus
   notes?: string | null
 }
+
+/** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
+export const SCHEMA_VERSION = 12
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -82,6 +91,8 @@ export interface Backend {
   searchStudents(yearId: string, query: string): Promise<Student[]>
   addStudents(k: ClassKey, names: string[]): Promise<{ added: number; skipped: string[] }>
   updateStudent(id: string, patch: StudentPatch): Promise<void>
+  /** الجنس والرقم الجامعي لمجموعة طلبة دفعة واحدة. يعيد عدد من تغيّرت بياناتهم */
+  setStudentDetails(rows: ({ id: string } & StudentDetails)[]): Promise<number>
   deleteStudent(id: string): Promise<void>
   reorderStudents(ids: string[]): Promise<void>
 
@@ -144,6 +155,8 @@ export interface Backend {
 
   listProgress(yearId: string): Promise<SubjectProgress[]>
   listAudit(f: AuditFilter): Promise<AuditEntry[]>
+  /** إصدار قاعدة البيانات (0 = أقدم من أول إصدار يُعلن رقمه) */
+  schemaVersion(): Promise<number>
   logEvent(action: string, summary?: string | null, details?: Record<string, unknown> | null): Promise<void>
 
   /** نسخة احتياطية كاملة لكل البيانات المسموح للمستخدم برؤيتها */
@@ -153,9 +166,12 @@ export interface Backend {
 export class AppError extends Error {
   /** خطأ اتصال مؤقت (إنترنت منقطع أو خادم لا يستجيب): تُعاد المحاولة تلقائياً ولا يعني أن البيانات غير موجودة */
   readonly network: boolean
-  constructor(message: string, opts: { network?: boolean } = {}) {
+  /** قاعدة البيانات أقدم من الواجهة: الدالة أو العمود المطلوب غير موجود بعد */
+  readonly outdated: boolean
+  constructor(message: string, opts: { network?: boolean; outdated?: boolean } = {}) {
     super(message)
     this.network = !!opts.network
+    this.outdated = !!opts.outdated
   }
 }
 

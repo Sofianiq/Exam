@@ -1,12 +1,13 @@
-import { ArrowDown, ArrowUp, ClipboardPaste, Pencil, Printer, Trash2, Users } from 'lucide-react'
+import { ArrowDown, ArrowUp, ClipboardPaste, IdCard, Pencil, Printer, Trash2, Users } from 'lucide-react'
 import { printPage, usePrinting } from '../app/print'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInvalidate, useStudents } from '../app/queries'
 import { useSession } from '../app/session'
 import { backend } from '../data'
-import { STUDENT_STATUS_LABEL } from '../lib/labels'
-import { parseNameList, splitDuplicates } from '../lib/parse'
+import { nameKey } from '../app/health'
+import { GENDER_LABEL, STUDENT_STATUS_LABEL } from '../lib/labels'
+import { cleanName, parseStudentRows, splitDuplicates, toLatinDigits, type Gender } from '../lib/parse'
 import { canManageDepartment, canSeeDepartment } from '../lib/perm'
 import type { ClassKey, Student, StudentStatus } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
@@ -26,7 +27,19 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
   const [pasteOpen, setPasteOpen] = useState(false)
   const [edit, setEdit] = useState<Student | null>(null)
   const [busyMove, setBusyMove] = useState(false)
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const active = list.filter((x) => x.status === 'active').length
+  const noGender = list.filter((x) => !x.gender).length
+  const hasNumbers = list.some((x) => x.student_no)
+
+  const setGender = async (st: Student, gender: Gender) => {
+    try {
+      await backend.setStudentDetails([{ id: st.id, gender }])
+      await invalidate('students')
+    } catch (e) {
+      toast.error(e)
+    }
+  }
 
   const move = async (idx: number, dir: -1 | 1) => {
     const j = idx + dir
@@ -73,12 +86,18 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
             <h3 className="font-semibold">قائمة الطلبة</h3>
             <p className="text-xs text-muted">
               {list.length} طالب — {active} مستمر. التسلسل ثابت كما أُدخل ولا يتغير تلقائياً.
+              {noGender > 0 && ` ${noGender} بلا جنس مسجل (تحتاجه القوائم الرسمية والإحصاءات).`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             {list.length > 0 && (
               <Button size="sm" icon={<Printer className="size-4" />} onClick={printPage}>
                 طباعة القائمة
+              </Button>
+            )}
+            {manage && list.length > 0 && (
+              <Button size="sm" icon={<IdCard className="size-4" />} onClick={() => setDetailsOpen(true)}>
+                الجنس والرقم الجامعي
               </Button>
             )}
             {manage && (
@@ -113,6 +132,8 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
                 <tr>
                   <th className="w-12 text-center">ت</th>
                   <th>اسم الطالب</th>
+                  <th>الجنس</th>
+                  {hasNumbers && <th>الرقم الجامعي</th>}
                   <th>الحالة</th>
                   <th>ملاحظات</th>
                   {manage && <th className="w-40" />}
@@ -131,6 +152,22 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
                         st.full_name
                       )}
                     </td>
+                    <td className="whitespace-nowrap">
+                      {st.gender ? (
+                        GENDER_LABEL[st.gender]
+                      ) : manage ? (
+                        <span className="inline-flex gap-1" data-set-gender>
+                          {(['male', 'female'] as Gender[]).map((g) => (
+                            <Button key={g} size="sm" variant="ghost" aria-label={`${st.full_name}: ${GENDER_LABEL[g]}`} onClick={() => void setGender(st, g)}>
+                              {GENDER_LABEL[g]}
+                            </Button>
+                          ))}
+                        </span>
+                      ) : (
+                        <span className="text-faint">غير مسجل</span>
+                      )}
+                    </td>
+                    {hasNumbers && <td className="tabular-nums text-muted">{st.student_no}</td>}
                     <td>
                       <StatusMark tone={st.status === 'active' ? 'success' : st.status === 'withdrawn' ? 'danger' : 'warning'} shape={st.status === 'active' ? 'dot' : st.status === 'withdrawn' ? 'cross' : 'triangle'}>
                         {STUDENT_STATUS_LABEL[st.status]}
@@ -193,6 +230,7 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
 
       <PasteStudentsDialog open={pasteOpen} onClose={() => setPasteOpen(false)} classKey={classKey} existing={list.map((x) => x.full_name)} />
       <EditStudentDialog student={edit} onClose={() => setEdit(null)} />
+      <StudentDetailsDialog open={detailsOpen} onClose={() => setDetailsOpen(false)} students={list} />
     </>
   )
 }
@@ -202,13 +240,26 @@ function PasteStudentsDialog({ open, onClose, classKey, existing }: { open: bool
   const invalidate = useInvalidate()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
-  const parsed = useMemo(() => splitDuplicates(parseNameList(text), existing), [text, existing])
+  const parsed = useMemo(() => splitDuplicates(parseStudentRows(text), existing), [text, existing])
+  const withDetails = parsed.fresh.filter((x) => x.gender || x.student_no)
 
   const save = async () => {
     if (parsed.fresh.length === 0) return
     setBusy(true)
     try {
-      const r = await backend.addStudents(classKey, parsed.fresh)
+      const r = await backend.addStudents(
+        classKey,
+        parsed.fresh.map((x) => x.name),
+      )
+      if (withDetails.length) {
+        const ids = new Map((await backend.listStudents(classKey)).map((x) => [x.full_name, x.id]))
+        await backend.setStudentDetails(
+          withDetails.flatMap((x) => {
+            const id = ids.get(x.name)
+            return id ? [{ id, ...(x.gender ? { gender: x.gender } : {}), ...(x.student_no ? { student_no: x.student_no } : {}) }] : []
+          }),
+        )
+      }
       toast.success(`تمت إضافة ${r.added} طالب${r.skipped.length ? ` (تم تجاهل ${r.skipped.length} مكرر)` : ''}`)
       setText('')
       void invalidate('students', 'progress')
@@ -237,7 +288,7 @@ function PasteStudentsDialog({ open, onClose, classKey, existing }: { open: bool
     >
       <div className="grid gap-4 md:grid-cols-2">
         <div>
-          <Field label="الصق أسماء الطلبة هنا (اسم في كل سطر)" hint="يمكن لصق عمود الأسماء مباشرة من Excel أو Google Sheets، أو عمودين (التسلسل + الاسم). تُحذف الأرقام والفراغات الزائدة تلقائياً.">
+          <Field label="الصق أسماء الطلبة هنا (اسم في كل سطر)" hint="الصق عمود الأسماء من Excel أو Google Sheets، ومعه إن وُجد: التسلسل والجنس (ذكر/أنثى) والرقم الجامعي. تُحذف الأرقام والفراغات الزائدة تلقائياً.">
             <Textarea
               autoFocus
               value={text}
@@ -254,16 +305,17 @@ function PasteStudentsDialog({ open, onClose, classKey, existing }: { open: bool
               <p className="p-6 text-center text-sm text-muted">ستظهر الأسماء هنا بعد اللصق</p>
             ) : (
               <ol className="divide-y divide-line text-sm">
-                {parsed.fresh.map((n, i) => (
+                {parsed.fresh.map((x, i) => (
                   <li key={`f${i}`} className="flex gap-3 px-3 py-1.5">
                     <span className="w-8 text-end tabular-nums text-muted">{existing.length + i + 1}</span>
-                    <span>{n}</span>
+                    <span className="flex-1">{x.name}</span>
+                    <span className="text-xs text-muted tabular-nums">{[x.gender && GENDER_LABEL[x.gender], x.student_no].filter(Boolean).join(' · ')}</span>
                   </li>
                 ))}
-                {parsed.dup.map((n, i) => (
+                {parsed.dup.map((x, i) => (
                   <li key={`d${i}`} className="flex gap-3 bg-warning-soft px-3 py-1.5 text-warning">
                     <span className="w-8 text-end">—</span>
-                    <span className="flex-1">{n}</span>
+                    <span className="flex-1">{x.name}</span>
                     <span className="text-xs">مكرر — سيتم تجاهله</span>
                   </li>
                 ))}
@@ -287,6 +339,8 @@ function EditStudentDialog({ student, onClose }: { student: Student | null; onCl
   const [name, setName] = useState('')
   const [status, setStatus] = useState<StudentStatus>('active')
   const [notes, setNotes] = useState('')
+  const [gender, setGender] = useState<Gender | ''>('')
+  const [no, setNo] = useState('')
   const [busy, setBusy] = useState(false)
   const [loadedFor, setLoadedFor] = useState<string | null>(null)
   if (student && loadedFor !== student.id) {
@@ -294,6 +348,8 @@ function EditStudentDialog({ student, onClose }: { student: Student | null; onCl
     setName(student.full_name)
     setStatus(student.status)
     setNotes(student.notes ?? '')
+    setGender(student.gender ?? '')
+    setNo(student.student_no ?? '')
   }
   if (!student && loadedFor) setLoadedFor(null)
 
@@ -301,7 +357,7 @@ function EditStudentDialog({ student, onClose }: { student: Student | null; onCl
     if (!student) return
     setBusy(true)
     try {
-      await backend.updateStudent(student.id, { full_name: name, status, notes: notes.trim() || null })
+      await backend.updateStudent(student.id, { full_name: cleanName(name), status, notes: notes.trim() || null, gender: gender || null, student_no: toLatinDigits(no).trim() || null })
       toast.success('تم حفظ بيانات الطالب')
       void invalidate('students', 'progress')
       onClose()
@@ -337,6 +393,18 @@ function EditStudentDialog({ student, onClose }: { student: Student | null; onCl
         <Field label="الاسم الرباعي">
           <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="الجنس">
+            <Select value={gender} onChange={(e) => setGender(e.target.value as Gender | '')}>
+              <option value="">غير مسجل</option>
+              <option value="male">{GENDER_LABEL.male}</option>
+              <option value="female">{GENDER_LABEL.female}</option>
+            </Select>
+          </Field>
+          <Field label="الرقم الجامعي">
+            <Input value={no} inputMode="numeric" dir="ltr" className="text-start" onChange={(e) => setNo(e.target.value)} />
+          </Field>
+        </div>
         <Field label="الحالة" hint="الطالب المنسحب أو المؤجل لا يُحتسب في نسب الإنجاز والنجاح">
           <Select value={status} onChange={(e) => setStatus(e.target.value as StudentStatus)}>
             {Object.entries(STUDENT_STATUS_LABEL).map(([k, v]) => (
@@ -351,6 +419,121 @@ function EditStudentDialog({ student, onClose }: { student: Student | null; onCl
         </Field>
         <button type="submit" hidden />
       </form>
+    </Modal>
+  )
+}
+
+type Match = { student: Student; gender: Gender | null; student_no: string | null }
+
+/** يطابق الصفوف الملصقة بأسماء طلبة الصف: لا يُعدَّل إلا من طابق اسمه طالباً واحداً، ولا تُمحى قيمة موجودة بخلية فارغة */
+function matchDetails(text: string, students: Student[]) {
+  const byKey = new Map<string, Student[]>()
+  for (const st of students) byKey.set(nameKey(st.full_name), [...(byKey.get(nameKey(st.full_name)) ?? []), st])
+  const changes: Match[] = []
+  const unknown: string[] = []
+  let same = 0
+  for (const row of parseStudentRows(text)) {
+    const found = byKey.get(nameKey(row.name)) ?? []
+    if (found.length !== 1) unknown.push(row.name)
+    else {
+      const st = found[0]
+      const gender = row.gender && row.gender !== st.gender ? row.gender : null
+      const student_no = row.student_no && row.student_no !== st.student_no ? row.student_no : null
+      if (gender || student_no) changes.push({ student: st, gender, student_no })
+      else same++
+    }
+  }
+  return { changes, unknown, same }
+}
+
+function StudentDetailsDialog({ open, onClose, students }: { open: boolean; onClose: () => void; students: Student[] }) {
+  const toast = useToast()
+  const invalidate = useInvalidate()
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const { changes, unknown, same } = useMemo(() => matchDetails(text, students), [text, students])
+
+  const save = async () => {
+    setBusy(true)
+    try {
+      const n = await backend.setStudentDetails(changes.map((c) => ({ id: c.student.id, ...(c.gender ? { gender: c.gender } : {}), ...(c.student_no ? { student_no: c.student_no } : {}) })))
+      toast.success(`حُفظت بيانات ${n} طالب`)
+      setText('')
+      void invalidate('students')
+      onClose()
+    } catch (e) {
+      toast.error(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const value = (now: string | null | undefined, next: string | null) =>
+    next ? (
+      now ? (
+        <>
+          <span className="text-muted line-through">{now}</span> {next}
+        </>
+      ) : (
+        next
+      )
+    ) : (
+      ''
+    )
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      size="xl"
+      title="الجنس والرقم الجامعي"
+      footer={
+        <>
+          <Button onClick={onClose}>إلغاء</Button>
+          <Button variant="primary" loading={busy} disabled={changes.length === 0} onClick={save} data-save-details>
+            حفظ بيانات {changes.length || ''} طالب
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-4 md:grid-cols-2">
+        <Field
+          label="الصق الأعمدة من Excel: الاسم والجنس والرقم الجامعي"
+          hint="بأي ترتيب، ويكفي عمود الاسم مع أحدهما. تُطابَق الصفوف بالأسماء (لا فرق بين أ وا، ولا بين ة وه)، ولا تُمحى قيمة مسجلة إذا كانت خليتها فارغة."
+        >
+          <Textarea autoFocus value={text} onChange={(e) => setText(e.target.value)} className="min-h-80 font-medium" placeholder={'احمد علي حسين كاظم\tذكر\t20250001\nزينب محمد جاسم\tأنثى\t20250002\n…'} />
+        </Field>
+        <div>
+          <div className="label">المعاينة</div>
+          <div className="h-80 overflow-y-auto rounded-lg border border-line bg-surface-2/50">
+            {changes.length === 0 ? (
+              <p className="p-6 text-center text-sm text-muted">{text.trim() ? 'لا يوجد ما يتغير في الصفوف الملصقة' : 'ستظهر البيانات هنا بعد اللصق'}</p>
+            ) : (
+              <table className="w-full text-sm">
+                <tbody className="divide-y divide-line">
+                  {changes.map((c) => (
+                    <tr key={c.student.id}>
+                      <td className="px-3 py-1.5">{c.student.full_name}</td>
+                      <td className="px-3 py-1.5 whitespace-nowrap">{value(c.student.gender && GENDER_LABEL[c.student.gender], c.gender && GENDER_LABEL[c.gender])}</td>
+                      <td className="px-3 py-1.5 tabular-nums whitespace-nowrap">{value(c.student.student_no, c.student_no)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          {(unknown.length > 0 || same > 0) && (
+            <p className="mt-2 text-meta text-muted">
+              {same > 0 && `${same} بلا تغيير. `}
+              {unknown.length > 0 && (
+                <span className="text-warning">
+                  {unknown.length} لم يُطابَق اسمه بطالب واحد في هذا الصف: {unknown.slice(0, 6).join('، ')}
+                  {unknown.length > 6 && ` و${unknown.length - 6} غيرهم`}
+                </span>
+              )}
+            </p>
+          )}
+        </div>
+      </div>
     </Modal>
   )
 }

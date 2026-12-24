@@ -7,9 +7,9 @@ import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Card, EmptyState, LoadingBlock, PageHeader, Select, StatusMark } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime, fmtNum } from '../lib/format'
-import { ACTION_LABEL, SPECIAL_LABEL, STATUS_LABEL } from '../lib/labels'
+import { ACTION_LABEL, GENDER_LABEL, GRADE_FIELD_LABEL, RECORD_FIELD_LABEL, ROLE_LABEL, SHIFT_LABEL, SPECIAL_LABEL, STATUS_LABEL, STUDENT_STATUS_LABEL, stageShort } from '../lib/labels'
 import { canSeeAudit } from '../lib/perm'
-import type { AuditEntry, SpecialCode, SubjectStatus } from '../lib/types'
+import type { AuditEntry, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
 
 const CATEGORIES: { value: string; label: string }[] = [
@@ -22,20 +22,15 @@ const CATEGORIES: { value: string; label: string }[] = [
   { value: 'auth.', label: 'الدخول والخروج' },
   { value: 'settings.', label: 'الإعدادات' },
   { value: 'report.', label: 'التقارير والتصدير' },
+  { value: 'announcement.', label: 'الإعلانات' },
   { value: 'portal.', label: 'بوابة الطالب' },
+  { value: 'appeal.', label: 'طلبات إعادة النظر' },
+  { value: 'department.', label: 'الأقسام' },
+  { value: 'backup.', label: 'النسخ الاحتياطي' },
   { value: 'legacy.', label: 'ترحيل البيانات' },
 ]
 
 const PAGE = 50
-const GRADE_FIELDS: Record<string, string> = {
-  cw_theory: 'السعي النظري',
-  cw_practical: 'السعي العملي',
-  final_practical: 'العملي النهائي',
-  final_theory: 'النظري النهائي',
-  special: 'الحالة',
-  note: 'ملاحظة',
-}
-
 const tone = (a: string) =>
   a.startsWith('grade.update') || a.startsWith('subject.returned') || a === 'entry.close'
     ? 'warning'
@@ -67,6 +62,7 @@ export function AuditPage() {
   if (!canSeeAudit(s.profile)) return <NotFoundPage />
   const rows = q.data?.pages.flat() ?? []
 
+  const deptName = (id: string) => s.deptById(id)?.name
   const exportExcel = async () => {
     try {
       const { exportTableXlsx } = await import('../lib/excel')
@@ -77,7 +73,7 @@ export function AuditPage() {
         sheet: 'سجل العمليات',
         headers: ['التاريخ والوقت', 'المستخدم', 'العملية', 'القسم', 'التفاصيل', 'القيم السابقة', 'القيم الجديدة', 'السبب / الملاحظة'],
         widths: [18, 24, 18, 20, 40, 30, 30, 30],
-        rows: rows.map((a) => [fmtDateTime(a.at), a.user_name ?? '', ACTION_LABEL[a.action] ?? a.action, s.deptById(a.department_id)?.name ?? '', a.summary ?? '', valuesText(a, 'old'), valuesText(a, 'new'), reasonOf(a)]),
+        rows: rows.map((a) => [fmtDateTime(a.at), a.user_name ?? '', ACTION_LABEL[a.action] ?? a.action, s.deptById(a.department_id)?.name ?? '', a.summary ?? '', valuesText(a, 'old', deptName), valuesText(a, 'next', deptName), reasonOf(a)]),
         filename: `سجل العمليات - ${fmtDateTime(new Date()).replace(/[/:]/g, '-')}.xlsx`,
       })
     } catch (e) {
@@ -135,7 +131,7 @@ export function AuditPage() {
         ) : (
           <ul className="divide-y divide-line">
             {rows.map((a) => {
-              const hasDetails = !!a.details && (a.action.startsWith('grade.') || a.action.startsWith('subject.') || a.action.startsWith('user.update') || a.action === 'settings.update')
+              const hasDetails = changesOf(a).length > 0
               const expanded = open === a.id
               return (
                 <li key={a.id} className="px-5 py-3">
@@ -147,14 +143,13 @@ export function AuditPage() {
                       <span className="text-muted"> — {a.summary}</span>
                       {a.department_id && <span className="text-xs text-faint"> ({s.deptById(a.department_id)?.name})</span>}
                     </span>
-                    {hasDetails && (
+                    {hasDetails && !a.action.startsWith('grade.') && (
                       <button className="flex items-center gap-1 text-xs text-primary-text hover:underline" onClick={() => setOpen(expanded ? null : a.id)}>
                         التفاصيل <ChevronDown className={`size-3.5 transition ${expanded ? 'rotate-180' : ''}`} />
                       </button>
                     )}
                   </div>
-                  {a.action.startsWith('grade.') && !expanded && <GradeDiffInline a={a} />}
-                  {expanded && <Details a={a} />}
+                  {(expanded || a.action.startsWith('grade.')) && <Changes list={changesOf(a)} reason={reasonOf(a)} deptName={deptName} />}
                 </li>
               )
             })}
@@ -173,19 +168,54 @@ export function AuditPage() {
 }
 
 type Vals = Record<string, unknown> | null | undefined
-const fmtVal = (k: string, v: unknown) =>
-  v == null || v === '' ? '—' : k === 'special' ? (SPECIAL_LABEL[v as SpecialCode] ?? String(v)) : typeof v === 'number' ? fmtNum(v) : String(v)
-
-function changed(a: AuditEntry) {
-  const d = a.details as { old?: Vals; new?: Vals } | null
-  const keys = Object.keys(GRADE_FIELDS).filter((k) => (d?.old?.[k] ?? null) !== (d?.new?.[k] ?? null))
-  return { d, keys }
+interface Change {
+  /** صاحب التغيير عند تعدد السجلات في عملية واحدة */
+  who?: string
+  field: string
+  old: unknown
+  next: unknown
 }
 
-function valuesText(a: AuditEntry, which: 'old' | 'new') {
-  if (!a.action.startsWith('grade.')) return ''
-  const { d, keys } = changed(a)
-  return keys.map((k) => `${GRADE_FIELDS[k]}: ${fmtVal(k, d?.[which]?.[k])}`).join('، ')
+/** حقول تتغير تلقائياً مع كل حفظ ولا تعني القارئ */
+const NOISE = new Set(['id', 'updated_at', 'updated_by', 'created_at', 'created_by', 'verify_code', 'legacy_meta', 'legacy_import_id', 'portal_account_id', 'year_id', 'sort', 'seq'])
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
+
+/** ما تغيّر فعلاً في العملية، بأي شكل سُجلت تفاصيلها */
+function changesOf(a: AuditEntry): Change[] {
+  const d = a.details as { old?: Vals; new?: Vals; changes?: { name: string; old?: Vals; new?: Vals }[]; from?: string; to?: string } | null
+  if (!d) return []
+  const diff = (old: Vals, next: Vals, who?: string): Change[] => {
+    const order = a.action.startsWith('grade.') ? Object.keys(GRADE_FIELD_LABEL) : [...new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])]
+    return order.filter((k) => !NOISE.has(k) && !same(old?.[k], next?.[k])).map((k) => ({ who, field: k, old: old?.[k], next: next?.[k] }))
+  }
+  if (Array.isArray(d.changes)) return d.changes.flatMap((c) => diff(c.old, c.new, c.name))
+  if (d.old || d.new) return diff(d.old, d.new)
+  if (d.from && d.to) return [{ field: 'status', old: d.from, next: d.to }]
+  return []
+}
+
+const fieldLabel = (k: string) => GRADE_FIELD_LABEL[k] ?? RECORD_FIELD_LABEL[k] ?? k
+function fmtVal(k: string, v: unknown, deptName?: (id: string) => string | undefined): string {
+  if (v == null || v === '') return '—'
+  if (typeof v === 'boolean') return v ? 'نعم' : 'لا'
+  if (typeof v === 'number') return k === 'stage' ? stageShort(v) : fmtNum(v)
+  if (Array.isArray(v)) return k === 'extra_department_ids' ? v.map((x) => deptName?.(String(x)) ?? '؟').join('، ') || '—' : k === 'teacher_ids' ? `${v.length}` : 'عُدّل'
+  const t = String(v)
+  if (k === 'special' || k === 'r2_special') return SPECIAL_LABEL[t as SpecialCode] ?? t
+  if (k === 'gender') return GENDER_LABEL[t as 'male' | 'female'] ?? t
+  if (k === 'shift') return SHIFT_LABEL[t as Shift] ?? t
+  if (k === 'role') return ROLE_LABEL[t as Role] ?? t
+  if (k === 'department_id') return deptName?.(t) ?? t
+  if (k === 'status') return STUDENT_STATUS_LABEL[t as StudentStatus] ?? STATUS_LABEL[t as SubjectStatus] ?? t
+  if (k === 'rounding') return { none: 'بدون تقريب', round: 'لأقرب عدد صحيح', ceil: 'جبر الكسور' }[t] ?? t
+  if (k === 'average_mode') return { simple: 'متوسط بسيط', weighted: 'موزون بالوحدات' }[t] ?? t
+  return typeof v === 'object' ? 'عُدّل' : t
+}
+
+function valuesText(a: AuditEntry, which: 'old' | 'next', deptName: (id: string) => string | undefined) {
+  return changesOf(a)
+    .map((c) => `${c.who ? `${c.who} — ` : ''}${fieldLabel(c.field)}: ${fmtVal(c.field, c[which], deptName)}`)
+    .join('، ')
 }
 
 function reasonOf(a: AuditEntry) {
@@ -193,32 +223,17 @@ function reasonOf(a: AuditEntry) {
   return d?.reason ?? d?.note ?? ''
 }
 
-function GradeDiffInline({ a }: { a: AuditEntry }) {
-  const { d, keys } = changed(a)
-  if (!keys.length) return null
-  const reason = reasonOf(a)
+function Changes({ list, reason, deptName }: { list: Change[]; reason: string; deptName: (id: string) => string | undefined }) {
+  if (!list.length && !reason) return null
   return (
-    <div className="mt-1.5 flex flex-wrap gap-1.5 ps-0 text-xs sm:ps-39">
-      {keys.map((k) => (
-        <span key={k} className="rounded-md bg-surface-2 px-2 py-0.5">
-          {GRADE_FIELDS[k]}: <span className="text-danger line-through">{fmtVal(k, d?.old?.[k])}</span> ← <b className="text-success">{fmtVal(k, d?.new?.[k])}</b>
+    <div className="mt-1.5 flex flex-wrap gap-1.5 ps-0 text-xs sm:ps-39" data-audit-changes>
+      {list.map((c, i) => (
+        <span key={i} className="rounded-md bg-surface-2 px-2 py-0.5">
+          {c.who && <span className="text-muted">{c.who} — </span>}
+          {fieldLabel(c.field)}: <span className="text-danger line-through">{fmtVal(c.field, c.old, deptName)}</span> ← <b className="text-success">{fmtVal(c.field, c.next, deptName)}</b>
         </span>
       ))}
       {reason && <span className="rounded-md bg-gold-soft px-2 py-0.5 text-gold-text">السبب: {reason}</span>}
     </div>
   )
-}
-
-function Details({ a }: { a: AuditEntry }) {
-  const d = (a.details ?? {}) as Record<string, unknown>
-  if (a.action.startsWith('grade.')) return <GradeDiffInline a={a} />
-  if (a.action.startsWith('subject.') && 'to' in d) {
-    return (
-      <div className="mt-2 rounded-lg bg-surface-2 px-3 py-2 text-xs sm:ms-39">
-        من «{STATUS_LABEL[d.from as SubjectStatus]}» إلى «{STATUS_LABEL[d.to as SubjectStatus]}»
-        {typeof d.note === 'string' && d.note && <> — الملاحظة: {d.note}</>}
-      </div>
-    )
-  }
-  return <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-surface-2 p-3 text-start text-caption leading-5 sm:ms-39" dir="ltr">{JSON.stringify(d, null, 2)}</pre>
 }

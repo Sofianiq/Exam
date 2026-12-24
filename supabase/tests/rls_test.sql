@@ -84,6 +84,40 @@ select t.ok((select max(seq) from public.students where department_id = :'rad') 
 select t.expect_error(format($$select public.add_students(%L, %L, 2::smallint, 'morning', array['x y z'])$$, :'y', :'rad'), '%صلاحية%');
 select t.ok((select count(*) from public.students where department_id = :'rad') = 0, 'ANS head cannot read RAD students');
 
+-- ===== الجنس والرقم الجامعي (الإصدار 12) =====
+:as_radhead
+select t.ok(public.schema_version() = 12, 'schema version');
+select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
+select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
+select t.ok(public.set_student_details(jsonb_build_array(
+  jsonb_build_object('id', :'st1', 'gender', 'male', 'student_no', ' 20250001 '),
+  jsonb_build_object('id', :'st2', 'gender', 'female'))) = 2, 'details saved in one call');
+select t.ok((select (gender, student_no) = ('male', '20250001') from public.students where id = :'st1'), 'gender and trimmed number');
+-- الحقل غير المرسل يبقى كما هو، وما لم يتغير لا يُعد تعديلاً
+select t.ok(public.set_student_details(jsonb_build_array(
+  jsonb_build_object('id', :'st1', 'gender', 'male'), jsonb_build_object('id', :'st2', 'student_no', '20250002'))) = 1, 'only real changes counted');
+select t.ok((select student_no from public.students where id = :'st1') = '20250001', 'number kept when not sent');
+select t.ok((select count(*) from public.audit_log where action = 'student.details') = 2, 'one audit entry per call');
+select t.ok((select details -> 'changes' -> 0 -> 'old' ->> 'gender' is null and details -> 'changes' -> 0 -> 'new' ->> 'gender' is not null
+             from public.audit_log where action = 'student.details' order by id limit 1), 'audit keeps old and new values');
+select t.expect_error(format($$select public.set_student_details('[{"id":"%s","gender":"x"}]')$$, :'st1'), '%students_gender_check%');
+-- التعديل المفرد للجنس يُسجَّل أيضاً
+update public.students set gender = null where id = :'st2';
+select t.ok((select count(*) from public.audit_log where action = 'student.update' and entity_id = :'st2') = 1, 'single gender change audited');
+update public.students set gender = 'female' where id = :'st2';
+:as_anshead
+select t.expect_error(format($$select public.set_student_details('[{"id":"%s","gender":"male"}]')$$, :'st1'), '%صلاحية%');
+:as_t1
+select t.expect_error(format($$select public.set_student_details('[{"id":"%s","gender":"male"}]')$$, :'st1'), '%صلاحية%');
+-- الأسماء تُحفظ بترميز موحّد (NFC): «أ» المركّبة من حرفين تساوي «أ» المفردة فلا يتكرر الطالب
+:as_radhead
+select t.ok((public.add_students(:'y', :'rad', 3::smallint, 'morning', array[U&'\0627\0654\062D\0645\062F \0639\0644\064A', U&'\0623\062D\0645\062F \0639\0644\064A']) ->> 'added')::int = 1, 'decomposed hamza is the same name');
+select t.ok((select full_name from public.students where department_id = :'rad' and stage = 3) = U&'\0623\062D\0645\062F \0639\0644\064A', 'name stored as NFC');
+delete from public.students where department_id = :'rad' and stage = 3;
+-- تُعاد البيانات كما كانت لبقية الاختبارات (الربط بالرقم الجامعي في بوابة الطالب)
+select t.ok(public.set_student_details(jsonb_build_array(
+  jsonb_build_object('id', :'st1', 'gender', null, 'student_no', ''), jsonb_build_object('id', :'st2', 'gender', null, 'student_no', null))) = 2, 'details cleared');
+
 -- ===== المواد =====
 :as_radhead
 insert into public.subjects (year_id, department_id, stage, shift, term, name, teacher_ids)
@@ -865,6 +899,41 @@ select t.ok((select pass_mark from public.settings) = 50, 'assistant dean cannot
 update public.settings set rounding = 'ceil' where id = 1;
 select t.ok((select count(*) >= 1 from public.audit_log where action = 'settings.update' and details -> 'new' ->> 'rounding' = 'ceil'), 'settings audited');
 select t.ok((select count(*) >= 2 from public.audit_log where action in ('entry.close','entry.open')), 'lock audited');
+
+-- ===== توزيع الدرجة ودرجات الدور الثاني (الإصدار 12) =====
+:as_admin
+insert into public.subjects (year_id, department_id, stage, shift, term, name, coursework_max, cw_practical_max, practical_max)
+values (:'y', :'rad', 2, 'morning', 1, 'مادة دور ثان', 40, 0, 0) returning id as r2s \gset
+reset role;
+alter table public.grades disable trigger user;
+insert into public.grades (subject_id, student_id, r2_final_theory) select :'r2s', id, 58 from public.students where department_id = :'rad' and seq = 1 limit 1;
+alter table public.grades enable trigger user;
+:as_admin
+select t.expect_error(format($$update public.subjects set coursework_max = 50 where id = %L$$, :'r2s'), '%لا يتوافق مع درجات%');
+update public.subjects set coursework_max = 41 where id = :'r2s';
+-- خصم الدور الثاني جزء من توزيع الدرجة: لا يغيّره مقرر القسم في قائمة معتمدة
+select set_config('app.status_rpc', 'on', false);
+update public.subjects set status = 'approved' where id = :'r2s';
+select set_config('app.status_rpc', '', false);
+:as_radhead
+select t.expect_error(format($$update public.subjects set r2_deduction = 0 where id = %L$$, :'r2s'), '%مرسلة أو معتمدة%');
+:as_admin
+delete from public.subjects where id = :'r2s';
+
+-- ===== تغيير كلمة المرور يُنهي الجلسات الأخرى (الإصدار 12) =====
+reset role;
+insert into auth.sessions (id, user_id) values
+  ('00000000-0000-0000-0000-0000000000a1', :'cmt_id'), ('00000000-0000-0000-0000-0000000000a2', :'cmt_id'), ('00000000-0000-0000-0000-0000000000b1', :'dean_id');
+select set_config('request.jwt.claims', json_build_object('sub', :'cmt_id', 'session_id', '00000000-0000-0000-0000-0000000000a1')::text, false);
+set role authenticated;
+select public.change_my_password('secret123', 'secret456');
+reset role;
+select t.ok((select array_agg(id::text) from auth.sessions where user_id = :'cmt_id') = array['00000000-0000-0000-0000-0000000000a1'], 'own password change keeps this session only');
+:as_admin
+select public.reset_password(:'cmt_id', 'secret123');
+reset role;
+select t.ok((select count(*) from auth.sessions where user_id = :'cmt_id') = 0, 'reset by admin ends every session of the account');
+select t.ok((select count(*) from auth.sessions where user_id = :'dean_id') = 1, 'other accounts keep their sessions');
 
 -- ===== حذف السنة (تسلسلي) =====
 :as_dean

@@ -1,7 +1,7 @@
 // تنفيذ تجريبي يعمل بالكامل داخل المتصفح (localStorage) ويطبق نفس قواعد قاعدة البيانات
 import { computeRow, cwTheoryMax, finalMaxOf, round2 } from '../lib/calc'
 import { APPEAL_STATUS_LABEL, SHIFT_LABEL } from '../lib/labels'
-import { normalizeArabic } from '../lib/parse'
+import { arabicPattern, cleanName, normalizeArabic, toLatinDigits } from '../lib/parse'
 import { USERNAME_RE } from '../lib/password'
 import {
   canManageDepartment,
@@ -57,7 +57,7 @@ import type {
   SubjectStatus,
   Term,
 } from '../lib/types'
-import { AppError, type Backend, type StudentPatch, type SubjectFilter } from './backend'
+import { AppError, SCHEMA_VERSION, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
 import { createDemoDB, DEMO_VERSION, demoId, demoVerifyCode, type DemoDB, type DemoProfile } from './demoSeed'
 
 const KEY = 'exam.demo.db'
@@ -811,12 +811,14 @@ export class DemoBackend implements Backend {
   async searchStudents(yearId: string, query: string): Promise<Student[]> {
     await wait(20)
     const me = this.me()
-    const t = normalizeArabic(query)
-    if (t.length < 2) return []
-    const byNo = /^\d{4,}$/.test(query.trim())
+    const term = toLatinDigits(query).trim()
+    const pattern = arabicPattern(term)
+    if (term.length < 2 || !pattern) return []
+    const byNo = /^\d{4,}$/.test(term)
+    const name = new RegExp(pattern, 'i')
     return clone(
       this.db.students
-        .filter((x) => x.year_id === yearId && (byNo ? (x.student_no ?? '').includes(query.trim()) : normalizeArabic(x.full_name).includes(t)) && this.canSeeClass(me, x))
+        .filter((x) => x.year_id === yearId && (byNo ? (x.student_no ?? '').includes(term) : name.test(x.full_name)) && this.canSeeClass(me, x))
         .sort((a, b) => a.full_name.localeCompare(b.full_name, 'ar'))
         .slice(0, 60),
     )
@@ -832,7 +834,7 @@ export class DemoBackend implements Backend {
     let added = 0
     const skipped: string[] = []
     for (const raw of names) {
-      const name = raw.trim().replace(/\s+/g, ' ')
+      const name = cleanName(raw)
       if (!name) continue
       if (existing.has(name)) {
         skipped.push(name)
@@ -854,7 +856,7 @@ export class DemoBackend implements Backend {
     const me = this.me()
     const st = this.db.students.find((s) => s.id === id) ?? fail('الطالب غير موجود')
     if (!canManageDepartment(me, st.department_id)) fail('ليست لديك صلاحية تعديل هذا الطالب.')
-    const name = patch.full_name?.trim().replace(/\s+/g, ' ')
+    const name = patch.full_name === undefined ? undefined : cleanName(patch.full_name)
     if (name !== undefined) {
       if (!name) fail('اسم الطالب مطلوب')
       if (this.db.students.some((s) => s.id !== id && sameClass(s, st) && s.full_name === name)) fail('يوجد طالب بنفس الاسم في هذا الصف.')
@@ -863,6 +865,24 @@ export class DemoBackend implements Backend {
     Object.assign(st, { ...patch, ...(name !== undefined ? { full_name: name } : {}) })
     this.audit('student.update', 'student', id, st.department_id, old.full_name, { old, new: clone(st) })
     this.persist()
+  }
+
+  async setStudentDetails(rows: ({ id: string } & StudentDetails)[]): Promise<number> {
+    await wait()
+    const me = this.me()
+    const list = rows.map((r) => ({ r, st: this.db.students.find((s) => s.id === r.id) }))
+    if (list.some(({ st }) => !st || !canManageDepartment(me, st.department_id))) fail('ليست لديك صلاحية تعديل بيانات بعض هؤلاء الطلبة')
+    const changes: Record<string, unknown>[] = []
+    for (const { r, st } of list) {
+      const old = { gender: st!.gender ?? null, student_no: st!.student_no ?? null }
+      const next = { gender: 'gender' in r ? (r.gender ?? null) : old.gender, student_no: 'student_no' in r ? r.student_no?.trim() || null : old.student_no }
+      if (next.gender === old.gender && next.student_no === old.student_no) continue
+      Object.assign(st!, next)
+      changes.push({ name: st!.full_name, old, new: next })
+    }
+    if (changes.length) this.audit('student.details', 'class', null, list[0].st!.department_id, `إكمال الجنس والرقم الجامعي لـ ${changes.length} طالب`, { changes })
+    this.persist()
+    return changes.length
   }
 
   async deleteStudent(id: string): Promise<void> {
@@ -1446,6 +1466,10 @@ export class DemoBackend implements Backend {
         .sort((a, b) => b.id - a.id)
         .slice(0, f.limit ?? 100),
     )
+  }
+
+  async schemaVersion(): Promise<number> {
+    return SCHEMA_VERSION
   }
 
   async exportSnapshot(): Promise<Record<string, unknown>> {
