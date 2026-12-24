@@ -1,13 +1,11 @@
-import { useQuery } from '@tanstack/react-query'
 import { AlertOctagon, AlertTriangle, ArrowLeft, CheckCircle2, Info, RefreshCw, ShieldCheck } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { LEVEL_ORDER, runHealthCheck, type HealthLevel } from '../app/health'
-import { useGrades, useSubjects } from '../app/queries'
+import { useGrades, useSubjects, useYearStudents } from '../app/queries'
 import { useSession } from '../app/session'
 import { errorText } from '../components/feedback'
 import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, buttonClass, StatusMark } from '../components/ui'
-import { backend } from '../data'
 import { SHIFT_LABEL, stageShort } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
@@ -28,7 +26,7 @@ export function HealthPage() {
   const [dept, setDept] = useState(isHead ? (s.profile.department_id ?? '') : '')
   const [level, setLevel] = useState<HealthLevel | 'all'>('all')
   const subjectsQ = useSubjects({ year_id: s.yearId })
-  const studentsQ = useQuery({ queryKey: ['year-students', s.yearId], queryFn: () => backend.listYearStudents(s.yearId), enabled: !!s.yearId })
+  const studentsQ = useYearStudents(s.yearId)
   const subjects = useMemo(() => (subjectsQ.data ?? []).filter((x) => !dept || x.department_id === dept), [subjectsQ.data, dept])
   const gradesQ = useGrades(subjects.map((x) => x.id))
   const students = useMemo(() => (studentsQ.data ?? []).filter((x) => !dept || x.department_id === dept), [studentsQ.data, dept])

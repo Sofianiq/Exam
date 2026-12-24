@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react'
 import { useCourseworkDone, useProgress, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { SubjectCard } from '../components/SubjectCard'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Card, EmptyState, LoadingBlock, PageHeader, Segmented } from '../components/ui'
 import { yearLabel } from '../lib/format'
 import { TERM_LABEL } from '../lib/labels'
@@ -38,6 +39,8 @@ export function MySubjectsPage() {
       />
       {subjectsQ.isLoading ? (
         <LoadingBlock />
+      ) : failedQueries(subjectsQ).length ? (
+        <LoadError queries={failedQueries(subjectsQ)} title="تعذر تحميل موادك" />
       ) : list.length === 0 ? (
         <Card>
           <EmptyState icon={<BookOpen />} title="لا توجد مواد" />

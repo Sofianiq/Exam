@@ -1,8 +1,21 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
 import { backend, type SubjectFilter } from '../data'
 import { courseworkComplete } from '../lib/coursework'
-import type { ClassKey, Shift, Subject, SubjectProgress } from '../lib/types'
+import type { ClassKey, Grade, GradeRowInput, Shift, Subject, SubjectProgress } from '../lib/types'
+
+export interface QueryLike {
+  isError: boolean
+  data: unknown
+  error: unknown
+  refetch: () => unknown
+}
+
+/**
+ * الاستعلامات التي فشل تحميلها ولا بيانات سابقة لها. فشل التحميل ليس «لا توجد بيانات»:
+ * تعرض الصفحات رسالة الخطأ (LoadError) بدل قائمة فارغة تُوهم بأن الطلبة أو الدرجات غير موجودة.
+ */
+export const failedQueries = (...queries: QueryLike[]) => queries.filter((q) => q.isError && q.data === undefined)
 
 export const classKeyOf = (k: ClassKey): ClassKey => ({
   year_id: k.year_id,
@@ -50,6 +63,43 @@ export const useGrades = (subjectIds: string[]) => {
   return useQuery({ queryKey: ['grades', ids], queryFn: () => backend.getGrades(ids), enabled: ids.length > 0 })
 }
 
+const EMPTY_GRADE = {
+  cw_theory: null,
+  cw_practical: null,
+  final_practical: null,
+  final_theory: null,
+  special: null,
+  note: null,
+  r2_final_practical: null,
+  r2_final_theory: null,
+  r2_special: null,
+}
+
+/** يطبّق ما حُفظ على قائمة درجات: الحقول المُرسلة وحدها، ويضيف سجل من لم يكن له سجل */
+export function applySaved(grades: Grade[], subjectId: string, rows: GradeRowInput[], at: string): Grade[] {
+  const byStudent = new Map(rows.map((r) => [r.student_id, r]))
+  const out = grades.map((g) => {
+    const r = g.subject_id === subjectId ? byStudent.get(g.student_id) : undefined
+    if (!r) return g
+    byStudent.delete(g.student_id)
+    return { ...g, ...r, updated_at: at }
+  })
+  for (const r of byStudent.values()) out.push({ ...EMPTY_GRADE, ...r, subject_id: subjectId, updated_at: at, updated_by: null })
+  return out
+}
+
+/** يكتب الدرجات المحفوظة في كل قوائم الدرجات المخزنة في الذاكرة التي تشمل المادة */
+export function patchSavedGrades(qc: QueryClient, subjectId: string, rows: GradeRowInput[], at: string) {
+  for (const q of qc.getQueryCache().findAll({ queryKey: ['grades'] })) {
+    const ids = q.queryKey[1]
+    if (Array.isArray(ids) && ids.includes(subjectId)) qc.setQueryData<Grade[]>(q.queryKey, (old) => (old ? applySaved(old, subjectId, rows, at) : old))
+  }
+}
+
+/** كل طلبة السنة الدراسية (للإحصاءات والفحص والقوائم): مفتاح واحد لكل الصفحات، ويتحدّث مع أي تعديل على الطلبة */
+export const useYearStudents = (yearId: string | undefined, enabled = true) =>
+  useQuery({ queryKey: ['students', 'year', yearId], queryFn: () => backend.listYearStudents(yearId!), enabled: enabled && !!yearId })
+
 /**
  * عدد الطلبة المستمرين المكتمل سعيهم في كل مادة، محسوباً من سعي المواد نفسها.
  * للتدريسي: لا يقرأ جدول الدرجات فلا يحسب له تقرير الإنجاز شيئاً، فيُحسب من السعي الذي يصله
@@ -57,11 +107,7 @@ export const useGrades = (subjectIds: string[]) => {
 export function useCourseworkDone(subjects: Subject[], enabled = true) {
   const yearId = subjects[0]?.year_id
   const gradesQ = useGrades(enabled ? subjects.map((x) => x.id) : [])
-  const studentsQ = useQuery({
-    queryKey: ['students', 'year', yearId],
-    queryFn: () => backend.listYearStudents(yearId!),
-    enabled: enabled && !!yearId,
-  })
+  const studentsQ = useYearStudents(yearId, enabled)
   return useMemo(() => {
     const done = new Map<string, number>()
     if (!gradesQ.data || !studentsQ.data) return done

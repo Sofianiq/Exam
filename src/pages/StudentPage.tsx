@@ -7,6 +7,7 @@ import { classKeyOf, useGrades, useSubjects } from '../app/queries'
 import { buildStudentReport, type ReportSection } from '../app/results'
 import { useSession } from '../app/session'
 import { ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, CardHeader, LoadingBlock, PageHeader, Segmented, cx, StatusMark, RESULT_MARK } from '../components/ui'
 import { WithholdDialog } from '../components/WithholdDialog'
 import { backend } from '../data'
@@ -42,6 +43,8 @@ export function StudentPage() {
   )
 
   if (studentQ.isLoading || subjectsQ.isLoading || gradesQ.isLoading) return <LoadingBlock />
+  const failed = failedQueries(studentQ, subjectsQ, gradesQ)
+  if (failed.length) return <LoadError queries={failed} title="تعذر تحميل بيانات الطالب" />
   if (!student || !report || !canSeeDepartment(s.profile, student.department_id)) return <NotFoundPage title="الطالب غير موجود" />
   const dept = s.deptById(student.department_id)
   const year = yearLabel(s.years.find((y) => y.id === student.year_id)?.label)

@@ -2,6 +2,7 @@ import { ArrowLeft, BookMarked, ChevronLeft, GraduationCap, Moon, Sun } from 'lu
 import { Link, useParams } from 'react-router-dom'
 import { completionOf, studentCount, useProgress } from '../app/queries'
 import { useSession } from '../app/session'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Card, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, Shape, StatusMark, buttonClass } from '../components/ui'
 import { yearLabel } from '../lib/format'
 import { SHIFT_LABEL, stageLabel } from '../lib/labels'
@@ -19,6 +20,8 @@ export function DepartmentsPage() {
       <PageHeader title="الأقسام العلمية" subtitle={`${s.settings.college_name} — السنة الدراسية ${yearLabel(s.year?.label)}`} />
       {progressQ.isLoading ? (
         <LoadingBlock />
+      ) : failedQueries(progressQ).length ? (
+        <LoadError queries={failedQueries(progressQ)} title="تعذر تحميل بيانات الأقسام" />
       ) : (
         /* جدول مسطّر بدل بطاقات متكررة: المعلومات نفسها (الدراسة، الإدخال، المواد، الطلبة، المعتمدة، الإنجاز) */
         <Card className="overflow-x-auto">
@@ -123,6 +126,8 @@ export function DepartmentPage() {
       />
       {progressQ.isLoading ? (
         <LoadingBlock />
+      ) : failedQueries(progressQ).length ? (
+        <LoadError queries={failedQueries(progressQ)} title="تعذر تحميل بيانات القسم" />
       ) : (
         <div className="space-y-6">
           {stages.map((stage) => (

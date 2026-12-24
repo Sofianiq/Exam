@@ -14,6 +14,7 @@ import { canManageDepartment } from '../lib/perm'
 import type { ClassKey, Settings, Subject, Term } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { PrintSignatures } from './PrintParts'
+import { LoadError } from './LoadError'
 import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, Segmented, cx, buttonClass } from './ui'
 
 /** لون خانة النتيجة حسب حالة الطالب */
@@ -63,6 +64,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
   const compact = term === 0
 
   if (data.loading) return <LoadingBlock />
+  if (data.failed.length) return <LoadError queries={data.failed} title="تعذر تحميل الماستر شيت" />
   const { subjects, rows, subjectStats } = data
   if (subjects.length === 0 || rows.length === 0) {
     return (

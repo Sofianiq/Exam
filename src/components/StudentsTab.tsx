@@ -11,6 +11,7 @@ import { canManageDepartment, canSeeDepartment } from '../lib/perm'
 import type { ClassKey, Student, StudentStatus } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { PrintHeader, PrintSignatures } from './PrintParts'
+import { LoadError, failedQueries } from './LoadError'
 import { Button, Callout, Card, EmptyState, Field, IconButton, Input, LoadingBlock, Modal, Select, Textarea, cx, StatusMark } from './ui'
 
 export function StudentsTab({ classKey }: { classKey: ClassKey }) {
@@ -89,6 +90,8 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
         </div>
         {q.isLoading ? (
           <LoadingBlock />
+        ) : failedQueries(q).length ? (
+          <LoadError queries={failedQueries(q)} title="تعذر تحميل قائمة الطلبة" />
         ) : list.length === 0 ? (
           <EmptyState
             icon={<Users className="size-5" />}

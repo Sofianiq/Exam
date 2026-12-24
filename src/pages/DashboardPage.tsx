@@ -9,6 +9,7 @@ import { completionOf, studentCount, useCourseworkDone, useProgress, useSubjects
 import { useSession } from '../app/session'
 import { SubjectCard } from '../components/SubjectCard'
 import { AnnouncementCard } from '../components/AnnouncementCard'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, EmptyState, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, STATUS_TONE, StatusBar, StatusMark, buttonClass, cx } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime, fmtPct, yearLabel } from '../lib/format'
@@ -204,6 +205,8 @@ function TeacherDashboard() {
         <Section title="موادي الدراسية" subtitle="أدخل السعي لكل مادة ثم ارفعه إلى اللجنة الامتحانية">
           {subjectsQ.isLoading ? (
             <LoadingBlock />
+          ) : failedQueries(subjectsQ).length ? (
+            <LoadError queries={failedQueries(subjectsQ)} title="تعذر تحميل موادك" />
           ) : subjects.length === 0 ? (
             <EmptyState title="لا توجد مواد مسندة إليك في هذه السنة">
               يقوم مقرر القسم بإسناد المواد إلى التدريسيين. تأكد من اختيار السنة الدراسية الصحيحة من الأعلى.
@@ -251,6 +254,8 @@ function OverviewDashboard() {
       {s.profile.role === 'head' && <EntryNotice />}
       {progressQ.isLoading ? (
         <LoadingBlock />
+      ) : failedQueries(progressQ).length ? (
+        <LoadError queries={failedQueries(progressQ)} />
       ) : (
         <>
           {/* حزام الملخص: الأرقام الستة نفسها التي كانت في البطاقات */}

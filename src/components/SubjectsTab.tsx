@@ -12,6 +12,7 @@ import type { ClassKey, Shift, Subject, Term } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { SubjectDialog } from './SubjectDialog'
 import { CourseworkBadge } from './grades/CourseworkPanel'
+import { LoadError, failedQueries } from './LoadError'
 import { Button, Card, Checkbox, EmptyState, Field, IconButton, LoadingBlock, Modal, ProgressBar, Select, StatusBadge, StatusMark } from './ui'
 
 export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term }) {
@@ -81,6 +82,8 @@ export function SubjectsTab({ classKey, term }: { classKey: ClassKey; term: Term
       </div>
       {subjectsQ.isLoading ? (
         <LoadingBlock />
+      ) : failedQueries(subjectsQ).length ? (
+        <LoadError queries={failedQueries(subjectsQ)} title="تعذر تحميل المواد" />
       ) : list.length === 0 ? (
         <EmptyState
           icon={<BookOpen className="size-5" />}

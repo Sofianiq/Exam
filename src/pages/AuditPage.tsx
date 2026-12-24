@@ -3,6 +3,7 @@ import { ChevronDown, FileSpreadsheet, History, Search } from 'lucide-react'
 import { useState } from 'react'
 import { useSession } from '../app/session'
 import { useToast } from '../components/feedback'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Card, EmptyState, LoadingBlock, PageHeader, Select, StatusMark } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime, fmtNum } from '../lib/format'
@@ -127,6 +128,8 @@ export function AuditPage() {
         </form>
         {q.isLoading ? (
           <LoadingBlock />
+        ) : failedQueries(q).length ? (
+          <LoadError queries={failedQueries(q)} title="تعذر تحميل السجل" />
         ) : rows.length === 0 ? (
           <EmptyState icon={<History className="size-5" />} title="لا توجد عمليات مطابقة" />
         ) : (

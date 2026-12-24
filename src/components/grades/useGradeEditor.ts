@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { backend } from '../../data'
+import { backend, isNetworkError } from '../../data'
 import { componentsOf, computeRow, R2_OF, type RowResult } from '../../lib/calc'
 import { INPUT_KEYS, TEACHER_KEYS } from '../../lib/coursework'
 import { parseGradeInput } from '../../lib/parse'
 import type { Grade, GradeComponent, GradeRowInput, GradeValues, R2Component, Settings, SpecialCode, Student, Subject } from '../../lib/types'
+import { readDrafts, reconcile, writeDrafts, type StoredDrafts, type StoredRow } from './localDrafts'
 
 export interface DraftRow {
   cw_theory: string
@@ -102,15 +103,34 @@ interface Options {
   grades: Grade[] | undefined
   settings: Settings
   reason: string | null
-  onSaved: () => void
+  /** ما حُفظ فعلاً (حقول كل طالب المُرسلة) ووقته */
+  onSaved: (rows: GradeRowInput[], at: string) => void
   /** قائمة التدريسي: يُحفظ السعي والحالة الخاصة والملاحظة وحدها */
   courseworkOnly?: boolean
+  /** مفتاح حفظ التعديلات غير المرسلة على هذا الجهاز (مستخدم + مادة) */
+  storageKey?: string
 }
 
-export function useGradeEditor({ subject, students, grades, settings, reason, onSaved, courseworkOnly = false }: Options) {
+/** تعديلات من جلسة سابقة لم تصل إلى الخادم، بعد مقارنتها بما على الخادم الآن */
+export interface RecoverableDrafts {
+  at: string
+  /** عدد الطلبة الذين يمكن استعادة تعديلاتهم بأمان */
+  count: number
+  /** خلايا عدّلها غيره بعد ذلك فلا تُستعاد: ما كتبه المستخدم وما هو مسجل الآن */
+  conflicts: { studentId: string; field: keyof DraftRow; mine: string; current: string }[]
+}
+
+/** مواعيد إعادة محاولة الحفظ تلقائياً عند ضعف الاتصال (ثوانٍ) */
+const RETRY_SECONDS = [4, 8, 15, 30]
+
+export function useGradeEditor({ subject, students, grades, settings, reason, onSaved, courseworkOnly = false, storageKey }: Options) {
   const [drafts, setDrafts] = useState<Record<string, DraftRow>>({})
   const draftsRef = useRef(drafts)
   draftsRef.current = drafts
+  // تعديلات جلسة سابقة على هذا الجهاز: تبقى مخزونة حتى يستعيدها المستخدم أو يتجاهلها
+  const [previous, setPrevious] = useState<StoredDrafts | null>(() => (storageKey ? readDrafts(storageKey) : null))
+  const previousRef = useRef(previous)
+  previousRef.current = previous
   const dirty = useRef(new Map<string, number>())
   // الصف كما كان قبل أول تعديل لم يُحفظ: يُرسل عند الحفظ ما تغيّر عنه فقط، فلا يمحو ما أدخله غيره في الحقول الأخرى
   const base = useRef(new Map<string, DraftRow>())
@@ -121,6 +141,25 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
   const [saveError, setSaveError] = useState<string | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const inflight = useRef<Promise<boolean> | null>(null)
+  /** عدد مرات فشل الحفظ المتتالية بسبب الاتصال (لإعادة المحاولة تلقائياً) */
+  const failures = useRef(0)
+
+  // نسخة على الجهاز من كل صف لم يُحفظ، تُكتب مرة واحدة بعد كل دفعة تعديلات (اللصق يعدّل عشرات الصفوف معاً)
+  const persistQueued = useRef(false)
+  const persist = useCallback(() => {
+    if (!storageKey || persistQueued.current) return
+    persistQueued.current = true
+    queueMicrotask(() => {
+      persistQueued.current = false
+      const rows: Record<string, StoredRow> = { ...(previousRef.current?.rows ?? {}) }
+      for (const id of dirty.current.keys()) {
+        const draft = draftsRef.current[id]
+        const before = base.current.get(id)
+        if (draft && before) rows[id] = { base: before, draft }
+      }
+      writeDrafts(storageKey, rows)
+    })
+  }, [storageKey])
 
   // دمج بيانات الخادم مع الصفوف غير المعدّلة محلياً فقط
   useEffect(() => {
@@ -172,6 +211,14 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
   const parsedRef = useRef(parsed)
   parsedRef.current = parsed
 
+  const schedule = useCallback((ms = 1200) => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = setTimeout(() => {
+      timer.current = null
+      void saveRef.current()
+    }, ms)
+  }, [])
+
   const save = useCallback(async (): Promise<boolean> => {
     if (!subject) return true
     if (inflight.current) await inflight.current
@@ -198,7 +245,10 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
       }
       rows.push(row)
     }
-    if (unchanged) setDirtyCount(dirty.current.size)
+    if (unchanged) {
+      setDirtyCount(dirty.current.size)
+      persist()
+    }
     if (rows.length === 0) return dirty.current.size === 0
     setSaving(true)
     const run = (async () => {
@@ -213,13 +263,17 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
             base.current.set(r.student_id, sent.get(r.student_id)!)
           }
         }
+        failures.current = 0
         setDirtyCount(dirty.current.size)
         setLastSaved(at)
         setSaveError(null)
-        onSaved()
+        persist()
+        onSaved(rows, at)
         return true
       } catch (e) {
         setSaveError(e instanceof Error ? e.message : 'تعذر الحفظ')
+        // انقطاع مؤقت: يُعاد الحفظ تلقائياً دون انتظار المستخدم (أما رفض الخادم فيحتاج تصحيحاً)
+        if (isNetworkError(e)) schedule(RETRY_SECONDS[Math.min(failures.current++, RETRY_SECONDS.length - 1)] * 1000)
         return false
       } finally {
         setSaving(false)
@@ -228,18 +282,10 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
     })()
     inflight.current = run
     return run
-  }, [subject, reason, onSaved, courseworkOnly, parseRow])
+  }, [subject, reason, onSaved, courseworkOnly, parseRow, persist, schedule])
 
   const saveRef = useRef(save)
   saveRef.current = save
-
-  const schedule = useCallback(() => {
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => {
-      timer.current = null
-      void saveRef.current()
-    }, 1200)
-  }, [])
 
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current)
@@ -247,15 +293,64 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
 
   const update = useCallback(
     (studentId: string, patch: Partial<DraftRow>) => {
-      if (!dirty.current.has(studentId)) base.current.set(studentId, draftsRef.current[studentId] ?? EMPTY)
+      const cur = draftsRef.current[studentId] ?? EMPTY
+      if (!dirty.current.has(studentId)) base.current.set(studentId, cur)
+      // المرجع يُحدَّث فوراً: الحفظ على الجهاز يحتاج آخر قيمة قبل إعادة الرسم
+      draftsRef.current = { ...draftsRef.current, [studentId]: { ...cur, ...patch } }
       setDrafts((prev) => ({ ...prev, [studentId]: { ...(prev[studentId] ?? EMPTY), ...patch } }))
       dirty.current.set(studentId, ++version.current)
       setDirtyCount(dirty.current.size)
       setSaveError(null)
+      persist()
       schedule()
     },
-    [schedule],
+    [schedule, persist],
   )
+
+  // ما يمكن استعادته من جلسة سابقة: يُقارن بما على الخادم الآن فلا يُمحى تعديل أحدث أدخله غيره
+  const recovery = useMemo(() => {
+    if (!previous || !grades || !students) return null
+    const gmap = new Map(grades.map((g) => [g.student_id, g]))
+    const known = new Set(students.map((st) => st.id))
+    const patches: [string, Partial<DraftRow>][] = []
+    const conflicts: RecoverableDrafts['conflicts'] = []
+    for (const [id, row] of Object.entries(previous.rows)) {
+      if (!known.has(id)) continue
+      const server = toDraft(gmap.get(id))
+      const r = reconcile(row, server)
+      for (const field of r.conflicts) conflicts.push({ studentId: id, field, mine: row.draft[field], current: server[field] })
+      if (Object.keys(r.patch).length) patches.push([id, r.patch])
+    }
+    return { patches, info: { at: previous.at, count: patches.length, conflicts } satisfies RecoverableDrafts }
+  }, [previous, grades, students])
+
+  const forgetPrevious = useCallback(() => {
+    previousRef.current = null
+    setPrevious(null)
+    persist()
+  }, [persist])
+
+  // لا شيء يستحق الاستعادة (حُفظ كله من قبل): يُحذف بصمت
+  useEffect(() => {
+    if (recovery && recovery.info.count === 0 && recovery.info.conflicts.length === 0) forgetPrevious()
+  }, [recovery, forgetPrevious])
+
+  /** يعيد تعديلات الجلسة السابقة إلى الجدول ثم تُحفظ كأي تعديل */
+  const restorePrevious = useCallback(() => {
+    if (!recovery) return
+    for (const [id, patch] of recovery.patches) update(id, patch)
+    forgetPrevious()
+  }, [recovery, update, forgetPrevious])
+
+  /** يهمل كل ما لم يُحفظ (مغادرة الصفحة دون حفظ) */
+  const discard = useCallback(() => {
+    if (timer.current) clearTimeout(timer.current)
+    timer.current = null
+    dirty.current.clear()
+    base.current.clear()
+    setDirtyCount(0)
+    persist()
+  }, [persist])
 
   /** يحفظ كل التعديلات المعلقة فوراً (قبل الإرسال أو مغادرة الصفحة) */
   const flush = useCallback(async () => {
@@ -279,5 +374,21 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
     [drafts, dirtyCount],
   )
 
-  return { drafts, parsed, update, save, flush, dirtyCount, invalidCount, saving, lastSaved, saveError, dirtyIds }
+  return {
+    drafts,
+    parsed,
+    update,
+    save,
+    flush,
+    discard,
+    dirtyCount,
+    invalidCount,
+    saving,
+    lastSaved,
+    saveError,
+    dirtyIds,
+    recoverable: recovery && (recovery.info.count > 0 || recovery.info.conflicts.length > 0) ? recovery.info : null,
+    restorePrevious,
+    forgetPrevious,
+  }
 }

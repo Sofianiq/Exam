@@ -4,11 +4,11 @@ import { createHashRouter, RouterProvider } from 'react-router-dom'
 import { Layout } from './app/Layout'
 import { pages } from './app/preload'
 import { SessionProvider } from './app/session'
-import { FeedbackProvider } from './components/feedback'
+import { FeedbackProvider, errorText } from './components/feedback'
 import { RouteError, clearChunkReloadFlag } from './components/RouteError'
-import { LoadingBlock } from './components/ui'
+import { Button, LoadingBlock } from './components/ui'
 import { UpdateBanner } from './components/UpdateBanner'
-import { backend } from './data'
+import { backend, isNetworkError } from './data'
 import type { Profile } from './lib/types'
 import { ClassPage } from './pages/ClassPage'
 import { DashboardPage } from './pages/DashboardPage'
@@ -89,7 +89,12 @@ const router = createHashRouter([
   },
 ])
 
-type AuthState = { status: 'loading' } | { status: 'out'; notice?: string | null } | { status: 'in'; profile: Profile }
+type AuthState =
+  | { status: 'loading' }
+  /** الجلسة محفوظة لكن الخادم لم يُجب: لا يُطلب من المستخدم الدخول من جديد */
+  | { status: 'offline'; message: string }
+  | { status: 'out'; notice?: string | null }
+  | { status: 'in'; profile: Profile }
 
 // صفحة التحقق من النتيجة عامة (يفتحها رمز QR المطبوع) ولا تتطلب تسجيل الدخول
 const verifyCodeOf = (hash: string) => /^#\/verify\/([0-9A-Za-z-]{8,40})\/?$/.exec(hash)?.[1] ?? null
@@ -108,12 +113,26 @@ export default function App() {
     return () => clearTimeout(t)
   }, [])
 
+  const resume = useCallback(
+    () =>
+      backend
+        .currentProfile()
+        .then((p) => setAuth(p ? { status: 'in', profile: p } : { status: 'out' }))
+        .catch((e) => setAuth(isNetworkError(e) ? { status: 'offline', message: errorText(e) } : { status: 'out' })),
+    [],
+  )
+  useEffect(() => void resume(), [resume])
+  // عند تعذر الاتصال في البداية تُعاد المحاولة تلقائياً حتى يعود
+  const offline = auth.status === 'offline'
   useEffect(() => {
-    backend
-      .currentProfile()
-      .then((p) => setAuth(p ? { status: 'in', profile: p } : { status: 'out' }))
-      .catch(() => setAuth({ status: 'out' }))
-  }, [])
+    if (!offline) return
+    const t = setInterval(() => void resume(), 10_000)
+    window.addEventListener('online', resume)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('online', resume)
+    }
+  }, [offline, resume])
 
   const onSignedOut = useCallback((notice?: string) => {
     queryClient.clear()
@@ -137,6 +156,18 @@ export default function App() {
         {auth.status === 'loading' && (
           <div className="flex min-h-dvh items-center justify-center">
             <LoadingBlock />
+          </div>
+        )}
+        {auth.status === 'offline' && (
+          <div className="flex min-h-dvh items-center justify-center p-6">
+            <div className="card max-w-md p-6 text-center" role="alert">
+              <h1 className="text-lead font-semibold text-ink">تعذر الاتصال بالخادم</h1>
+              <p className="mt-2 text-body text-muted">{auth.message}</p>
+              <p className="mt-1 text-meta text-muted">جلستك محفوظة، وتُعاد المحاولة تلقائياً كل 10 ثوانٍ.</p>
+              <Button variant="primary" className="mt-4" onClick={() => void resume()}>
+                إعادة المحاولة الآن
+              </Button>
+            </div>
           </div>
         )}
         {auth.status === 'out' && (

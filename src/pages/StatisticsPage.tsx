@@ -1,12 +1,12 @@
-import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Award, BarChart3, FileSpreadsheet, GraduationCap, Printer, RotateCcw, TrendingDown, TrendingUp, UserX, Users } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { printPage, usePrinting } from '../app/print'
-import { useGrades, useSubjects } from '../app/queries'
+import { useGrades, useSubjects, useYearStudents } from '../app/queries'
 import { useSession } from '../app/session'
 import { SCOPE_LABEL, buildStatistics, type Band, type ClassStat, type CollegeStat, type Counts, type DeptStat, type GroupStat, type StatScope } from '../app/statistics'
 import { useToast } from '../components/feedback'
 import { PrintHeader, PrintSignatures } from '../components/PrintParts'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, CardHeader, Checkbox, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, StatusMark, RESULT_MARK } from '../components/ui'
 import { backend } from '../data'
 import { fmtNum, fmtPct, yearLabel } from '../lib/format'
@@ -35,17 +35,20 @@ function Statistics() {
   const [exporting, setExporting] = useState(false)
 
   const subjectsQ = useSubjects({ year_id: s.yearId })
-  const studentsQ = useQuery({ queryKey: ['students-year', s.yearId], queryFn: () => backend.listYearStudents(s.yearId), enabled: !!s.yearId })
+  const studentsQ = useYearStudents(s.yearId)
   const subjects = useMemo(() => subjectsQ.data ?? [], [subjectsQ.data])
   const gradesQ = useGrades(subjects.map((x) => x.id))
   const loading = subjectsQ.isLoading || studentsQ.isLoading || (subjects.length > 0 && gradesQ.isLoading)
 
+  const failed = failedQueries(subjectsQ, studentsQ, gradesQ)
+  const blocked = loading || failed.length > 0
+
   const stats = useMemo<CollegeStat | null>(
     () =>
-      loading
+      blocked
         ? null
         : buildStatistics({ subjects, students: studentsQ.data ?? [], grades: gradesQ.data ?? [], settings: s.settings, departments: s.departments, scope, official }),
-    [loading, subjects, studentsQ.data, gradesQ.data, s.settings, s.departments, scope, official],
+    [blocked, subjects, studentsQ.data, gradesQ.data, s.settings, s.departments, scope, official],
   )
 
   const deptStat = stats?.departments.find((d) => d.department.id === deptPick) ?? (view === 'department' ? stats?.departments[0] : undefined)
@@ -138,6 +141,7 @@ function Statistics() {
         </Card>
 
         {loading && <LoadingBlock label="جارٍ احتساب الإحصائيات…" />}
+        {!loading && <LoadError queries={failed} title="تعذر تحميل بيانات الإحصائيات" />}
         {stats && stats.unapproved > 0 && official && (
           <Callout tone="warning" icon={<AlertTriangle className="size-5" />}>
             {stats.unapproved} {stats.unapproved === 1 ? 'قائمة لم تُعتمد' : 'قوائم لم تُعتمد'} بعد في {SCOPE_LABEL[scope]}؛ طلبتها يظهرون «غير مكتملة» في الإحصائية الرسمية. ألغِ

@@ -150,4 +150,13 @@ export interface Backend {
   exportSnapshot(): Promise<Record<string, unknown>>
 }
 
-export class AppError extends Error {}
+export class AppError extends Error {
+  /** خطأ اتصال مؤقت (إنترنت منقطع أو خادم لا يستجيب): تُعاد المحاولة تلقائياً ولا يعني أن البيانات غير موجودة */
+  readonly network: boolean
+  constructor(message: string, opts: { network?: boolean } = {}) {
+    super(message)
+    this.network = !!opts.network
+  }
+}
+
+export const isNetworkError = (e: unknown): boolean => e instanceof AppError && e.network

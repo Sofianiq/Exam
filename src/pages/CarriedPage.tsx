@@ -1,10 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
 import { BookMarked, FileSpreadsheet, Layers, Printer, UsersRound } from 'lucide-react'
 import { Fragment, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { buildCarriedReport, type CarriedStudent } from '../app/carried'
 import { printPage, usePrinting } from '../app/print'
-import { useGrades, useSubjects } from '../app/queries'
+import { useGrades, useSubjects, useYearStudents } from '../app/queries'
 import { useSession } from '../app/session'
 import { errorText, useToast } from '../components/feedback'
 import { PrintHeader, PrintSignatures } from '../components/PrintParts'
@@ -33,7 +32,7 @@ export function CarriedPage() {
   const [shift, setShift] = useState<'' | 'morning' | 'evening'>('')
 
   const subjectsQ = useSubjects({ year_id: s.yearId })
-  const studentsQ = useQuery({ queryKey: ['year-students', s.yearId], queryFn: () => backend.listYearStudents(s.yearId), enabled: !!s.yearId })
+  const studentsQ = useYearStudents(s.yearId)
   const subjects = useMemo(() => (subjectsQ.data ?? []).filter((x) => (!dept || x.department_id === dept) && (!stage || x.stage === stage) && (!shift || x.shift === shift)), [subjectsQ.data, dept, stage, shift])
   const students = useMemo(() => (studentsQ.data ?? []).filter((x) => (!dept || x.department_id === dept) && (!stage || x.stage === stage) && (!shift || x.shift === shift)), [studentsQ.data, dept, stage, shift])
   const gradesQ = useGrades(subjects.map((x) => x.id))

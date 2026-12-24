@@ -12,5 +12,5 @@ const key = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim
 /** إذا لم تُضبط بيانات Supabase يعمل التطبيق في الوضع التجريبي داخل المتصفح */
 export const backend: Backend = url && key ? new SupabaseBackend(url, key) : new DemoBackend()
 export const isDemo = backend.mode === 'demo'
-export { AppError } from './backend'
+export { AppError, isNetworkError } from './backend'
 export type { Backend, SubjectFilter, StudentPatch } from './backend'

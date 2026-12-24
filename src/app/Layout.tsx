@@ -10,10 +10,12 @@ import { displayName, yearLabel } from '../lib/format'
 import { ROLE_LABEL, SHIFT_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { canSeeAudit, canToggleEntry } from '../lib/perm'
 import { useInstallPrompt, useTheme } from './hooks'
+import { savePending } from './pendingSaves'
 import { preloadRoute, preloadWhenIdle } from './preload'
 import { useSubjects } from './queries'
 import { useSession } from './session'
 import { CommandPalette, PALETTE_KEY } from './shell/CommandPalette'
+import { ConnectionStrip, useConnectionProblem } from './shell/ConnectionStrip'
 import { useNavItems, type NavItem } from './shell/nav'
 import { NotificationCenter } from './shell/NotificationCenter'
 import { Popover } from './shell/popover'
@@ -39,6 +41,7 @@ export function Layout() {
   useEffect(() => setOpen(false), [loc.pathname])
 
   const { items, pendingReview, newAppeals } = useNavItems()
+  const problem = useConnectionProblem()
 
   // صفحات القائمة تُحمَّل في وقت الفراغ ليفتح كل تبويب فوراً
   const navPaths = items.map((it) => it.to).join('|')
@@ -60,7 +63,14 @@ export function Layout() {
   }, [])
 
   const signOut = useCallback(async () => {
-    if (await confirm({ title: 'تسجيل الخروج', message: 'هل تريد تسجيل الخروج من النظام؟', confirmText: 'خروج' })) {
+    // تُحفظ الدرجات المعلّقة أولاً، وما يتعذر حفظه يبقى على هذا الجهاز ويُعرض على صاحبه عند دخوله التالي
+    const saved = await savePending()
+    const message = saved ? (
+      'هل تريد تسجيل الخروج من النظام؟'
+    ) : (
+      <span className="text-warning">توجد درجات لم تُحفظ بعد. إن خرجت الآن فستبقى على هذا الجهاز، ويمكنك استعادتها عند دخولك التالي وفتح القائمة نفسها.</span>
+    )
+    if (await confirm({ title: 'تسجيل الخروج', message, confirmText: 'خروج' })) {
       await s.signOut()
       toast.info('تم تسجيل الخروج')
     }
@@ -94,7 +104,7 @@ export function Layout() {
         pendingReview={pendingReview}
         newAppeals={newAppeals}
       />
-      <AnnouncementBanner />
+      {problem ? <ConnectionStrip problem={problem} /> : <AnnouncementBanner />}
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1500px] px-4 py-6 outline-none sm:px-6 lg:px-8">
         <Suspense fallback={<LoadingBlock />}>
           <Outlet />

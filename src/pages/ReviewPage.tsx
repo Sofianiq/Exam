@@ -5,6 +5,7 @@ import { useInvalidate, useProgress, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
 import { CourseworkBadge } from '../components/grades/CourseworkPanel'
+import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Card, EmptyState, LoadingBlock, PageHeader, ProgressBar, Segmented, Select, StatusBadge, buttonClass } from '../components/ui'
 import { backend } from '../data'
 import { displayName, fmtDateTime } from '../lib/format'
@@ -121,6 +122,8 @@ export function ReviewPage() {
         </div>
         {subjectsQ.isLoading ? (
           <LoadingBlock />
+        ) : failedQueries(subjectsQ).length ? (
+          <LoadError queries={failedQueries(subjectsQ)} title="تعذر تحميل القوائم" />
         ) : list.length === 0 ? (
           <EmptyState icon={<ClipboardCheck />} title={round === 'cw' ? 'لا يوجد سعي في هذا التصنيف' : 'لا توجد قوائم في هذا التصنيف'} />
         ) : (

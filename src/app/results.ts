@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { RANKED_STATUSES, computeRow, gradeLabel, lowestLabel, rankDescending, sheetStats, summarizeStudent, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
 import type { ClassKey, Grade, Settings, Student, Subject, Term, VerifiedResult, VerifiedSubject } from '../lib/types'
-import { useGrades, useStudents, useSubjects } from './queries'
+import { failedQueries, useGrades, useStudents, useSubjects } from './queries'
 
 /** التقدير العام يُذكر للنتيجة الناجحة فقط؛ غير المكتملة والمكمل والراسب لا تقدير عاماً لها */
 export const overallGrade = (s: Pick<StudentSummary, 'status' | 'averageLabel'> | null | undefined) =>
@@ -64,6 +64,8 @@ export function useClassResults(classKey: ClassKey, term: Term | 0, settings: Se
   return {
     ...data,
     loading: subjectsQ.isLoading || studentsQ.isLoading || (subjects.length > 0 && gradesQ.isLoading),
+    /** استعلامات تعذر تحميلها: لا تُعرض نتائج ناقصة كأنها كاملة */
+    failed: failedQueries(subjectsQ, studentsQ, gradesQ),
     grades: gradesQ.data ?? [],
   }
 }

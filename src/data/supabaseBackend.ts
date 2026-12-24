@@ -48,11 +48,20 @@ export function translateError(e: PgError | Error | unknown): AppError {
   const err = (e ?? {}) as PgError
   const msg = String(err.message ?? e ?? '')
   if (ARABIC.test(msg)) return new AppError(msg)
-  if (/Failed to fetch|NetworkError|Load failed|network request failed|ERR_INTERNET|ERR_NETWORK/i.test(msg)) {
-    return new AppError('تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.')
+  if (/Failed to fetch|fetch failed|NetworkError|Load failed|network request failed|ERR_INTERNET|ERR_NETWORK/i.test(msg)) {
+    return new AppError('تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت ثم أعد المحاولة.', { network: true })
+  }
+  const status = (err as { status?: number }).status
+  if ((err as { name?: string }).name === 'AuthRetryableFetchError' || (status != null && status >= 502 && status <= 504) || /bad gateway|service unavailable|gateway time-?out|upstream|statement timeout/i.test(msg)) {
+    return new AppError('الخادم لا يستجيب حالياً. أعد المحاولة بعد قليل.', { network: true })
   }
   if (/JWT expired|invalid JWT|refresh_token/i.test(msg)) {
     return new AppError('انتهت الجلسة. يرجى تسجيل الدخول مجدداً.')
+  }
+  // مستخدمو النظام يملكون صلاحية استدعاء كل ما تستعمله الواجهة؛ فهذا الخطأ يعني أن الطلب وصل بلا جلسة
+  // (تعذر تجديدها لحظة ضعف الاتصال)، لا أن المستخدم ممنوع
+  if (/permission denied for (table|view|function|schema|relation)/i.test(msg)) {
+    return new AppError('تعذر التحقق من جلستك لحظة الاتصال. أعد المحاولة، وإن تكرر ذلك فسجّل الدخول من جديد.', { network: true })
   }
   if (/row-level security|permission denied/i.test(msg) || err.code === '42501') {
     return new AppError('ليست لديك صلاحية لتنفيذ هذه العملية.')
@@ -83,7 +92,6 @@ function must<T>(res: Res<T>): T {
 
 const PAGE = 1000
 
-/** يجلب كل الصفوف على دفعات لتجاوز حد 1000 صف في Supabase */
 /** ينفذ المهام بالتوازي بحد أقصى للطلبات المتزامنة مع الحفاظ على الترتيب */
 async function parallel<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length)
@@ -103,6 +111,7 @@ const GRADE_CHUNK = 5
 const GRADE_COLUMNS =
   'subject_id,student_id,cw_theory,cw_practical,final_practical,final_theory,special,note,r2_final_practical,r2_final_theory,r2_special,decision,r2_decision,final_override,updated_at,updated_by'
 
+/** يجلب كل الصفوف على دفعات لتجاوز حد 1000 صف في Supabase */
 async function fetchAll<T>(make: (from: number, to: number) => PromiseLike<Res<T[]>>): Promise<T[]> {
   const out: T[] = []
   for (let from = 0; ; from += PAGE) {
@@ -153,15 +162,20 @@ export class SupabaseBackend implements Backend {
 
   // ---------- الجلسة ----------
   async currentProfile(): Promise<Profile | null> {
-    const { data } = await this.sb.auth.getSession()
+    const { data, error } = await this.sb.auth.getSession()
     const uid = data.session?.user.id
-    if (!uid) return null
+    if (!uid) {
+      // تعذر تجديد الجلسة بسبب الاتصال: الجلسة ما زالت محفوظة، فلا يُعامل المستخدم كأنه خرج
+      const e = error ? translateError(error) : null
+      if (e?.network) throw e
+      return null
+    }
     const res = await this.sb.from('profiles').select('*').eq('id', uid).maybeSingle()
     if (res.error) throw translateError(res.error)
     const p = res.data as Profile | null
     if (p) p.extra_department_ids ??= []
     if (!p || !p.active) {
-      await this.sb.auth.signOut()
+      await this.sb.auth.signOut({ scope: 'local' })
       return null
     }
     this.role = p.role
@@ -179,7 +193,8 @@ export class SupabaseBackend implements Backend {
     const p = res.data as Profile | null
     if (p) p.extra_department_ids ??= []
     if (res.error || !p || !p.active) {
-      await this.sb.auth.signOut()
+      await this.sb.auth.signOut({ scope: 'local' })
+      if (res.error) throw translateError(res.error)
       throw new AppError('الحساب غير مفعل. راجع إدارة النظام.')
     }
     this.role = p.role
@@ -187,9 +202,11 @@ export class SupabaseBackend implements Backend {
     return p
   }
 
+  /** يُنهي جلسة هذا الجهاز وحده: قد يعمل أكثر من شخص بالحساب نفسه (حساب العميد العام)، فخروج أحدهم لا يُخرج البقية */
   async signOut(): Promise<void> {
-    await this.logEvent('auth.logout', 'تسجيل خروج')
-    await this.sb.auth.signOut()
+    // لا يُنتظر التسجيل طويلاً عند ضعف الاتصال حتى لا يتأخر الخروج
+    await Promise.race([this.logEvent('auth.logout', 'تسجيل خروج'), new Promise((r) => setTimeout(r, 3000))])
+    await this.sb.auth.signOut({ scope: 'local' })
     this.role = null
   }
 

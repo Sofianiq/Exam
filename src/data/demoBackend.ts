@@ -62,7 +62,9 @@ import { createDemoDB, DEMO_VERSION, demoId, demoVerifyCode, type DemoDB, type D
 
 const KEY = 'exam.demo.db'
 const clone = <T,>(v: T): T => structuredClone(v)
-const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms))
+// تأخير بسيط يحاكي الخادم في المتصفح؛ بلا أثر في الاختبارات الآلية
+const LATENCY = import.meta.env.MODE !== 'test'
+const wait = (ms = 40) => (LATENCY ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve())
 const sameClass = (a: ClassKey, b: ClassKey) =>
   a.year_id === b.year_id && a.department_id === b.department_id && a.stage === b.stage && a.shift === b.shift
 const hasValues = (g: Grade) =>
