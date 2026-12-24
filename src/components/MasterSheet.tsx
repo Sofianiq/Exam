@@ -3,15 +3,16 @@ import { printPage, usePrinting } from '../app/print'
 import { Fragment, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInvalidate } from '../app/queries'
-import { useClassResults, type StudentResultRow } from '../app/results'
-import { MS_SHOW_LABEL, arrangeRows, groupTitle, groupUnits, masterCell, masterGroups, masterTotals, msMatches, totalsCaption, type MsGroup, type MsOrder, type MsShow, type MsTone } from '../app/masterLayout'
+import { atYearEnd, useClassResults, type StudentResultRow } from '../app/results'
+import { MS_SHOW_LABEL, arrangeRows, groupTitle, groupUnits, masterCell, masterGroups, masterTotals, msMatches, TOTALS_CAPTION, type MsGroup, type MsOrder, type MsShow, type MsTone } from '../app/masterLayout'
 import { useSession } from '../app/session'
 import { backend } from '../data'
 import { bandCounts } from '../lib/calc'
+import { CARRIED_LEGEND } from '../lib/carried'
 import { displayName, fmtDate, fmtNum, fmtPct, unitsLabel, yearLabel } from '../lib/format'
 import { SHIFT_LONG, STATUS_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { canManageDepartment } from '../lib/perm'
-import type { ClassKey, Settings, Subject, Term } from '../lib/types'
+import type { ClassKey, Subject, Term } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { PrintSignatures } from './PrintParts'
 import { LoadError } from './LoadError'
@@ -83,14 +84,14 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
   const filtered = show !== 'all' || order !== 'seq'
   const approved = subjects.filter((x) => x.status === 'approved').length
   const active = rows.filter((r) => r.student.status === 'active')
-  const passAll = active.filter((r) => r.summary.status === 'pass' || r.summary.status === 'pass_r2' || r.summary.status === 'pass_carry').length
-  const carry = active.filter((r) => r.summary.status === 'carry').length
-  const failCount = active.filter((r) => r.summary.status === 'fail').length
-  const bands = bandCounts(active.map((r) => r.summary.average), s.settings.grade_scale)
+  const passAll = countOf('pass')
+  const carry = countOf('carry')
+  const failCount = countOf('fail')
+  const bands = bandCounts(active.map((r) => atYearEnd(r).average), s.settings.grade_scale)
+  const updated = rows.some((r) => r.before)
   const top = [...active].filter((r) => r.rank != null).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)).slice(0, 5)
   const totalUnits = subjects.reduce((a, x) => a + (x.units ?? 0), 0)
   const missingUnits = subjects.some((x) => !x.units)
-  const weighted = s.settings.average_mode === 'weighted'
 
   const editNote = async (r: StudentResultRow) => {
     const v = await confirm({
@@ -112,6 +113,8 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
     try {
       const { exportMasterXlsx } = await import('../lib/excel')
       const year = yearLabel(s.years.find((y) => y.id === classKey.year_id)?.label)
+      // سجل المادة كما اعتُمد في سنتها: امتحان تحميل لاحق يظهر في الماستر شيت وحده
+      const original = new Map(data.grades.map((g) => [`${g.subject_id}|${g.student_id}`, g]))
       await exportMasterXlsx({
         settings: s.settings,
         deptName: dept?.name ?? '',
@@ -128,7 +131,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
           subject: sub,
           teachers: sub.teacher_ids.map((id) => displayName(s.profileById(id))).join(' + '),
           students: rows.map((r) => r.student),
-          rows: Object.fromEntries(rows.map((r) => [r.student.id, { values: r.grades[j] ?? EMPTY_VALUES, result: r.results[j] }])),
+          rows: Object.fromEntries(rows.map((r) => [r.student.id, { values: original.get(`${sub.id}|${r.student.id}`) ?? EMPTY_VALUES, result: r.results[j].carried?.before ?? r.results[j] }])),
           stats: subjectStats[j],
         })),
       })
@@ -148,7 +151,12 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             {approved} من {n} مواد معتمدة من اللجنة الامتحانية. تُعرض الدرجات الحالية لجميع المواد.
           </Callout>
         )}
-        {missingUnits && s.settings.average_mode === 'weighted' && (
+        {updated && (
+          <Callout tone="info" title="في هذا الصف درجات حُدّثت بعد نهاية السنة">
+            الدرجة التي بجانبها «ت» لطالب كان محملاً بالمادة ثم أدى امتحان التحميل. أعداد النتائج والتسلسل وإحصاء المواد تبقى كما كانت عند نهاية السنة، مطابقةً للقوائم الرسمية.
+          </Callout>
+        )}
+        {missingUnits && (
           <Callout tone="info" title="وحدات بعض المواد غير محددة">
             يُحسب المعدل بضرب درجة كل مادة في وحداتها. المواد التي لم تُحدد وحداتها تُحتسب بوحدة واحدة؛ حدّد الوحدات من «تعديل المادة».
           </Callout>
@@ -156,7 +164,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
         <Card>
           <CardHeader
             title={`الماستر شيت — ${termLabel}`}
-            subtitle={`${n} مادة — ${unitsLabel(totalUnits)} — ${active.length} طالب مستمر — المعدل ${s.settings.average_mode === 'weighted' ? 'موزون بالوحدات' : 'حسابي بسيط'}`}
+            subtitle={`${n} مادة — ${unitsLabel(totalUnits)} — ${active.length} طالب مستمر — المعدل موزون بالوحدات`}
             actions={
               <>
                 <Link to={resultsLink} className={buttonClass('secondary', 'sm')}>
@@ -187,7 +195,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
               </>
             }
           />
-          <MasterLegend compact={compact} weighted={weighted} />
+          <MasterLegend compact={compact} updated={updated} />
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-5 py-2.5 text-xs text-muted">
             <span className="flex items-center gap-2">
               ترتيب الطلبة:
@@ -219,7 +227,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             {viewRows.length === 0 ? (
               <EmptyState icon={<Sheet className="size-5" />} title={`لا يوجد طلبة: ${MS_SHOW_LABEL[show]}`} />
             ) : (
-              <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} settings={s.settings} onNote={manage ? editNote : undefined} />
+              <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} onNote={manage ? editNote : undefined} />
             )}
           </div>
         </Card>
@@ -234,7 +242,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
               <Kpi label="راسبون" value={`${failCount} طالب`} tone="text-danger" />
               {countOf('undecided') > 0 && <Kpi label="بانتظار قرار اللجنة (مرحلة رابعة: لا تحميل)" value={`${countOf('undecided')} طالب`} tone="text-warning" />}
               {countOf('incomplete') > 0 && <Kpi label="نتيجتهم غير مكتملة" value={`${countOf('incomplete')} طالب`} />}
-              <Kpi label="أعلى معدل" value={top[0] ? fmtNum(top[0].summary.average) : '—'} />
+              <Kpi label="أعلى معدل" value={top[0] ? fmtNum(atYearEnd(top[0]).average) : '—'} />
               <Kpi label="مجموع وحدات الفصل" value={`${totalUnits}`} />
             </dl>
           </Card>
@@ -266,7 +274,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
                   <Link to={`/student/${r.student.id}`} className="flex-1 truncate font-medium hover:text-primary-text">
                     {r.student.full_name}
                   </Link>
-                  <span className="text-body font-semibold text-ink tabular-nums">{fmtNum(r.summary.average)}</span>
+                  <span className="text-body font-semibold text-ink tabular-nums">{fmtNum(atYearEnd(r).average)}</span>
                 </li>
               ))}
               {top.length === 0 && <li className="px-5 py-6 text-center text-sm text-muted">لا توجد معدلات بعد</li>}
@@ -309,10 +317,10 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             <span>
               المواد المعتمدة: {approved} من {n}
             </span>
-            <span>المعدل: {s.settings.average_mode === 'weighted' ? 'موزون بالوحدات' : 'حسابي بسيط'}</span>
+            <span>المعدل: موزون بالوحدات</span>
           </div>
-          <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} settings={s.settings} print paper={paper} />
-          <MasterLegend compact={compact} print weighted={weighted} />
+          <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} print paper={paper} />
+          <MasterLegend compact={compact} updated={updated} print />
           <PrintSignatures
             compact
             labels={['مقرر القسم', 'المدقق', 'رئيس القسم', 'رئيس اللجنة الامتحانية', 'عميد الكلية']}
@@ -337,7 +345,7 @@ const EMPTY_VALUES = {
 }
 
 /** مفتاح قراءة ألوان ورموز الماستر شيت (على الشاشة وفي الطباعة) */
-function MasterLegend({ compact, print, weighted }: { compact: boolean; print?: boolean; weighted: boolean }) {
+function MasterLegend({ compact, updated, print }: { compact: boolean; updated: boolean; print?: boolean }) {
   return (
     <div className={cx('ms-legend', print ? 'ms-legend-print' : 'border-b border-line px-5 py-2.5')}>
       <b>مفتاح القراءة:</b>
@@ -360,13 +368,18 @@ function MasterLegend({ compact, print, weighted }: { compact: boolean; print?: 
       <span>
         <i className="ms-chip ms-chip-carry" /> مادة محمل بها الطالب
       </span>
+      {updated && (
+        <span>
+          <i className="ms-chip ms-chip-upd" /> {CARRIED_LEGEND}
+        </span>
+      )}
       <span>
         <i className="ms-chip ms-chip-fail" /> درجة راسبة
       </span>
       {compact && <span>د2 = حُسمت في الدور الثاني</span>}
       <span>غ = غائب · ح = محروم · م = مؤجل</span>
       <span className="ms-legend-formula">
-        {weighted ? 'مجموع الدرجات = Σ (الدرجة النهائية × وحدات المادة) · المعدل = مجموع الدرجات ÷ مجموع الوحدات' : 'المعدل = مجموع الدرجات ÷ عدد المواد'}
+        مجموع الدرجات = Σ (الدرجة النهائية × وحدات المادة) · المعدل = مجموع الدرجات ÷ مجموع الوحدات
       </span>
     </div>
   )
@@ -376,6 +389,7 @@ const TONE_CLASS: Record<MsTone, string> = {
   r2: 'ms-t-r2',
   decision: 'ms-t-dec',
   carried: 'ms-t-carry',
+  updated: 'ms-t-upd',
   fail: 'ms-t-fail',
   special: 'ms-t-special',
 }
@@ -396,7 +410,6 @@ function MasterTable({
   rows,
   compact,
   subjectStats,
-  settings,
   print,
   paper = 'a3',
   onNote,
@@ -405,14 +418,13 @@ function MasterTable({
   rows: StudentResultRow[]
   compact: boolean
   subjectStats: ReturnType<typeof useClassResults>['subjectStats']
-  settings: Settings
   print?: boolean
   paper?: Paper
   onNote?: (r: StudentResultRow) => void
 }) {
   const groups = masterGroups(subjects, rows, compact)
   const cols = groups.reduce((a, g) => a + g.cols.length, 0)
-  const caption = totalsCaption(settings)
+  const caption = TOTALS_CAPTION
   // في النتيجة السنوية تُجمع المواد تحت عنوان فصلها
   const termGroups = compact ? [1, 2].map((t) => ({ term: t as Term, count: subjects.filter((x) => x.term === t).length })).filter((g) => g.count > 0) : []
   const grouped = termGroups.length > 1
@@ -523,7 +535,7 @@ function MasterTable({
       <tbody>
         {rows.map((row, i) => {
           const inactive = row.student.status !== 'active'
-          const totals = masterTotals(row.summary, settings)
+          const totals = masterTotals(row.summary)
           // فاصل سميك بعد كل خمسة طلبة لتسهيل تتبع الصفوف عند التدقيق
           return (
             <tr key={row.student.id} className={cx(inactive && 'ms-inactive', (i + 1) % 5 === 0 && 'ms-five', i % 2 === 1 && 'ms-zebra')}>
@@ -542,9 +554,9 @@ function MasterTable({
                   const cell = masterCell(g, c, row, compact)
                   const g0 = compact ? !grouped || startsTerm(g.index) : k === 0
                   return (
-                    <td key={`${g.subject.id}-${k}`} className={cx(`ms-c-${c.kind}`, g0 && 'ms-g0', cell.tone && TONE_CLASS[cell.tone], cell.tone === 'fail' && 'print-fail')}>
+                    <td key={`${g.subject.id}-${k}`} title={print ? undefined : cell.hint} className={cx(`ms-c-${c.kind}`, g0 && 'ms-g0', cell.tone && TONE_CLASS[cell.tone], cell.tone === 'fail' && 'print-fail')}>
                       {cell.text}
-                      {cell.mark && <sup className={cell.mark === 'ق' ? 'ms-mark-dec' : 'ms-mark-r2'}>{cell.mark}</sup>}
+                      {cell.mark && <sup className={cell.mark === 'د2' ? 'ms-mark-r2' : 'ms-mark-dec'}>{cell.mark}</sup>}
                     </td>
                   )
                 }),

@@ -5,11 +5,9 @@ import { verifyOfficial } from './officialVerify'
 
 const settings = {
   pass_mark: 50,
-  rounding: 'round',
   max_failed_subjects: 2,
   second_round_deduction: 0,
   second_round_cap: null,
-  average_mode: 'weighted',
   grade_scale: [
     { min: 90, label: 'امتياز' },
     { min: 80, label: 'جيد جداً' },
@@ -153,9 +151,12 @@ describe('القوائم الرسمية (CLAUDE.md الأقسام 3 و5 و12)', 
     expect(partial.report.differences).toEqual([])
   })
 
-  it('T18: مجموع كسري يوقف الإصدار ولا يُقرَّب بصمت', () => {
-    const { report } = run([student('s1', 'علي حسن')], marks('s1', [ok, ok, ok, [19.5, 30]]))
-    expect(report.blockers[0].title).toContain('كسرية')
+  it('T18: المجموع الكسري يُجبر لأقرب عدد صحيح، والاحتسابان متفقان', () => {
+    const { groups, report } = run([student('s1', 'علي حسن'), student('s2', 'سعد جبار')], [...marks('s1', [ok, ok, ok, [19.5, 30]]), ...marks('s2', [ok, ok, ok, [19.4, 30, 29.5]])])
+    expect(groups[0].lists.pass.map((x) => x.name)).toEqual(['علي حسن'])
+    // 48.9 في الدور الثاني ← 49 غير مجتازة
+    expect(groups[0].lists.carry[0].lines[0].grade).toBe('49')
+    expect(report).toMatchObject({ blockers: [], differences: [] })
   })
 
   it('T21 إلى T25: المادة الوزارية تُذكر بدرجتها وسبب عدم الاجتياز', () => {
@@ -194,13 +195,12 @@ describe('القوائم الرسمية (CLAUDE.md الأقسام 3 و5 و12)', 
     }
   })
 
-  it('تقدير يختلف باختلاف طريقة المعدل يُعرض على اللجنة (القرار المعلّق 7)', () => {
-    // الفصل الأول وحداته أكثر ومعدله أقل: 69.2 موزوناً على الكل، و72 بمتوسط الفصلين
+  it('T32: التقدير من المعدل الموزون بوحدات الفصلين معاً، لا متوسط الفصلين', () => {
+    // الفصل الأول وحداته أكثر ومعدله أقل: 68 موزوناً على الكل، و72 بمتوسط الفصلين
     const list = [subject('a', 1, { units: 10 }), subject('b', 1, { units: 10 }), subject('c', 2, { units: 2 }), subject('d', 2, { units: 2 })]
     const { groups, report } = run([student('s1', 'علي حسن')], marks('s1', [[30, 36], [30, 36], [30, 48], [30, 48]], list), list)
     expect(groups[0].lists.pass[0].label).toBe('متوسط')
     expect(report.differences).toEqual([])
-    expect(report.confirm.find((c) => c.title.includes('تقدير'))!.detail).toContain('متوسط في النظام، وجيد بمتوسط الفصلين')
   })
 })
 

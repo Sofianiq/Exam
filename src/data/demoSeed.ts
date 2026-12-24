@@ -8,6 +8,7 @@ import type {
   Announcement,
   AcademicYear,
   AuditEntry,
+  CarriedGrade,
   CurriculumItem,
   Department,
   Grade,
@@ -50,6 +51,8 @@ export interface DemoDB {
   students: Student[]
   subjects: Subject[]
   grades: Grade[]
+  /** امتحانات المواد المحمل بها من سنة سابقة */
+  carried: CarriedGrade[]
   audit: AuditEntry[]
   curriculum: CurriculumItem[]
   announcements: Announcement[]
@@ -58,7 +61,7 @@ export interface DemoDB {
   sessionUserId: string | null
 }
 
-export const DEMO_VERSION = 10
+export const DEMO_VERSION = 11
 export const DEMO_PASSWORD = '123456'
 
 function mulberry32(seed: number) {
@@ -144,7 +147,6 @@ export function createDemoDB(): DemoDB {
     college_name: 'كلية التقنيات الصحية والطبية',
     entry_open: true,
     pass_mark: 50,
-    rounding: 'round',
     grade_scale: [
       { min: 90, label: 'امتياز' },
       { min: 80, label: 'جيد جداً' },
@@ -153,7 +155,6 @@ export function createDemoDB(): DemoDB {
       { min: 50, label: 'مقبول' },
       { min: 0, label: 'ضعيف' },
     ],
-    average_mode: 'weighted',
     idle_minutes: 60,
     hide_grades_when_closed: true,
     dean_name: 'أ.د. خالد عبد الرحمن السامرائي',
@@ -460,6 +461,8 @@ export function createDemoDB(): DemoDB {
     })
   })
 
+  const carried = addPreviousYear({ students, subjects, grades, iso })
+
   audit.sort((a, b) => a.at.localeCompare(b.at))
   audit.forEach((a, i) => (a.id = i + 1))
 
@@ -472,6 +475,7 @@ export function createDemoDB(): DemoDB {
     students,
     subjects,
     grades,
+    carried,
     audit,
     curriculum,
     announcements,
@@ -484,6 +488,58 @@ export function createDemoDB(): DemoDB {
     auditSeq: audit.length,
     sessionUserId: null,
   }
+}
+
+/**
+ * السنة السابقة (2025-2026) لطلبة المرحلة الثانية في صحة المجتمع حين كانوا في الأولى: مكتملة ومعتمدة، وفيها محملون بمواد
+ * يؤدون امتحانها هذه السنة. لها مولّد أرقام مستقل فلا تتغير بيانات السنة الحالية.
+ */
+function addPreviousYear({ students, subjects, grades, iso }: Pick<DemoDB, 'students' | 'subjects' | 'grades'> & { iso: (minutesAgo: number) => string }): CarriedGrade[] {
+  const rand = mulberry32(20252026)
+  const key = { year_id: 'y-2025', department_id: 'd-cht', stage: 1, shift: 'morning' as const }
+  const old = iso(60 * 24 * 160)
+  const cls = students
+    .filter((x) => x.department_id === 'd-cht' && x.stage === 2)
+    .slice(0, 18)
+    .map<Student>((x) => ({ ...key, id: `st-prev-${x.seq}`, seq: x.seq, full_name: x.full_name, status: 'active', gender: FEMALE.includes(x.full_name.split(' ')[0]) ? 'female' : 'male', notes: null, verify_code: demoVerifyCode(rand) }))
+  students.push(...cls)
+  /** ترتيب الطالب ← عدد المواد التي لم يجتزها */
+  const failing: Record<number, number> = { 2: 1, 6: 2, 11: 1, 14: 4 }
+  const subs = CHT_PLAN.filter(([stage]) => stage === 1).map<Subject>(([, term, name, , , , , pr, units], i) => {
+    const practical_max = pr > 0 ? 25 : 0
+    const coursework_max = pr > 0 ? 40 : 30
+    return {
+      ...key, id: `sb-prev-${i + 1}`, term, name, code: null, units, teacher_ids: [], sort: i + 1, ministerial: false, final_min: null,
+      coursework_max, cw_practical_max: pr > 0 ? 15 : 0, practical_max, final_max: finalMaxOf(coursework_max, practical_max),
+      status: 'approved', status_note: null, submitted_at: old, submitted_by: null, reviewed_at: old, reviewed_by: 'u-cmt',
+      r2_status: 'approved', r2_note: null, r2_submitted_at: old, r2_reviewed_at: old, r2_reviewed_by: 'u-cmt',
+      cw_status: 'approved', cw_note: null, cw_submitted_at: old, cw_submitted_by: null, cw_reviewed_at: old, cw_reviewed_by: 'u-cmt',
+    }
+  })
+  subjects.push(...subs)
+  const values = (s: Subject, ratio: number) => {
+    const v = (max: number) => (max > 0 ? Math.round(max * ratio) : null)
+    return { cw_theory: v(cwTheoryMax(s)), cw_practical: v(s.cw_practical_max), final_practical: v(s.practical_max), final_theory: v(s.final_max) }
+  }
+  cls.forEach((st, i) => {
+    const ability = 0.6 + rand() * 0.32
+    subs.forEach((s, j) => {
+      const failed = j < (failing[i] ?? 0)
+      const v = values(s, failed ? 0.32 + j * 0.03 : ability + (rand() - 0.5) * 0.12)
+      grades.push({
+        subject_id: s.id, student_id: st.id, ...v, special: null, note: null,
+        r2_final_practical: failed ? v.final_practical! + 1 : null, r2_final_theory: failed ? v.final_theory! + 2 : null, r2_special: null,
+        updated_at: old, updated_by: null, cw_updated_at: old,
+      })
+    })
+  })
+  const exam = (i: number, j: number, ratio: number, approved_round: 0 | 1): CarriedGrade => ({
+    subject_id: subs[j].id, student_id: cls[i].id, exam_year_id: 'y-2026', ...values(subs[j], ratio), special: null,
+    r2_final_practical: null, r2_final_theory: null, r2_special: null, note: null, approved_round, updated_at: iso(60 * 8), updated_by_name: 'م.م. حسين كاظم الزبيدي',
+    approved_at: approved_round ? iso(60 * 4) : null, approved_by_name: approved_round ? 'م.د. سارة نبيل العاني' : null,
+  })
+  // حالات مختلفة للعرض: اجتاز واعتُمدت درجته، ومُدخل بانتظار الاعتماد (ومادته الثانية لم تُدخل)، ولم يجتز فينتظر الدور الثاني
+  return [exam(2, 0, 0.68, 1), exam(6, 0, 0.61, 0), exam(11, 0, 0.4, 1)]
 }
 
 export const DEMO_ACCOUNTS: { username: string; role: Role; hint: string }[] = [

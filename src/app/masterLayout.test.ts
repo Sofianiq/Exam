@@ -8,7 +8,6 @@ const settings: Settings = {
   college_name: 'كلية',
   entry_open: true,
   pass_mark: 50,
-  rounding: 'round',
   grade_scale: [
     { min: 90, label: 'امتياز' },
     { min: 80, label: 'جيد جداً' },
@@ -17,7 +16,6 @@ const settings: Settings = {
     { min: 50, label: 'مقبول' },
     { min: 0, label: 'ضعيف' },
   ],
-  average_mode: 'weighted',
   idle_minutes: 60,
   current_year_id: null,
   second_round_cap: null,
@@ -165,10 +163,7 @@ describe('master sheet layout (order of the committee program)', () => {
   it('totals = Σ(final × units) and average = total ÷ units (weighted system)', () => {
     const r1 = data.rows[0]
     // 75×3 + 50×2 + 70×1 = 395 ؛ 395 ÷ 6 = 65.83
-    expect(masterTotals(r1.summary, settings)).toMatchObject({ total: 395, average: 65.83, units: 6 })
-    // المتوسط البسيط: مجموع الدرجات ÷ عدد المواد
-    const simple = buildClassResults([anat, terms, legacy], students, grades, { ...settings, average_mode: 'simple' })
-    expect(masterTotals(simple.rows[0].summary, { average_mode: 'simple' })).toMatchObject({ total: 195, average: 65 })
+    expect(masterTotals(r1.summary)).toMatchObject({ total: 395, average: 65.83, units: 6 })
   })
 
   it('sorts the students by sequence, name or average, and filters them by result', () => {

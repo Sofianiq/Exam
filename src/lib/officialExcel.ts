@@ -63,7 +63,7 @@ const numeric = (t: string) => (/^\d+(\.\d+)?$/.test(t) ? Number(t) : t)
 export async function exportOfficialXlsx(printed: Printed, meta: Meta) {
   const wb = await newWorkbook()
   const sum = sheet(wb, 'الخلاصة', 'خلاصة النتائج النهائية للطلبة', meta, [30, 12, 13, 12, 10, 14, 10, 14])
-  headRow(sum, ['القسم', 'المرحلة', 'نوع الدراسة', 'عدد الطلبة', 'ناجح', 'ناجح ومحمل', 'راسب', 'نسبة النجاح'])
+  headRow(sum, ['القسم', 'المرحلة', 'نوع الدراسة', 'عدد الطلبة', 'ناجح', 'ناجح بالتحميل', 'راسب', 'نسبة النجاح'])
   for (const r of printed.summary) {
     const c = meta.classes.find((x) => x.key === r.key)
     dataRow(sum, [c?.department ?? 'المجموع', c?.stage ?? '', c?.shift ?? '', Number(r.students), Number(r.pass), Number(r.carry), Number(r.fail), r.rate], [1], !c)

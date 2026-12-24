@@ -345,6 +345,15 @@ const PRINTS = [
     trigger: (page) => page.click('[data-print-official]'),
     ready: '.of-sheet',
   },
+  {
+    id: '16',
+    name: 'درجات امتحان المواد المحمل بها',
+    file: '16-carried-exams',
+    path: () => '/carried?tab=exams',
+    before: (page) => page.waitForSelector('[data-carried-exam]', { timeout: 20000 }),
+    trigger: (page) => printButton(page, 'طباعة / PDF'),
+    ready: '.print-only table',
+  },
 ]
 
 async function printJob(browser, job) {

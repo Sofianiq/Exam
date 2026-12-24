@@ -19,10 +19,11 @@ import {
   Send,
   Undo2,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useParams, useSearchParams } from 'react-router-dom'
 import { registerSaver } from '../app/pendingSaves'
 import { classKeyOf, patchSavedGrades, useGrades, useInvalidate, useStudents } from '../app/queries'
+import { effectiveRow } from '../app/results'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
 import { LoadError, failedQueries } from '../components/LoadError'
@@ -38,6 +39,7 @@ import { useGradeEditor } from '../components/grades/useGradeEditor'
 import { Button, Callout, Card, Checkbox, Figures, Kbd, LoadingBlock, PageHeader, ProgressBar, Segmented, Shape, StatusBadge, StatusMark, cx } from '../components/ui'
 import { backend } from '../data'
 import { bandCounts, finalStats, sheetStats } from '../lib/calc'
+import { markText } from '../lib/carried'
 import { courseworkComplete, courseworkStats } from '../lib/coursework'
 import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, yearLabel } from '../lib/format'
 import { CW_STATUS_LABEL, SHIFT_LABEL, SPECIAL_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
@@ -171,6 +173,14 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
   const r2Results = r2Students.map((st) => editor.parsed[st.id].result)
   const r2Missing = r2Results.filter((r) => !r.r2Complete).length
   const r2Passed = r2Results.filter((r) => r.r2Complete && r.finalPassed).length
+  // من حُدّثت درجته في هذه المادة بامتحان تحميل في سنة لاحقة
+  const later = (subject ? (gradesQ.data ?? []) : []).flatMap((g) => {
+    const r = g.carried ? effectiveRow(subject!, g, s.settings).result : null
+    if (!r?.carried) return []
+    const { before, year } = r.carried
+    const name = students.find((st) => st.id === g.student_id)?.full_name ?? ''
+    return [{ id: g.student_id, name, text: `${markText(before.finalTotal, before.finalSpecial)} ← ${markText(r.finalTotal, r.finalSpecial)}، ${yearLabel(year)}` }]
+  })
   const teachers = subject?.teacher_ids.map((id) => displayName(s.profileById(id))).filter(Boolean).join(' + ') ?? ''
 
   // حماية التعديلات غير المحفوظة
@@ -761,6 +771,22 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
               onPaste={onPaste}
             />
           </div>
+        )}
+
+        {/* السجل كما اعتُمد في سنته؛ وما حُدّث بعده بامتحان تحميل يُذكر تحته */}
+        {later.length > 0 && (
+          <p className="mt-3 text-meta text-muted" data-carried-later>
+            حُدّثت لاحقاً بامتحان التحميل (والقائمة أعلاه كما اعتُمدت في سنتها):{' '}
+            {later.map((x, i) => (
+              <Fragment key={x.id}>
+                {i > 0 && '، '}
+                <Link to={`/student/${x.id}`} className="font-medium text-ink hover:text-primary-text hover:underline">
+                  {x.name}
+                </Link>{' '}
+                ({x.text})
+              </Fragment>
+            ))}
+          </p>
         )}
 
         {/* الإحصائيات */}

@@ -15,6 +15,7 @@ import { NotFoundPage } from './NotFoundPage'
 const CATEGORIES: { value: string; label: string }[] = [
   { value: '', label: 'كل العمليات' },
   { value: 'grade.', label: 'الدرجات' },
+  { value: 'carried.', label: 'درجات مواد التحميل' },
   { value: 'subject.', label: 'المواد وحالة القوائم' },
   { value: 'entry.', label: 'فتح وغلق الإدخال' },
   { value: 'student.', label: 'الطلبة' },
@@ -32,9 +33,9 @@ const CATEGORIES: { value: string; label: string }[] = [
 
 const PAGE = 50
 const tone = (a: string) =>
-  a.startsWith('grade.update') || a.startsWith('subject.returned') || a === 'entry.close'
+  a.startsWith('grade.update') || a.startsWith('subject.returned') || a === 'entry.close' || a === 'carried.reopen'
     ? 'warning'
-    : a.startsWith('subject.approved') || a === 'entry.open'
+    : a.startsWith('subject.approved') || a === 'entry.open' || a === 'carried.approve'
       ? 'success'
       : a.endsWith('delete')
         ? 'danger'
@@ -143,13 +144,13 @@ export function AuditPage() {
                       <span className="text-muted"> — {a.summary}</span>
                       {a.department_id && <span className="text-xs text-faint"> ({s.deptById(a.department_id)?.name})</span>}
                     </span>
-                    {hasDetails && !a.action.startsWith('grade.') && (
+                    {hasDetails && !isGrade(a) && (
                       <button className="flex items-center gap-1 text-xs text-primary-text hover:underline" onClick={() => setOpen(expanded ? null : a.id)}>
                         التفاصيل <ChevronDown className={`size-3.5 transition ${expanded ? 'rotate-180' : ''}`} />
                       </button>
                     )}
                   </div>
-                  {(expanded || a.action.startsWith('grade.')) && <Changes list={changesOf(a)} reason={reasonOf(a)} deptName={deptName} />}
+                  {(expanded || isGrade(a)) && <Changes list={changesOf(a)} reason={reasonOf(a)} deptName={deptName} />}
                 </li>
               )
             })}
@@ -168,6 +169,8 @@ export function AuditPage() {
 }
 
 type Vals = Record<string, unknown> | null | undefined
+/** عمليات الدرجات تظهر تفاصيلها دون فتح: القيمة القديمة والجديدة لكل حقل */
+const isGrade = (a: AuditEntry) => a.action.startsWith('grade.') || a.action.startsWith('carried.')
 interface Change {
   /** صاحب التغيير عند تعدد السجلات في عملية واحدة */
   who?: string
@@ -185,7 +188,7 @@ function changesOf(a: AuditEntry): Change[] {
   const d = a.details as { old?: Vals; new?: Vals; changes?: { name: string; old?: Vals; new?: Vals }[]; from?: string; to?: string } | null
   if (!d) return []
   const diff = (old: Vals, next: Vals, who?: string): Change[] => {
-    const order = a.action.startsWith('grade.') ? Object.keys(GRADE_FIELD_LABEL) : [...new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])]
+    const order = isGrade(a) ? Object.keys(GRADE_FIELD_LABEL) : [...new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])]
     return order.filter((k) => !NOISE.has(k) && !same(old?.[k], next?.[k])).map((k) => ({ who, field: k, old: old?.[k], next: next?.[k] }))
   }
   if (Array.isArray(d.changes)) return d.changes.flatMap((c) => diff(c.old, c.new, c.name))
@@ -198,6 +201,7 @@ const fieldLabel = (k: string) => GRADE_FIELD_LABEL[k] ?? RECORD_FIELD_LABEL[k] 
 function fmtVal(k: string, v: unknown, deptName?: (id: string) => string | undefined): string {
   if (v == null || v === '') return '—'
   if (typeof v === 'boolean') return v ? 'نعم' : 'لا'
+  if (k === 'approved_round') return ['غير معتمدة', 'معتمدة (الدور الأول)', 'معتمدة (الدور الثاني)'][Number(v)] ?? '—'
   if (typeof v === 'number') return k === 'stage' ? stageShort(v) : fmtNum(v)
   if (Array.isArray(v)) return k === 'extra_department_ids' ? v.map((x) => deptName?.(String(x)) ?? '؟').join('، ') || '—' : k === 'teacher_ids' ? `${v.length}` : 'عُدّل'
   const t = String(v)
@@ -207,7 +211,7 @@ function fmtVal(k: string, v: unknown, deptName?: (id: string) => string | undef
   if (k === 'role') return ROLE_LABEL[t as Role] ?? t
   if (k === 'department_id') return deptName?.(t) ?? t
   if (k === 'status') return STUDENT_STATUS_LABEL[t as StudentStatus] ?? STATUS_LABEL[t as SubjectStatus] ?? t
-  if (k === 'rounding') return { none: 'بدون تقريب', round: 'لأقرب عدد صحيح', ceil: 'جبر الكسور' }[t] ?? t
+  if (k === 'rounding') return { none: 'بدون تقريب', round: 'لأقرب عدد صحيح', ceil: 'إلى الأعلى دائماً' }[t] ?? t
   if (k === 'average_mode') return { simple: 'متوسط بسيط', weighted: 'موزون بالوحدات' }[t] ?? t
   return typeof v === 'object' ? 'عُدّل' : t
 }

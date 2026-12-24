@@ -97,8 +97,10 @@ export function FeedbackProvider({ children }: { children: ReactNode }) {
           size="sm"
           footer={
             <>
-              <Button onClick={() => close(false)}>{dlg?.cancelText ?? 'إلغاء'}</Button>
-              <Button variant={dlg?.danger ? 'danger' : 'primary'} disabled={needsValue || !typedOk} onClick={submit} data-autofocus={!dlg?.input && !dlg?.typeToConfirm ? true : undefined}>
+              <Button onClick={() => close(false)} data-autofocus={dlg?.danger && !dlg.input && !dlg.typeToConfirm ? true : undefined}>
+                {dlg?.cancelText ?? 'إلغاء'}
+              </Button>
+              <Button variant={dlg?.danger ? 'danger' : 'primary'} disabled={needsValue || !typedOk} onClick={submit} data-autofocus={!dlg?.danger && !dlg?.input && !dlg?.typeToConfirm ? true : undefined}>
                 {dlg?.confirmText ?? 'تأكيد'}
               </Button>
             </>

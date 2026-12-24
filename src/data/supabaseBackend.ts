@@ -15,6 +15,8 @@ import type { AppealStatus, GradeAppeal,
   AccountUpdate,
   AuditEntry,
   AuditFilter,
+  CarriedKey,
+  CarriedValues,
   ClassKey,
   CurriculumInput,
   CurriculumItem,
@@ -31,7 +33,9 @@ import type { AppealStatus, GradeAppeal,
   SubjectStatus,
   Term,
   VerifiedResult,
+  YearCarried,
 } from '../lib/types'
+import { attachCarried } from '../lib/carried'
 import { arabicPattern, toLatinDigits } from '../lib/parse'
 import { AppError, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
 
@@ -75,8 +79,8 @@ export function translateError(e: PgError | Error | unknown): AppError {
     if (/curriculum/.test(msg + (err.details ?? ''))) return new AppError('توجد مادة بنفس الاسم في هذه المرحلة والفصل من الخطة.')
     return new AppError('القيمة موجودة مسبقاً.')
   }
-  // دالة أو عمود غير موجود: الواجهة أحدث من قاعدة البيانات
-  if (err.code === 'PGRST202' || err.code === '42883' || err.code === '42703' || /Could not find the function|schema cache/i.test(msg)) {
+  // جدول أو دالة أو عمود غير موجود: الواجهة أحدث من قاعدة البيانات
+  if (err.code === 'PGRST202' || err.code === 'PGRST205' || err.code === '42P01' || err.code === '42883' || err.code === '42703' || /Could not find the function|schema cache/i.test(msg)) {
     return new AppError('هذه الخاصية تتطلب تحديث قاعدة البيانات: شغّل ملف supabase/schema.sql الأحدث في SQL Editor ثم أعد المحاولة.', { outdated: true })
   }
   if (err.code === '23503') return new AppError('لا يمكن تنفيذ العملية لوجود بيانات مرتبطة.')
@@ -109,6 +113,8 @@ async function parallel<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 
 // مادة واحدة نادراً ما تتجاوز 200 طالب، فخمس مواد في كل طلب تبقى ضمن صفحة واحدة (1000 صف) غالباً
 const GRADE_CHUNK = 5
+// امتحانات التحميل قليلة (عشرات في السنة)، فيكفي ألا يطول عنوان الطلب
+const CARRIED_CHUNK = 60
 const GRADE_COLUMNS =
   'subject_id,student_id,cw_theory,cw_practical,final_practical,final_theory,special,note,r2_final_practical,r2_final_theory,r2_special,decision,r2_decision,final_override,updated_at,updated_by'
 
@@ -152,6 +158,8 @@ export class SupabaseBackend implements Backend {
 
   /** دور المستخدم الحالي: التدريسي يقرأ سعي مواده فقط بدالة خاصة (لا يقرأ جدول الدرجات) */
   private role: Profile['role'] | null = null
+  /** قاعدة بيانات أقدم من الإصدار 13 لا جدول فيها لامتحانات التحميل: لا يُعاد طلبه مع كل قراءة درجات */
+  private noCarried = false
 
   private async rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
     try {
@@ -514,7 +522,14 @@ export class SupabaseBackend implements Backend {
     return {
       ...r,
       settings: { ...r.settings, pass_mark: Number(r.settings.pass_mark) },
-      subjects: r.subjects.map((x) => ({ ...x, units: n(x.units), total: n(x.total), r2_total: n(x.r2_total), override: n(x.override) })),
+      subjects: r.subjects.map((x) => ({
+        ...x,
+        units: n(x.units),
+        total: n(x.total),
+        r2_total: n(x.r2_total),
+        override: n(x.override),
+        carried: x.carried ? { ...x.carried, total: n(x.carried.total), r2_total: n(x.carried.r2_total) } : null,
+      })),
     }
   }
 
@@ -637,10 +652,56 @@ export class SupabaseBackend implements Backend {
       )
       return parts.flat().map((g) => courseworkGrade(normalizeGrade(g)))
     }
-    const parts = await parallel(chunks, 6, (chunk) =>
-      fetchAll<Grade>((a, b) => this.sb.from('grades').select(GRADE_COLUMNS).in('subject_id', chunk).order('subject_id').order('student_id').range(a, b)),
-    )
-    return parts.flat().map(normalizeGrade)
+    const [parts, carried] = await Promise.all([
+      parallel(chunks, 6, (chunk) =>
+        fetchAll<Grade>((a, b) => this.sb.from('grades').select(GRADE_COLUMNS).in('subject_id', chunk).order('subject_id').order('student_id').range(a, b)),
+      ),
+      this.carriedRows(subjectIds, true).catch((e) => {
+        if (e instanceof AppError && e.outdated) return []
+        throw e
+      }),
+    ])
+    return attachCarried(parts.flat().map(normalizeGrade), carried)
+  }
+
+  // ---------- امتحان المواد المحمل بها ----------
+  private async carriedRows(subjectIds: string[], approvedOnly = false): Promise<YearCarried[]> {
+    if (approvedOnly && this.noCarried) return []
+    const chunks: string[][] = []
+    for (let i = 0; i < subjectIds.length; i += CARRIED_CHUNK) chunks.push(subjectIds.slice(i, i + CARRIED_CHUNK))
+    try {
+      const parts = await parallel(chunks, 6, (chunk) =>
+        fetchAll<CarriedRow>((a, b) => {
+          const q = this.sb.from('carried_grades').select('*, exam_year:academic_years(label)').in('subject_id', chunk)
+          return (approvedOnly ? q.gt('approved_round', 0) : q).order('subject_id').order('student_id').order('exam_year_id').range(a, b)
+        }),
+      )
+      this.noCarried = false
+      return parts.flat().map(normalizeCarried)
+    } catch (e) {
+      if (e instanceof AppError && e.outdated) this.noCarried = true
+      throw e
+    }
+  }
+
+  async listCarried(subjectIds: string[]): Promise<YearCarried[]> {
+    return this.carriedRows(subjectIds)
+  }
+
+  async saveCarried(k: CarriedKey, values: Partial<CarriedValues>, approve = false): Promise<void> {
+    await this.rpc('save_carried_grade', { p_subject_id: k.subject_id, p_student_id: k.student_id, p_exam_year_id: k.exam_year_id, p_values: values, p_approve: approve })
+  }
+
+  async approveCarried(keys: CarriedKey[]): Promise<number> {
+    return this.rpc<number>('approve_carried_grades', { p_items: keys.map((k) => ({ subject_id: k.subject_id, student_id: k.student_id, exam_year_id: k.exam_year_id })) })
+  }
+
+  async reopenCarried(k: CarriedKey, reason: string): Promise<void> {
+    await this.rpc('reopen_carried_grade', { p_subject_id: k.subject_id, p_student_id: k.student_id, p_exam_year_id: k.exam_year_id, p_reason: reason })
+  }
+
+  async deleteCarried(k: CarriedKey): Promise<void> {
+    await this.rpc('delete_carried_grade', { p_subject_id: k.subject_id, p_student_id: k.student_id, p_exam_year_id: k.exam_year_id })
   }
 
   async saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string> {
@@ -718,6 +779,7 @@ const SNAPSHOT_TABLES: [table: string, order: string[], optional?: boolean][] = 
   ['students', ['id']],
   ['subjects', ['id']],
   ['grades', ['subject_id', 'student_id']],
+  ['carried_grades', ['subject_id', 'student_id', 'exam_year_id'], true],
   ['curriculum', ['id']],
   ['legacy_imports', ['id']],
   ['announcements', ['id'], true],
@@ -779,6 +841,22 @@ function courseworkGrade(g: CourseworkRow | Grade): Grade {
     final_override: null,
     updated_at: g.updated_at,
     updated_by: null,
+  }
+}
+
+/** صف امتحان التحميل مع سنته كما يصل من قاعدة البيانات */
+type CarriedRow = Omit<YearCarried, 'exam_year'> & { exam_year: { label: string } | null }
+
+function normalizeCarried(c: CarriedRow): YearCarried {
+  return {
+    ...c,
+    exam_year: c.exam_year?.label ?? '',
+    cw_theory: num(c.cw_theory),
+    cw_practical: num(c.cw_practical),
+    final_practical: num(c.final_practical),
+    final_theory: num(c.final_theory),
+    r2_final_practical: num(c.r2_final_practical),
+    r2_final_theory: num(c.r2_final_theory),
   }
 }
 

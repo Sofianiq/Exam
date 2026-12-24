@@ -1,4 +1,4 @@
-// القوائم الرسمية للطلبة (ناجح / ناجح ومحمل / راسب) وفق CLAUDE.md الأقسام 3 و5 و12.
+// القوائم الرسمية للطلبة (ناجح / ناجح بالتحميل / راسب) وفق CLAUDE.md الأقسام 3 و5 و12.
 // الحالة تأتي من محرك النتائج وحده (buildClassResults)، وما هنا ترتيب وصياغة فقط.
 // ما تعيده الدوال نصوص جاهزة للعرض: تطبعها الصفحة كما هي، ثم يقرأها المدقّق المستقل (officialVerify.ts) من الصفحة نفسها.
 import type { ResultStatus } from '../lib/calc'
@@ -7,6 +7,7 @@ import { SHIFT_LONG, SPECIAL_LABEL, stageLabel } from '../lib/labels'
 import { collapseSpaces } from '../lib/parse'
 import type { Department, Grade, Settings, Shift, Student, Subject, Term } from '../lib/types'
 import { buildClassResults, noMarks, officialGrade, type StudentResultRow } from './results'
+import { stripCarried } from '../lib/carried'
 
 export type ListKind = 'pass' | 'carry' | 'fail'
 export const LIST_KINDS: ListKind[] = ['pass', 'carry', 'fail']
@@ -14,7 +15,7 @@ export const LIST_KINDS: ListKind[] = ['pass', 'carry', 'fail']
 export const LIST_NAME: Record<ListKind, string> = { pass: 'الناجحون', carry: 'المحملون', fail: 'الراسبون' }
 export const LIST_TITLE: Record<ListKind, string> = {
   pass: 'قائمة بأسماء الطلبة الناجحين',
-  carry: 'قائمة بأسماء الطلبة الناجحين والمحملين بمواد',
+  carry: 'قائمة بأسماء الطلبة الناجحين بالتحميل',
   fail: 'قائمة بأسماء الطلبة الراسبين',
 }
 
@@ -121,7 +122,8 @@ function failedLines(row: StudentResultRow, subjects: Subject[], list: ListKind)
 export function buildOfficialGroups({ subjects, students, grades, settings, departments }: OfficialInput): OfficialGroup[] {
   const subjectById = new Map(subjects.map((x) => [x.id, x]))
   const gradesBySubject = new Map<string, Grade[]>()
-  for (const g of grades) {
+  // القوائم المرفوعة إلى الوزارة لا تغيّرها امتحانات التحميل اللاحقة (CLAUDE.md القسم 3-أ البند 4)
+  for (const g of stripCarried(grades)) {
     const sub = subjectById.get(g.subject_id)
     const o = sub && officialGrade(sub, g)
     if (o) gradesBySubject.set(g.subject_id, [...(gradesBySubject.get(g.subject_id) ?? []), o])

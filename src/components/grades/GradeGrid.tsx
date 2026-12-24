@@ -49,7 +49,8 @@ interface Handlers {
   change: (studentId: string, patch: Partial<DraftRow>) => void
   keyDown: (e: KeyboardEvent<HTMLInputElement>, r: number, c: number) => void
   paste: (e: ClipboardEvent<HTMLInputElement>, r: number, c: number) => void
-  commitSpecial: (studentId: string, key: GradeComponent, raw: string, max: number) => void
+  /** عند مغادرة الخلية: «غ» تصبح حالة خاصة، والدرجة تُكتب عدداً صحيحاً بعد الجبر */
+  commit: (studentId: string, key: GradeComponent, raw: string, max: number) => void
 }
 
 export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnly, highlightMissing, onChange, roster = students, onPaste, dirtyIds, lock, courseworkOnly = false }: Props) {
@@ -115,9 +116,10 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
         e.preventDefault()
         focusCell(to[0], to[1])
       },
-      commitSpecial: (id, key, raw, max) => {
+      commit: (id, key, raw, max) => {
         const p = parseGradeInput(raw, max)
         if (p.kind === 'special') latest.current.onChange(id, { [key]: '', special: p.code })
+        else if (p.kind === 'number' && String(p.value) !== raw.trim()) latest.current.onChange(id, { [key]: String(p.value) })
       },
       paste: (e, r, c) => {
         const text = e.clipboardData.getData('text/plain')
@@ -138,7 +140,7 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
               patch.special = p.code
               patch[comp.key] = ''
             } else {
-              patch[comp.key] = raw.trim()
+              patch[comp.key] = p.kind === 'number' ? String(p.value) : raw.trim()
             }
           })
           undo.push([st.id, pickOld(latest.current.drafts[st.id], patch)])
@@ -267,7 +269,7 @@ const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, highlightMissi
           disabled={locked}
           onFocus={(e) => e.currentTarget.select()}
           onChange={(e) => h.change(st.id, { [c.key]: e.target.value })}
-          onBlur={(e) => h.commitSpecial(st.id, c.key, e.target.value, c.max)}
+          onBlur={(e) => h.commit(st.id, c.key, e.target.value, c.max)}
           onKeyDown={(e) => h.keyDown(e, r, col)}
           onPaste={(e) => h.paste(e, r, col)}
         />

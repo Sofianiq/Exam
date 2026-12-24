@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useCallback, useMemo } from 'react'
-import { SCHEMA_VERSION, backend, type SubjectFilter } from '../data'
+import { AppError, SCHEMA_VERSION, backend, type SubjectFilter } from '../data'
 import { courseworkComplete } from '../lib/coursework'
 import type { ClassKey, Grade, GradeRowInput, Shift, Subject, SubjectProgress } from '../lib/types'
 
@@ -61,6 +61,20 @@ export const useStudents = (k: ClassKey | null) =>
 export const useGrades = (subjectIds: string[]) => {
   const ids = useMemo(() => [...subjectIds].sort(), [subjectIds.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
   return useQuery({ queryKey: ['grades', ids], queryFn: () => backend.getGrades(ids), enabled: ids.length > 0 })
+}
+
+/** امتحانات التحميل في هذه المواد (المعتمد وغيره). null = قاعدة بيانات أقدم من الإصدار 13 لا تعرفها بعد */
+export const useCarriedExams = (subjectIds: string[]) => {
+  const ids = useMemo(() => [...subjectIds].sort(), [subjectIds.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
+  return useQuery({
+    queryKey: ['carried', ids],
+    queryFn: () =>
+      backend.listCarried(ids).catch((e) => {
+        if (e instanceof AppError && e.outdated) return null
+        throw e
+      }),
+    enabled: ids.length > 0,
+  })
 }
 
 const EMPTY_GRADE = {

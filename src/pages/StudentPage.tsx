@@ -12,6 +12,7 @@ import { Button, Callout, Card, CardHeader, LoadingBlock, PageHeader, Segmented,
 import { WithholdDialog } from '../components/WithholdDialog'
 import { backend } from '../data'
 import type { StudentSummary } from '../lib/calc'
+import { CARRIED_MARK, carriedNote } from '../lib/carried'
 import { fmtDateTime, fmtNum, unitsLabel, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, SPECIAL_LABEL, STUDENT_STATUS_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { canSeeDepartment, canViewAll } from '../lib/perm'
@@ -207,6 +208,11 @@ function SectionDetails({ section }: { section: ReportSection }) {
                   <Link to={`/subjects/${subject.id}`} className="hover:text-primary-text hover:underline">
                     {subject.name}
                   </Link>
+                  {r.carried && (
+                    <div className="mt-0.5 text-caption font-normal text-muted" data-carried-note>
+                      {carriedNote(r)}
+                    </div>
+                  )}
                 </td>
                 <td className="text-center tabular-nums text-muted">{subject.units ?? '—'}</td>
                 <td className="text-center tabular-nums">{fmtNum(r.coursework)}</td>
@@ -238,6 +244,11 @@ function SectionDetails({ section }: { section: ReportSection }) {
                 )}
                 <td className={cx('text-center text-base font-bold tabular-nums', r.finalPassed === false && 'text-danger')}>
                   {r.finalSpecial ? <span className="text-sm text-warning">{SPECIAL_LABEL[r.finalSpecial]}</span> : fmtNum(r.finalTotal)}
+                  {r.carried && (
+                    <sup className="ms-0.5 text-caption font-semibold text-info" title={carriedNote(r)}>
+                      {CARRIED_MARK}
+                    </sup>
+                  )}
                   {r.overridden && (
                     <span className="ms-1 align-middle text-caption font-medium text-info" title="الدرجة النهائية مثبتة كما وردت من النظام السابق">
                       مثبتة

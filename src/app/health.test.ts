@@ -4,12 +4,10 @@ import { nameKey, runHealthCheck } from './health'
 
 const settings = {
   pass_mark: 50,
-  rounding: 'round',
   grade_scale: [
     { min: 50, label: 'مقبول' },
     { min: 0, label: 'ضعيف' },
   ],
-  average_mode: 'weighted',
   max_failed_subjects: 2,
   second_round_deduction: 0,
   second_round_cap: null,
@@ -110,14 +108,13 @@ describe('data health check', () => {
   const one = (subjects: Subject[], v: Partial<Grade>[], over: Partial<Settings> = {}, st: Partial<Student> = {}) =>
     runHealthCheck({ subjects, students: [student('s1', 'علي حسن', { gender: 'male', ...st })], grades: subjects.map((x, i) => grade(x.id, 's1', v[i] ?? v[0])), settings: { ...settings, ...over } })
 
-  it('T18: مجموع كسري يُعرض على اللجنة، وهو خطأ إذا نجح الطالب بالتقريب وحده', () => {
-    const flip = one([subject('a')], [{ cw_theory: 19.5, final_theory: 30 }]).issues.find((i) => i.kind === 'fractional')!
-    expect(flip).toMatchObject({ level: 'error', link: '/subjects/a' })
-    expect(flip.detail).toContain('49.5 احتُسبت 50')
-    expect(one([subject('a')], [{ cw_theory: 30.5, final_theory: 40 }]).issues.find((i) => i.kind === 'fractional')).toMatchObject({ level: 'warning' })
+  it('درجة مخزونة بكسر (قبل اعتماد الجبر) تُعرض لتُعاد كتابتها عدداً صحيحاً', () => {
+    const old = one([subject('a')], [{ cw_theory: 19.5, final_theory: 30 }]).issues.find((i) => i.kind === 'fractional')!
+    expect(old).toMatchObject({ level: 'warning', link: '/subjects/a', names: ['علي حسن'] })
+    expect(old.detail).toContain('علي حسن (19.5)')
+    // حتى إن اجتمع الكسران عدداً صحيحاً: المطلوب ألا تبقى درجة بكسر
+    expect(kindsOf(one([subject('a')], [{ cw_theory: 19.5, final_theory: 30.5 }]))).toContain('fractional')
     expect(kindsOf(one([subject('a')], [{ cw_theory: 30, final_theory: 40 }]))).not.toContain('fractional')
-    // كسران يجتمعان عدداً صحيحاً: لا مشكلة
-    expect(kindsOf(one([subject('a')], [{ cw_theory: 19.5, final_theory: 30.5 }]))).not.toContain('fractional')
   })
 
   it('T11 وT12: الغياب عن فصل كامل يُعرض للتأكد من الوضع الإداري، والمؤجل رسمياً لا يُفحص', () => {
@@ -159,5 +156,18 @@ describe('data health check', () => {
       settings,
     })
     expect(r.issues.filter((i) => i.kind === 'single_term')).toMatchObject([{ stage: 2, title: 'صف بلا مواد في الفصل الثاني' }])
+  })
+  it('امتحان تحميل معتمد لطالب تغيّرت درجاته الأصلية فلم يعد ناجحاً بالتحميل', () => {
+    const subs = [subject('a', { r2_status: 'approved' }), subject('b', { term: 2, r2_status: 'approved' })]
+    const carried = { exam_year: '2026-2027', approved_round: 1, cw_theory: 30, final_theory: 40 } as Grade['carried']
+    const run = (cw: number) =>
+      runHealthCheck({
+        subjects: subs,
+        students: [student('s1', 'علي حسن', { gender: 'male' })],
+        grades: [{ ...grade('a', 's1', { cw_theory: cw, final_theory: 20, r2_final_theory: 20 }), carried }, grade('b', 's1', { cw_theory: 30, final_theory: 40 })],
+        settings,
+      })
+    expect(kindsOf(run(10))).not.toContain('carried_orphan')
+    expect(run(35).issues.find((i) => i.kind === 'carried_orphan')).toMatchObject({ level: 'error', names: ['علي حسن'], link: '/student/s1' })
   })
 })

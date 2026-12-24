@@ -94,6 +94,23 @@ export function courseworkEditBlock(
   return null
 }
 
+/** سبب منع إدخال درجات امتحان المواد المحمل بها أو null (مطابق للدالة carried_block_reason في قاعدة البيانات) */
+export function carriedEditBlock(
+  p: Who | null | undefined,
+  departmentId: string,
+  settings: Pick<Settings, 'entry_open'> | null | undefined,
+  dept: Pick<Department, 'entry_open'> | null | undefined,
+): string | null {
+  if (canViewAll(p)) return null
+  if (p?.role !== 'head' || p.department_id !== departmentId) return 'ليست لديك صلاحية على درجات مواد التحميل لهذا القسم'
+  if (!(settings?.entry_open ?? true)) return 'إدخال الدرجات مغلق حالياً من قبل الإدارة'
+  if (!(dept?.entry_open ?? true)) return 'إدخال الدرجات مغلق لهذا القسم'
+  return null
+}
+/** اعتماد درجات امتحان التحميل وإلغاء اعتمادها: اللجنة الامتحانية والإدارة */
+export const canApproveCarried = canReview
+export const CARRIED_APPROVE_BLOCK = 'اعتماد درجات مواد التحميل وإلغاؤه من صلاحية اللجنة الامتحانية'
+
 /** إعادة فتح السعي للتدريسي بعد رفعه أو اعتماده: لمدير النظام وحده */
 export const canReopenCoursework = (p: Who | null | undefined) => p?.role === 'admin'
 

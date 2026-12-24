@@ -1,18 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { computeRow, round2, roundHalfUp, summarizeStudent, type CalcSettings, type RowResult } from './calc'
+import { computeRow, gradeLabel, round2, roundHalfUp, summarizeStudent, type CalcSettings, type RowResult } from './calc'
 import { fmtNum, fmtPct } from './format'
 import type { GradeValues, SpecialCode } from './types'
 
 /**
  * حالات الاختبار الإلزامية في CLAUDE.md (القسم 8) الخاصة باحتساب النجاح والرسوب والتحميل.
  * المادة: سعي من 40 + امتحان نهائي من 60. المادة الوزارية (التقويمية): يُشترط الامتحان ≥ 30 مع المجموع ≥ 50.
- * لا تُختبر هنا البنود التي تخص مصدر البيانات أو القرارات المعلّقة (T9–T10 إشارة moh غير موجودة في النظام،
- * T13–T15 و T18 و T20 و T27: تُختبر في src/app/official.test.ts و src/app/health.test.ts).
+ * لا تُختبر هنا البنود التي تخص مصدر البيانات (T9–T10 إشارة moh غير موجودة في النظام، وT13–T15 وT20 وT27 وT31
+ * وT33–T36: تُختبر في src/app/official.test.ts وhealth.test.ts وcarriedExams.test.ts وsrc/lib/parse.test.ts).
  */
 
-const settings: CalcSettings & { average_mode: 'weighted'; max_failed_subjects: number } = {
+const settings: CalcSettings & { max_failed_subjects: number } = {
   pass_mark: 50,
-  rounding: 'none',
   grade_scale: [
     { min: 90, label: 'امتياز' },
     { min: 80, label: 'جيد جداً' },
@@ -22,7 +21,6 @@ const settings: CalcSettings & { average_mode: 'weighted'; max_failed_subjects: 
     { min: 0, label: 'ضعيف' },
   ],
   second_round_deduction: 0,
-  average_mode: 'weighted',
   max_failed_subjects: 2,
 }
 
@@ -37,6 +35,7 @@ interface Subj {
   special?: SpecialCode | null
   r2?: number | null
   r2Special?: SpecialCode | null
+  units?: number
 }
 
 /** درجة مادة: السعي + امتحان الدور الأول، وامتحان الدور الثاني إن وُجد */
@@ -79,13 +78,13 @@ describe('CLAUDE.md القسم 8: النجاح والرسوب والتحميل',
     expect(classify([{ term: 1, cw: 20, exam: 30 }, ...passes(3, 1), ...passes(4, 2)]).status).toBe('pass')
   })
 
-  it('T4: درجة نهائية 49 في مادة واحدة ← ناجح ومحمل (1)', () => {
+  it('T4: درجة نهائية 49 في مادة واحدة ← ناجح بالتحميل (1)', () => {
     const s = classify([...passes(3, 1), { term: 1, cw: 19, exam: 30, r2: 30 }, ...passes(4, 2)])
     expect(s.status).toBe('pass_carry')
     expect(s.finalFailed).toHaveLength(1)
   })
 
-  it('T5: مادة في الفصل الأول + مادة في الفصل الثاني ← ناجح ومحمل (2)', () => {
+  it('T5: مادة في الفصل الأول + مادة في الفصل الثاني ← ناجح بالتحميل (2)', () => {
     const s = classify([...passes(3, 1), fail(1), ...passes(3, 2), fail(2)])
     expect(s.status).toBe('pass_carry')
     expect(s.finalFailed).toHaveLength(2)
@@ -99,7 +98,7 @@ describe('CLAUDE.md القسم 8: النجاح والرسوب والتحميل',
     expect(classify([...passes(4, 1), pass(2), fail(2), fail(2), fail(2)]).status).toBe('fail')
   })
 
-  it('T8: مكمل في 4 مواد واجتاز 3 منها في الدور الثاني ← ناجح ومحمل (1)', () => {
+  it('T8: مكمل في 4 مواد واجتاز 3 منها في الدور الثاني ← ناجح بالتحميل (1)', () => {
     const subjects = [...passes(2, 1), fail(1, 35), fail(1, 35), ...passes(2, 2), fail(2, 35), fail(2, 10)]
     const s = classify(subjects)
     expect(s.r1Failed).toHaveLength(4)
@@ -156,7 +155,25 @@ describe('CLAUDE.md القسم 8: النجاح والرسوب والتحميل',
     expect(classify([fail(1, 35), ...passes(3, 1), ...passes(4, 2)]).status).toBe('pass_r2')
   })
 
-  it('T21: مادة وزارية سعي 30 + امتحان 25 = 55 ← غير مجتازة ← ناجح ومحمل (1)', () => {
+  it('T18: مجموع كسري يُجبر لأقرب عدد صحيح: 49.5 ← 50 مجتازة، و49.4 ← 49 غير مجتازة', () => {
+    const up = row({ term: 1, cw: 19.5, exam: 30 })
+    expect(up).toMatchObject({ total: 50, passed: true })
+    const down = row({ term: 1, cw: 19.4, exam: 30 })
+    expect(down).toMatchObject({ total: 49, passed: false })
+    expect(row({ term: 1, cw: 30.5, exam: 30.5 }).total).toBe(61)
+    // الدور الثاني بالقاعدة نفسها
+    expect(row({ term: 1, cw: 19.5, exam: 10, r2: 30 })).toMatchObject({ finalTotal: 50, finalPassed: true })
+  })
+
+  it('T32: المعدل السنوي موزون بوحدات كل مواد الفصلين معاً، لا متوسط معدلي الفصلين، ولا يُجبر', () => {
+    const a = [...Array.from({ length: 5 }, () => ({ term: 1 as const, cw: 25, exam: 35, units: 4 })), { term: 2 as const, cw: 30, exam: 50, units: 4 }]
+    const s = summarizeStudent(a.map((x, i) => ({ name: `م${i}`, units: x.units, term: x.term })), a.map(row), settings, 'annual', 1)
+    expect(s.average).toBe(63.33)
+    expect(s.averageLabel).toBe('متوسط')
+    expect(gradeLabel(79.99, settings.grade_scale)).toBe('جيد')
+  })
+
+  it('T21: مادة وزارية سعي 30 + امتحان 25 = 55 ← غير مجتازة ← ناجح بالتحميل (1)', () => {
     const m: Subj = { term: 1, ministerial: true, cw: 30, exam: 25, r2: 25 }
     expect(row(m).finalTotal).toBe(55)
     expect(row(m).finalPassed).toBe(false)
@@ -184,11 +201,11 @@ describe('CLAUDE.md القسم 8: النجاح والرسوب والتحميل',
     expect(classify([m, m, fail(2), ...passes(2, 1), ...passes(3, 2)]).status).toBe('fail')
   })
 
-  it('T28: طالب في المرحلة الثالثة لم يجتز مادتين ← ناجح ومحمل', () => {
+  it('T28: طالب في المرحلة الثالثة لم يجتز مادتين ← ناجح بالتحميل', () => {
     expect(classify([fail(1), fail(2), ...passes(3, 1), ...passes(3, 2)], 3).status).toBe('pass_carry')
   })
 
-  it('T29: طالب في المرحلة الرابعة لم يجتز مادة واحدة ← ليس «ناجح ومحمل» أبداً (بانتظار قرار اللجنة)', () => {
+  it('T29: طالب في المرحلة الرابعة لم يجتز مادة واحدة ← ليس «ناجح بالتحميل» أبداً (بانتظار قرار اللجنة)', () => {
     const s = classify([fail(1), ...passes(3, 1), ...passes(4, 2)], 4)
     expect(s.status).not.toBe('pass_carry')
     expect(s.status).toBe('undecided')

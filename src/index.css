@@ -88,7 +88,7 @@
   --success-soft: #e3efe7;
   --info: #2d5b9a; /* بانتظار التدقيق */
   --info-soft: #e5ecf6;
-  --warning: #985a0a; /* معادة · مكمل · ناجح ومحمل */
+  --warning: #985a0a; /* معادة · مكمل · ناجح بالتحميل */
   --warning-soft: #f5ebda;
   --danger: #a42a1f; /* راسب · خطأ */
   --danger-soft: #f8e7e4;
@@ -625,6 +625,7 @@
   --ms-final: color-mix(in srgb, var(--gold) 7%, var(--surface));
   --ms-dec: color-mix(in srgb, var(--gold) 42%, var(--surface));
   --ms-carrybg: color-mix(in srgb, var(--warning) 28%, var(--surface));
+  --ms-updbg: color-mix(in srgb, var(--success) 22%, var(--surface));
   --ms-failbg: color-mix(in srgb, var(--danger) 13%, var(--surface));
   --ms-sumbg: var(--surface-2);
   --ms-avgbg: var(--gold-soft);
@@ -764,6 +765,9 @@
 .ms tr > td.ms-t-carry {
   background: var(--ms-carrybg);
   color: var(--ms-failtext);
+}
+.ms tr > td.ms-t-upd {
+  background: var(--ms-updbg);
 }
 .ms tr > td.ms-t-fail {
   background: var(--ms-failbg);
@@ -953,6 +957,9 @@
 .ms-chip-carry {
   background: color-mix(in srgb, var(--warning) 34%, var(--surface));
 }
+.ms-chip-upd {
+  background: color-mix(in srgb, var(--success) 26%, var(--surface));
+}
 .ms-chip-fail {
   background: color-mix(in srgb, var(--danger) 22%, var(--surface));
 }
@@ -973,6 +980,7 @@
   --ms-final: #fffbea;
   --ms-dec: #ffd966;
   --ms-carrybg: #f8cbad;
+  --ms-updbg: #c6e0b4;
   --ms-failbg: #fce4e1;
   --ms-sumbg: #f0efea;
   --ms-avgbg: #f6ebcb;
@@ -1107,6 +1115,9 @@
 }
 .ms-legend-print .ms-chip-carry {
   background: #f8cbad;
+}
+.ms-legend-print .ms-chip-upd {
+  background: #c6e0b4;
 }
 .ms-legend-print .ms-chip-fail {
   background: #fce4e1;
@@ -1419,6 +1430,11 @@
 .slip-summary .status.is-fail .v,
 .slip-failed.is-fail {
   color: #a8201a;
+}
+.slip-failed.is-pass {
+  border-color: #9fb3d6;
+  background: #eef3fb;
+  color: var(--s-navy);
 }
 .slip-failed {
   margin-top: 1.4mm;

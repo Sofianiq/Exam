@@ -2,6 +2,7 @@
 import { RANKED_STATUSES, bandCounts, lackingTerm, round2, type ResultStatus, type RowResult } from '../lib/calc'
 import type { Department, Grade, Settings, Shift, Student, Subject, Term } from '../lib/types'
 import { buildClassResults, officialGrade, type StudentResultRow } from './results'
+import { stripCarried } from '../lib/carried'
 
 /** نطاق الإحصائية: فصل أول، فصل ثانٍ، أو النتيجة السنوية (الفصلان معاً) */
 export type StatScope = 1 | 2 | 0
@@ -15,7 +16,7 @@ export interface Counts {
   passR1: number
   /** اجتازوا كل المواد بعد الدور الثاني */
   passR2: number
-  /** ناجح ومحمل */
+  /** ناجح بالتحميل */
   passCarry: number
   /** أُحيلوا إلى الدور الثاني في مادة أو أكثر أياً كانت نتيجتهم النهائية (passR1 + referred = كل من عُرفت نتيجة دوره الأول) */
   referred: number
@@ -261,13 +262,15 @@ const classKeyOf = (x: { department_id: string; stage: number; shift: Shift }) =
 export function buildStatistics({ subjects, students, grades, settings, departments, scope, official }: StatsInput): CollegeStat {
   const inScope = subjects.filter((x) => scope === 0 || x.term === (scope as Term))
   const subjectById = new Map(subjects.map((x) => [x.id, x]))
+  // إحصاءات السنة كما كانت عند نهايتها: لا تغيّرها امتحانات التحميل اللاحقة (CLAUDE.md القسم 3-أ البند 4)
+  const atYearEnd = stripCarried(grades)
   const usable = official
-    ? grades.flatMap((g) => {
+    ? atYearEnd.flatMap((g) => {
         const sub = subjectById.get(g.subject_id)
         const o = sub ? officialGrade(sub, g) : undefined
         return o ? [o] : []
       })
-    : grades
+    : atYearEnd
   const gradesBySubject = new Map<string, Grade[]>()
   for (const g of usable) {
     const list = gradesBySubject.get(g.subject_id)
@@ -395,7 +398,7 @@ function averageBands(rows: StudentResultRow[], settings: Settings): Band[] {
 export const SCOPE_LABEL: Record<StatScope, string> = { 1: 'الفصل الأول', 2: 'الفصل الثاني', 0: 'النتيجة السنوية' }
 
 /** تسميات النتائج في الإحصاءات بالمصطلح الرسمي (CLAUDE.md القسم 1) */
-export const STATUS_WORD: Partial<Record<ResultStatus, string>> = { fail: 'راسب', carry: 'مكمل', pass_carry: 'ناجح ومحمل' }
+export const STATUS_WORD: Partial<Record<ResultStatus, string>> = { fail: 'راسب', carry: 'مكمل', pass_carry: 'ناجح بالتحميل' }
 
 /** ملاحظة إلزامية تحت أول جدول فيه نتائج فصلية (CLAUDE.md القسم 4) */
 export const TERM_NOTE = 'نتيجة الفصل الواحد وصفية فقط؛ والنتيجة المعتمدة هي النتيجة السنوية التي تُحتسب من مواد الفصلين معاً.'

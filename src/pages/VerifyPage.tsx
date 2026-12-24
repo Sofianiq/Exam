@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, BadgeCheck, ShieldX, EyeOff } from 'lucide-react'
 import { buildVerifiedReport, overallGrade } from '../app/results'
-import { formatCode } from '../components/ResultSlip'
+import { CLEARED_TEXT, CLEARED_TITLE, clearedOf, formatCode } from '../components/ResultSlip'
 import { Spinner, cx } from '../components/ui'
 import { backend } from '../data'
 import type { ResultStatus, RowResult } from '../lib/calc'
@@ -139,7 +139,7 @@ export function VerifyPage({ code }: { code: string }) {
                     </tbody>
                   </table>
                 </div>
-                <StatusBar status={sec.summary.status} failed={failedOf(sec.summary)} />
+                <StatusBar status={sec.summary.status} failed={failedOf(sec.summary)} cleared={clearedIn(sec.items)} />
               </section>
             ))}
 
@@ -152,7 +152,7 @@ export function VerifyPage({ code }: { code: string }) {
                   </span>
                 </div>
                 <div className="mt-3">
-                  <StatusBar status={report.annual.status} failed={failedOf(report.annual)} boxed />
+                  <StatusBar status={report.annual.status} failed={failedOf(report.annual)} cleared={clearedIn(report.sections.flatMap((x) => x.items))} boxed />
                 </div>
               </section>
             )}
@@ -178,6 +178,8 @@ export function VerifyPage({ code }: { code: string }) {
   )
 }
 
+const clearedIn = (items: { subject: { name: string }; result: RowResult }[]) => clearedOf(items.map((x) => ({ name: x.subject.name, result: x.result })))
+
 function failedOf(s: { status: ResultStatus; finalFailed: string[]; r1Failed: string[]; pendingR2: string[] }) {
   if (s.status === 'fail') return s.finalFailed.length ? s.finalFailed : s.r1Failed
   if (s.status === 'carry') return s.pendingR2.length ? s.pendingR2 : s.r1Failed
@@ -187,20 +189,25 @@ function failedOf(s: { status: ResultStatus; finalFailed: string[]; r1Failed: st
 
 function SubjectState({ approved, r }: { approved: boolean; r: RowResult }) {
   if (!approved) return <span className="text-xs text-[var(--v-faint)]">بانتظار الاعتماد</span>
-  if (r.finalPassed === true) return <span className="font-medium text-[var(--v-ok)]">{r.finalRound === 2 ? 'ناجح (د2)' : 'ناجح'}</span>
+  if (r.finalPassed === true) return <span className="font-medium text-[var(--v-ok)]">{r.carried ? 'ناجح (تحميل)' : r.finalRound === 2 ? 'ناجح (د2)' : 'ناجح'}</span>
   if (r.finalPassed === false) return <span className="font-medium text-[var(--v-bad)]">{r.needsR2 && !r.r2Complete ? 'غير مجتاز' : 'راسب'}</span>
   return <span className="text-[var(--v-faint)]">—</span>
 }
 
-function StatusBar({ status, failed, boxed }: { status: ResultStatus; failed: string[]; boxed?: boolean }) {
+function StatusBar({ status, failed, cleared, boxed }: { status: ResultStatus; failed: string[]; cleared: ReturnType<typeof clearedOf>; boxed?: boolean }) {
   return (
     <div className={cx('flex flex-wrap items-center gap-x-4 gap-y-1 border px-4 py-2.5 text-sm', STATUS_CLASS[status], boxed ? 'rounded-lg' : 'border-x-0 border-b-0')}>
       <span>
-        حالة الطالب: <b>{STATUS_TEXT[status]}</b>
+        حالة الطالب: <b>{cleared && status === 'pass_r2' ? CLEARED_TEXT : STATUS_TEXT[status]}</b>
       </span>
       {failed.length > 0 && (
         <span>
           {status === 'fail' ? 'المواد الراسب فيها' : status === 'pass_carry' ? 'المواد المحملة' : status === 'undecided' ? 'المواد غير المجتازة' : 'المواد المكمل فيها'}: {failed.join('، ')}
+        </span>
+      )}
+      {cleared && (
+        <span>
+          {CLEARED_TITLE}: {cleared.names.join('، ')} — امتحان {yearLabel(cleared.year)}
         </span>
       )}
     </div>

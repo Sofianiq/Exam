@@ -56,6 +56,10 @@ export const ACTION_LABEL: Record<string, string> = {
   'grade.create': 'إدخال درجة',
   'grade.update': 'تعديل درجة',
   'grade.delete': 'حذف درجة',
+  'carried.save': 'إدخال درجة مادة تحميل',
+  'carried.approve': 'اعتماد درجة مادة تحميل',
+  'carried.reopen': 'إلغاء اعتماد درجة تحميل',
+  'carried.delete': 'حذف إدخال درجة تحميل',
   'subject.create': 'إضافة مادة',
   'subject.update': 'تعديل مادة',
   'subject.delete': 'حذف مادة',
@@ -123,6 +127,7 @@ export const GRADE_FIELD_LABEL: Record<string, string> = {
   r2_special: 'حالة الدور الثاني',
   r2_decision: 'درجات القرار (الدور الثاني)',
   final_override: 'الدرجة المثبتة',
+  approved_round: 'الاعتماد',
   note: 'الملاحظة',
 }
 

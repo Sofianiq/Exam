@@ -45,6 +45,8 @@ export interface VerifyReport {
 
 /** أجزاء المئة: 49.5 ← 4950 */
 const cents = (v: number | null | undefined): number | null => (v == null ? null : Math.round(v * 100))
+/** جبر الكسور بالأعداد الصحيحة: نصف درجة فأكثر إلى الأعلى (4950 ← 5000، و4949 ← 4900) */
+const whole = (c: number) => Math.floor((c + 50) / 100) * 100
 const clean = (s: string) => s.replace(/[\s\u00a0\u200e\u200f\u2066-\u2069]+/g, ' ').trim()
 const asText = (c: number) => (c % 100 === 0 ? String(c / 100) : String(Number((c / 100).toFixed(2))))
 const classOf = (x: { department_id: string; stage: number; shift: string }) => `${x.department_id}|${x.stage}|${x.shift}`
@@ -59,7 +61,6 @@ interface Outcome {
   exam: number | null
   /** رسب في الدور الأول فدخل الدور الثاني */
   second: boolean
-  fraction: boolean
   /** نجح بدرجة مثبتة يدوياً رغم أن الامتحان التقويمي أقل من الحد */
   fixedBelowExam: boolean
   /** لا درجة ولا حضور: كل ما سُجل فارغ أو صفر */
@@ -69,7 +70,7 @@ interface Outcome {
 const WORDS = { absent: 'غائب', banned: 'محروم', postponed: 'مؤجل' } as const
 
 function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings): Outcome {
-  const out: Outcome = { state: 'open', total: null, word: '', exam: null, second: false, fraction: false, fixedBelowExam: false, blank: false }
+  const out: Outcome = { state: 'open', total: null, word: '', exam: null, second: false, fixedBelowExam: false, blank: false }
   if (sub.status !== 'approved') return { ...out, why: 'unapproved' }
   if (!g) return { ...out, why: 'missing' }
   const second = sub.r2_status === 'approved'
@@ -91,10 +92,8 @@ function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings): Outc
     [sub.practical_max, g.final_practical],
     [sub.final_max, g.final_theory],
   ])
-  const raw1 = g.special || cw == null || exam1 == null ? null : cw + exam1 + (cents(g.decision) ?? 0)
+  const raw1 = g.special || cw == null || exam1 == null ? null : whole(cw + exam1 + (cents(g.decision) ?? 0))
   const failed1 = g.special ? true : raw1 == null ? null : !enough(raw1, exam1!)
-  // كسر في مجموع الدور الأول يغيّر الحكم بالحاجة إلى الدور الثاني (49.5)، فيُبلَّغ عنه أياً كان الدور الذي حُسمت به المادة
-  const fraction1 = raw1 != null && raw1 % 100 !== 0
   const entered = (failed1 === true && second) || false
   const r2sat = second && (g.r2_final_practical != null || g.r2_final_theory != null)
   const exam2 = r2sat
@@ -107,30 +106,28 @@ function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings): Outc
   const blankMarks = marks.every((v) => !v)
 
   if (g.final_override != null) {
-    const total = cents(g.final_override)!
+    const total = whole(cents(g.final_override)!)
     const exam = entered && exam2 != null ? exam2 : exam1
     const belowExam = sub.ministerial && exam != null && exam < MINISTERIAL_EXAM
     const ok = total >= PASS
-    return { ...out, state: ok ? 'pass' : 'fail', total, exam, second: failed1 === true, fraction: total % 100 !== 0, fixedBelowExam: ok && belowExam, blank: blankMarks && total === 0 }
+    return { ...out, state: ok ? 'pass' : 'fail', total, exam, second: failed1 === true, fixedBelowExam: ok && belowExam, blank: blankMarks && total === 0 }
   }
   if (failed1 == null) return { ...out, why: 'missing' }
-  if (!failed1) return { ...out, state: 'pass', total: raw1, exam: exam1, fraction: fraction1 }
+  if (!failed1) return { ...out, state: 'pass', total: raw1, exam: exam1 }
 
   // لم يجتز الدور الأول: الحكم للدور الثاني
-  out.fraction = fraction1
   if (!second) return { ...out, why: 'round2', second: true }
   if (g.r2_special === 'postponed') return { ...out, why: 'postponed', second: true }
   if (g.r2_special) return { ...out, state: 'fail', word: WORDS[g.r2_special], second: true, blank: blankMarks && g.r2_special === 'absent' }
   if (cw == null || exam2 == null) return { ...out, why: 'round2', second: true }
-  let total = cw + exam2 + (cents(g.r2_decision) ?? 0)
-  const fraction = fraction1 || total % 100 !== 0
+  let total = whole(cw + exam2 + (cents(g.r2_decision) ?? 0))
   const ok = enough(total, exam2)
   if (g.special !== 'postponed') {
     const cut = cents(sub.r2_deduction ?? settings.second_round_deduction ?? 0)!
-    if (ok && cut > 0) total = Math.max(PASS, total - cut)
+    if (ok && cut > 0) total = Math.max(PASS, whole(total - cut))
     if (settings.second_round_cap != null) total = Math.min(total, cents(settings.second_round_cap)!)
   }
-  return { ...out, state: ok ? 'pass' : 'fail', total, exam: exam2, second: true, fraction, blank: blankMarks && total === 0 }
+  return { ...out, state: ok ? 'pass' : 'fail', total, exam: exam2, second: true, blank: blankMarks && total === 0 }
 }
 
 /** قسمة مقرّبة (ROUND_HALF_UP) بالأعداد الصحيحة: الناتج بأجزاء المئة */
@@ -153,7 +150,7 @@ interface Expected {
 const TERMS = { 1: 'الأول', 2: 'الثاني' } as const
 const LIST_WORD: Record<ListKind, string> = { pass: 'الناجحين', carry: 'المحملين', fail: 'الراسبين' }
 /** ترتيب عرض الموانع: ما يحل غيره أولاً (الإعدادات، ثم المواد، ثم الدرجات، ثم بيانات الطلبة) */
-const ORDER = ['settings', 'none', 'term', 'unapproved', 'missing', 'fraction', 'fixed', 'round2', 'postponed', 'stage4', 'nameless', 'gender']
+const ORDER = ['settings', 'none', 'term', 'unapproved', 'missing', 'fixed', 'round2', 'postponed', 'stage4', 'nameless', 'gender']
 const rank = (key: string) => ORDER.indexOf(key.split('|')[0])
 const alphabetical = (s: string) =>
   clean(s.normalize('NFC'))
@@ -186,7 +183,6 @@ export function verifyOfficial({ subjects, students, grades, settings, departmen
   const expected = new Map<string, Expected>()
   const included = students.filter((st) => st.status === 'active')
   const absent: string[] = []
-  const labelNotes: string[] = []
   const unknownMinisterial = new Map<string, { name: string; n: number }>()
 
   for (const st of included) {
@@ -209,7 +205,6 @@ export function verifyOfficial({ subjects, students, grades, settings, departmen
     let open = false
     for (const { sub, r } of all) {
       const label = clean(sub.name)
-      if (r.fraction) block(`fraction|${sub.id}`, `مجاميع كسرية لم تُعتمد قاعدة لتقريبها — ${label} — ${where(st)}`, name, `/subjects/${sub.id}`)
       if (r.fixedBelowExam) block(`fixed|${sub.id}`, `درجة مثبتة يدوياً لمادة وزارية امتحانها أقل من ${MINISTERIAL_EXAM / 100} (قرار معلّق) — ${label} — ${where(st)}`, name, `/subjects/${sub.id}`)
       if (sub.legacy && !sub.ministerial && r.state === 'pass' && r.exam != null && r.exam < MINISTERIAL_EXAM && sub.practical_max + sub.final_max === 60) {
         const u = unknownMinisterial.get(sub.id) ?? { name: `${label} (${where(st)})`, n: 0 }
@@ -237,22 +232,17 @@ export function verifyOfficial({ subjects, students, grades, settings, departmen
     })
     if (absentTerms.length) absent.push(`${name} (${absentTerms.length === 2 ? 'الفصلان' : `الفصل ${absentTerms[0].term}`} — ${where(st)})`)
 
-    // المعدل: كما ضُبط في النظام، ثم بالطريقة المذكورة في القرار المعلّق 7 (معدل كل فصل ثم متوسط الفصلين)
+    // المعدل السنوي: Σ(الدرجة × الوحدات) ÷ Σ الوحدات لمواد الفصلين معاً، بمنزلتين (CLAUDE.md القسم 6)
     let label = ''
     if (list === 'pass') {
-      const weight = (x: Subject) => (settings.average_mode === 'weighted' ? (x.units && x.units > 0 ? x.units : 1) : 1)
-      const mean = (rows: typeof all, w: (x: Subject) => number) => {
-        const units = rows.reduce((a, x) => a + w(x.sub), 0)
-        return { sum: rows.reduce((a, x) => a + x.r.total! * w(x.sub), 0), units }
-      }
-      const whole = mean(all, weight)
-      label = bandOf(divide(whole.sum, whole.units), settings)
       const units = (x: Subject) => (x.units && x.units > 0 ? x.units : 1)
-      const a = mean(all.filter((x) => x.sub.term === 1), units)
-      const b = mean(all.filter((x) => x.sub.term === 2), units)
-      // (a/ua + b/ub) / 2 دون تقريب وسيط
-      const other = bandOf(divide(a.sum * b.units + b.sum * a.units, 2 * a.units * b.units), settings)
-      if (other !== label) labelNotes.push(`${name}: ${label} في النظام، و${other} بمتوسط الفصلين (${where(st)})`)
+      label = bandOf(
+        divide(
+          all.reduce((a, x) => a + x.r.total! * units(x.sub), 0),
+          all.reduce((a, x) => a + units(x.sub), 0),
+        ),
+        settings,
+      )
     }
     expected.set(st.id, {
       st,
@@ -284,8 +274,6 @@ export function verifyOfficial({ subjects, students, grades, settings, departmen
       title: `مستبعدون من القوائم (${excluded.postponed.length + excluded.withdrawn.length})`,
       detail: [excluded.postponed.length && `مؤجل: ${excluded.postponed.join('، ')}`, excluded.withdrawn.length && `منسحب أو منتقل: ${excluded.withdrawn.join('، ')}`].filter(Boolean).join('. '),
     })
-  if (labelNotes.length)
-    confirm.push({ title: `تقدير يختلف باختلاف طريقة المعدل (${labelNotes.length})`, detail: `طريقة احتساب المعدل السنوي قرار معلّق. ${labelNotes.join('، ')}` })
   if (unknownMinisterial.size)
     confirm.push({
       title: 'مواد مرحّلة لم يُحدَّد إن كانت وزارية',

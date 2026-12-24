@@ -1,5 +1,6 @@
 import type { Department, Grade, Settings, Student, Subject, Term } from '../lib/types'
 import { buildClassResults, officialGrade } from './results'
+import { stripCarried } from '../lib/carried'
 
 /**
  * الطلبة المحمّلون: الطالب «ناجح بالتحميل» ومواده المحمّلة (غير المجتازة بعد الدور الثاني) مع فصل كل مادة.
@@ -39,7 +40,8 @@ export function buildCarriedReport(subjects: Subject[], students: Student[], gra
   for (const st of students) if (st.status === 'active') studentsByClass.set(classKey(st), [...(studentsByClass.get(classKey(st)) ?? []), st])
   const gradesBySubject = new Map<string, Grade[]>()
   const subjectById = new Map(subjects.map((x) => [x.id, x]))
-  for (const g of grades) {
+  // قائمة المحملين كما كانت عند نهاية السنة: من اجتاز مادته لاحقاً يبقى فيها
+  for (const g of stripCarried(grades)) {
     const sub = subjectById.get(g.subject_id)
     const official = sub && officialGrade(sub, g)
     if (official) gradesBySubject.set(g.subject_id, [...(gradesBySubject.get(g.subject_id) ?? []), official])

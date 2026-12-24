@@ -4,6 +4,8 @@ import { APPEAL_STATUS_LABEL, SHIFT_LABEL } from '../lib/labels'
 import { arabicPattern, cleanName, normalizeArabic, toLatinDigits } from '../lib/parse'
 import { USERNAME_RE } from '../lib/password'
 import {
+  CARRIED_APPROVE_BLOCK,
+  canApproveCarried,
   canManageDepartment,
   canManageRole,
   canManageUser,
@@ -11,6 +13,7 @@ import {
   canViewAll,
   canWriteSubject,
   canReopenCoursework,
+  carriedEditBlock,
   courseworkEditBlock,
   gradeEditBlock,
   gradeEditBlockR2,
@@ -40,6 +43,9 @@ import type {
   AccountUpdate,
   AuditEntry,
   AuditFilter,
+  CarriedGrade,
+  CarriedKey,
+  CarriedValues,
   ClassKey,
   CurriculumInput,
   CurriculumItem,
@@ -56,7 +62,9 @@ import type {
   SubjectProgress,
   SubjectStatus,
   Term,
+  YearCarried,
 } from '../lib/types'
+import { attachCarried, carriedAtYearEnd, carriedKey, carriedResult, carriedValues, approvedCarried, latestApproved, nextCarried, sameCarried } from '../lib/carried'
 import { AppError, SCHEMA_VERSION, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
 import { createDemoDB, DEMO_VERSION, demoId, demoVerifyCode, type DemoDB, type DemoProfile } from './demoSeed'
 
@@ -300,6 +308,7 @@ export class DemoBackend implements Backend {
     const sIds = new Set(this.db.subjects.filter(subjectPred).map((s) => s.id))
     const stIds = new Set(this.db.students.filter(studentPred).map((s) => s.id))
     this.db.grades = this.db.grades.filter((g) => !sIds.has(g.subject_id) && !stIds.has(g.student_id))
+    this.db.carried = this.db.carried.filter((c) => !sIds.has(c.subject_id) && !stIds.has(c.student_id))
     this.db.subjects = this.db.subjects.filter((s) => !sIds.has(s.id))
     this.db.students = this.db.students.filter((s) => !stIds.has(s.id))
   }
@@ -324,6 +333,7 @@ export class DemoBackend implements Backend {
     await wait()
     if (!isSuper(this.me())) fail('ليست لديك صلاحية لتنفيذ هذه العملية.')
     this.cascadeDelete((s) => s.year_id === id, (st) => st.year_id === id)
+    this.db.carried = this.db.carried.filter((c) => c.exam_year_id !== id)
     this.db.years = this.db.years.filter((y) => y.id !== id)
     if (this.db.settings.current_year_id === id) this.db.settings.current_year_id = this.db.years[this.db.years.length - 1]?.id ?? null
     this.persist()
@@ -449,6 +459,8 @@ export class DemoBackend implements Backend {
       if ((lastGrade.get(g.subject_id) ?? '') < g.updated_at) lastGrade.set(g.subject_id, g.updated_at)
       if (g.cw_updated_at && (lastCw.get(g.subject_id) ?? '') < g.cw_updated_at) lastCw.set(g.subject_id, g.cw_updated_at)
     }
+    // اعتماد امتحان تحميل يغيّر نتيجة منشورة
+    for (const c of this.db.carried) if (c.approved_at && (lastGrade.get(c.subject_id) ?? '') < c.approved_at) lastGrade.set(c.subject_id, c.approved_at)
     for (const s of this.db.subjects) {
       if (s.year_id !== yearId || !mine(s.department_id)) continue
       const k = `${key(s)}|${s.term}`
@@ -727,6 +739,7 @@ export class DemoBackend implements Backend {
           override: ok ? (g?.final_override ?? null) : null,
           by_decision: ok && (g?.decision ?? 0) > 0,
           r2_by_decision: ok2 && (g?.r2_decision ?? 0) > 0,
+          carried: ok2 && r.finalPassed === false ? this.verifiedCarried(s, st.id) : null,
         }
       })
     return {
@@ -740,10 +753,26 @@ export class DemoBackend implements Backend {
         college_name: set.college_name,
         pass_mark: set.pass_mark,
         grade_scale: set.grade_scale,
-        average_mode: set.average_mode,
         max_failed_subjects: set.max_failed_subjects,
       },
       subjects,
+    }
+  }
+
+  /** آخر امتحان تحميل معتمد كما تعيده الدالة verify_result */
+  private verifiedCarried(s: Subject, studentId: string): VerifiedSubject['carried'] {
+    const c = latestApproved(this.db.carried.filter((x) => x.subject_id === s.id && x.student_id === studentId).map(this.withYear))
+    if (!c) return null
+    const r = carriedResult(s, carriedValues({ ...c, ...approvedCarried(c) }), this.db.settings)
+    return {
+      year: c.exam_year,
+      special: r.special,
+      total: r.total,
+      passed: r.total != null ? r.passed : null,
+      r2_approved: c.approved_round === 2,
+      r2_special: r.r2Special,
+      r2_total: r.r2Total,
+      r2_passed: r.r2Total != null ? r.finalPassed : null,
     }
   }
 
@@ -1021,6 +1050,7 @@ export class DemoBackend implements Backend {
       fail('لا يمكن حذف مادة تحتوي على درجات. تواصل مع الإدارة.')
     }
     this.db.grades = this.db.grades.filter((g) => g.subject_id !== id)
+    this.db.carried = this.db.carried.filter((c) => c.subject_id !== id)
     this.db.subjects = this.db.subjects.filter((x) => x.id !== id)
     this.audit('subject.delete', 'subject', id, s.department_id, s.name)
     this.persist()
@@ -1189,7 +1219,112 @@ export class DemoBackend implements Backend {
         updated_by: null,
       }))
     }
-    return rows
+    return attachCarried(rows, this.db.carried.filter((c) => visible.has(c.subject_id)).map(this.withYear))
+  }
+
+  // ---------- امتحان المواد المحمل بها ----------
+  private yearLabelOf = (id: string) => this.db.years.find((y) => y.id === id)?.label ?? ''
+  private withYear = (c: CarriedGrade): YearCarried => ({ ...clone(c), exam_year: this.yearLabelOf(c.exam_year_id) })
+
+  async listCarried(subjectIds: string[]): Promise<YearCarried[]> {
+    await wait(20)
+    const me = this.me()
+    const mine = new Set(this.db.subjects.filter((s) => subjectIds.includes(s.id) && (canViewAll(me) || (me.role === 'head' && me.department_id === s.department_id))).map((s) => s.id))
+    return this.db.carried.filter((c) => mine.has(c.subject_id)).map(this.withYear)
+  }
+
+  /** الحفظ والاعتماد بقواعد الدالة save_carried_grade: يعيد السجل الجديد دون كتابته */
+  private prepareCarried(k: CarriedKey, values: Partial<CarriedValues>, approve: boolean) {
+    const me = this.me()
+    const s = this.db.subjects.find((x) => x.id === k.subject_id) ?? fail('المادة غير موجودة')
+    const block = carriedEditBlock(me, s.department_id, this.db.settings, this.dept(s.department_id))
+    if (block) fail(block)
+    if (approve && !canApproveCarried(me)) fail(CARRIED_APPROVE_BLOCK)
+    const st = this.db.students.find((x) => x.id === k.student_id)
+    if (!st || !sameClass(st, s)) return fail('الطالب لا ينتمي إلى صف هذه المادة')
+    if (s.stage > 3) fail('لا تحميل في المرحلة الرابعة')
+    const examYear = this.yearLabelOf(k.exam_year_id)
+    if (!examYear || examYear <= this.yearLabelOf(s.year_id)) fail(`امتحان المادة المحمل بها يكون في سنة دراسية لاحقة لسنة التحميل (${this.yearLabelOf(s.year_id)})`)
+    const original = computeRow(s, this.db.grades.find((g) => g.subject_id === s.id && g.student_id === st.id), this.db.settings)
+    const settled = s.status === 'approved' && (s.r2_status === 'approved' || original.overridden)
+    if (!settled || original.finalPassed !== false) fail(`الطالب مجتاز لمادة «${s.name}» أو لم تُعتمد نتيجتها بعد الدور الثاني، فلا امتحان تحميل له فيها`)
+    const cls = this.db.subjects.filter((x) => sameClass(x, s))
+    const gradeOf = (id: string) => this.db.grades.find((g) => g.subject_id === id && g.student_id === st.id)
+    if (st.status !== 'active' || !carriedAtYearEnd(cls, gradeOf, this.db.settings)) fail(`${st.full_name} ليس «ناجحاً بالتحميل» في نتيجة سنته المعتمدة، فلا امتحان تحميل له`)
+    const old = this.db.carried.find((c) => sameCarried(c, k)) ?? null
+    const next = nextCarried(s, old, values, this.db.settings, { approve, name: st.full_name })
+    if ('error' in next) return fail(next.error)
+    const now = new Date().toISOString()
+    const row = {
+      ...carriedKey(k),
+      ...next.values,
+      approved_round: next.approved_round,
+      updated_at: now,
+      updated_by_name: me.full_name,
+      approved_at: approve ? now : (old?.approved_at ?? null),
+      approved_by_name: approve ? me.full_name : (old?.approved_by_name ?? null),
+    }
+    return { s, st, old, row, approve, examYear }
+  }
+
+  private writeCarried({ s, st, old, row, approve, examYear }: ReturnType<DemoBackend['prepareCarried']>) {
+    const facts = (c: CarriedGrade | null) => (c ? { ...carriedValues(c), approved_round: c.approved_round } : null)
+    const details = { subject_id: s.id, student_id: st.id, exam_year: examYear, old: facts(old), new: facts(row) }
+    if (old) Object.assign(old, row)
+    else this.db.carried.push(row)
+    const suffix = approve ? ` — اعتماد ${row.approved_round === 1 ? 'الدور الأول' : 'الدور الثاني'}` : ''
+    this.audit(approve ? 'carried.approve' : 'carried.save', 'carried', s.id, s.department_id, `${s.name} — ${st.full_name}${suffix}`, details)
+  }
+
+  async saveCarried(k: CarriedKey, values: Partial<CarriedValues>, approve = false): Promise<void> {
+    await wait(80)
+    this.writeCarried(this.prepareCarried(k, values, approve))
+    this.persist()
+  }
+
+  async approveCarried(keys: CarriedKey[]): Promise<number> {
+    await wait(80)
+    // كلها أو لا شيء (كالمعاملة في قاعدة البيانات)
+    keys.map((k) => this.prepareCarried(k, {}, true)).forEach((x) => this.writeCarried(x))
+    this.persist()
+    return keys.length
+  }
+
+  /** السجل ومادته وطالبه بعد التحقق من الصلاحية */
+  private carriedOf(k: CarriedKey, approve: boolean) {
+    const me = this.me()
+    const s = this.db.subjects.find((x) => x.id === k.subject_id) ?? fail('المادة غير موجودة')
+    const block = carriedEditBlock(me, s.department_id, this.db.settings, this.dept(s.department_id))
+    if (block) fail(block)
+    if (approve && !canApproveCarried(me)) fail(CARRIED_APPROVE_BLOCK)
+    const c = this.db.carried.find((x) => sameCarried(x, k))
+    return { s, c, name: `${s.name} — ${this.db.students.find((x) => x.id === k.student_id)?.full_name ?? ''}` }
+  }
+
+  async reopenCarried(k: CarriedKey, reason: string): Promise<void> {
+    await wait()
+    const { s, c, name } = this.carriedOf(k, true)
+    const why = reason.trim()
+    if (!why) fail('اكتب سبب إلغاء الاعتماد')
+    if (!c?.approved_round) return fail('لا يوجد اعتماد لإلغائه')
+    const from = c.approved_round
+    // إلغاء اعتماد الدور الأول يمحو درجات دورٍ ثانٍ لم تُعتمد
+    if (from === 1) Object.assign(c, { r2_final_practical: null, r2_final_theory: null, r2_special: null })
+    c.approved_round = (from - 1) as 0 | 1
+    c.updated_at = new Date().toISOString()
+    c.updated_by_name = this.me().full_name
+    this.audit('carried.reopen', 'carried', s.id, s.department_id, name, { student_id: k.student_id, reason: why, old: { approved_round: from }, new: { approved_round: c.approved_round } })
+    this.persist()
+  }
+
+  async deleteCarried(k: CarriedKey): Promise<void> {
+    await wait()
+    const { s, c, name } = this.carriedOf(k, false)
+    if (!c) return
+    if (c.approved_round > 0) fail('لا تُحذف درجة معتمدة. ألغِ الاعتماد أولاً')
+    this.db.carried = this.db.carried.filter((x) => x !== c)
+    this.audit('carried.delete', 'carried', s.id, s.department_id, name, { student_id: k.student_id, old: carriedValues(c) })
+    this.persist()
   }
 
   async saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string> {
@@ -1488,6 +1623,7 @@ export class DemoBackend implements Backend {
       students: clone(this.db.students),
       subjects: clone(this.db.subjects),
       grades: clone(this.db.grades),
+      carried_grades: clone(this.db.carried),
       curriculum: clone(this.db.curriculum),
       announcements: clone(this.db.announcements),
       grade_appeals: clone(this.db.portal.appeals ?? []),

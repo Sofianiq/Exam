@@ -554,7 +554,7 @@ async function main() {
   await page.click('label:has-text("النتائج المعتمدة فقط")')
   await page.waitForSelector('main td:has-text("تقنيات صحة المجتمع")')
   const collegeText = await page.locator('main').innerText()
-  for (const t of ['نسبة النجاح', 'ناجح ومحمل', 'المستبعدون', 'حسب المرحلة ونوع الدراسة والجنس', 'نتيجة الفصل الواحد وصفية فقط', 'توزيع معدلات الطلبة', 'المواد الأقل نسبة نجاح', 'أوائل الكلية', 'الدور الثاني ودرجات القرار']) assert(collegeText.includes(t), `college statistics show ${t}`)
+  for (const t of ['نسبة النجاح', 'ناجح بالتحميل', 'المستبعدون', 'حسب المرحلة ونوع الدراسة والجنس', 'نتيجة الفصل الواحد وصفية فقط', 'توزيع معدلات الطلبة', 'المواد الأقل نسبة نجاح', 'أوائل الكلية', 'الدور الثاني ودرجات القرار']) assert(collegeText.includes(t), `college statistics show ${t}`)
   await page.locator('main button:has-text("تقنيات صحة المجتمع")').first().click()
   await page.waitForSelector('text=الراسبون والمكملون والمحمّلون')
   assert((await page.locator('main h3:has-text("نسبة النجاح في كل مادة")').count()) >= 1, 'per-subject pass rates per stage')

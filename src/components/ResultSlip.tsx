@@ -1,8 +1,8 @@
 import qrcode from 'qrcode-generator'
 import { useMemo } from 'react'
 import { overallGrade, type ReportSection, type StudentReport } from '../app/results'
-import type { ResultStatus, StudentSummary } from '../lib/calc'
-import { fmtDate } from '../lib/format'
+import type { ResultStatus, RowResult, StudentSummary } from '../lib/calc'
+import { fmtDate, yearLabel as isolatedYear } from '../lib/format'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import type { Department, Settings, Student, Term } from '../lib/types'
 
@@ -47,6 +47,8 @@ export interface SlipModel {
   failedTitle: string
   failed: string[]
   round: string
+  /** مواد كان محملاً بها واجتازها في امتحان لاحق، وسنة الامتحان */
+  cleared: { names: string[]; year: string } | null
 }
 
 const STATUS_TEXT: Record<ResultStatus, string> = {
@@ -60,6 +62,16 @@ const STATUS_TEXT: Record<ResultStatus, string> = {
   undecided: 'بانتظار قرار اللجنة الامتحانية',
 }
 
+/** حالة من كان محملاً بمواد ثم اجتازها كلها (النتيجة المطبوعة وصفحة التحقق وبوابة الطالب) */
+export const CLEARED_TEXT = 'ناجح (كان محملاً)'
+export const CLEARED_TITLE = 'مواد كان محملاً بها واجتازها'
+
+/** المواد المجتازة بامتحان تحميل وسنة آخرها، من مواد النتيجة */
+export function clearedOf(items: { name: string; result: RowResult }[]): SlipModel['cleared'] {
+  const list = items.filter((x) => x.result.carried && x.result.finalPassed === true)
+  return list.length ? { names: list.map((x) => x.name), year: list.map((x) => x.result.carried!.year).sort().pop()! } : null
+}
+
 /** يحوّل تقرير الطالب إلى محتوى ورقة النتيجة (التقديرات فقط، دون الدرجات) — دالة نقية قابلة للاختبار */
 export function slipModel(student: Pick<Student, 'status'>, report: StudentReport, scope: ResultScope): SlipModel {
   const secs = report.sections.filter((s) => scope === 0 || s.term === scope)
@@ -70,7 +82,7 @@ export function slipModel(student: Pick<Student, 'status'>, report: StudentRepor
       let note = '—'
       let tone: Tone = 'muted'
       if (r.finalPassed === true) {
-        note = r.byDecision ? 'ناجح بقرار' : r.finalRound === 2 ? 'ناجح (د2)' : 'ناجح'
+        note = r.carried ? 'ناجح (تحميل)' : r.byDecision ? 'ناجح بقرار' : r.finalRound === 2 ? 'ناجح (د2)' : 'ناجح'
         tone = 'ok'
       } else if (r.finalPassed === false) {
         const pending = r.needsR2 && !r.r2Complete
@@ -106,17 +118,20 @@ export function slipModel(student: Pick<Student, 'status'>, report: StudentRepor
             : summary.r1Failed
           : []
   const byDecision = (status === 'pass' || status === 'pass_r2') && (summary?.byDecision.length ?? 0) > 0
-  const anyR2 = secs.some((sec) => sec.items.some((x) => x.result.finalRound === 2))
+  // من حُدّثت له درجة تحميل دخل الدور الثاني في سنتها قبل أن يُحمَّل بها
+  const anyR2 = secs.some((sec) => sec.items.some((x) => (x.result.carried?.before ?? x.result).finalRound === 2))
   const inactive = student.status === 'withdrawn' || student.status === 'postponed'
+  const cleared = inactive ? null : clearedOf(secs.flatMap((sec) => sec.items.map((x) => ({ name: x.subject.name, result: x.result }))))
   return {
     sections,
     overallLabel: inactive ? null : overallGrade(summary),
     units: sections.reduce((a, s) => a + s.units, 0),
     status: inactive ? (student.status as 'withdrawn' | 'postponed') : status,
-    statusText: inactive ? (student.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : byDecision ? 'ناجح بقرار' : STATUS_TEXT[status],
+    statusText: inactive ? (student.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : cleared && status === 'pass_r2' ? CLEARED_TEXT : byDecision ? 'ناجح بقرار' : STATUS_TEXT[status],
     failedTitle: status === 'fail' ? 'المواد الراسب فيها' : status === 'pass_carry' ? 'المواد المحملة' : status === 'undecided' ? 'المواد غير المجتازة (لا تحميل في المرحلة الرابعة)' : 'المواد المكمل فيها',
     failed: inactive ? [] : failed,
     round: anyR2 ? 'الأول والثاني' : 'الأول',
+    cleared,
   }
 }
 
@@ -168,7 +183,7 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
   const m = slipModel(student, report, scope)
   const rowsCount = m.sections.reduce((a, s) => a + s.rows.length + (m.sections.length > 1 ? 1 : 0), 0)
   // كثافة الجدول حسب عدد المواد لتملأ النتيجة نصف الورقة دون ازدحام أو فراغ كبير
-  const density = slipDensity(rowsCount, m.failed.length > 0)
+  const density = slipDensity(rowsCount + (m.cleared && m.failed.length > 0 ? 1 : 0), m.failed.length > 0 || !!m.cleared)
   const statusClass = m.status === 'pass' || m.status === 'pass_r2' ? 'is-pass' : m.status === 'pass_carry' ? 'is-carry' : m.status === 'carry' ? 'is-carry' : m.status === 'fail' ? 'is-fail' : 'is-muted'
   // الختم الإلكتروني يُطبع على النتيجة المحسومة فقط؛ غير المكتملة يبقى فيها مكان الختم فارغاً
   const sealed = SEALED_STATUSES.has(m.status)
@@ -290,6 +305,11 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
         {m.failed.length > 0 && (
           <div className={`slip-failed ${m.status === 'fail' ? 'is-fail' : 'is-carry'}`}>
             <b>{m.failedTitle}:</b> {m.failed.join('، ')}
+          </div>
+        )}
+        {m.cleared && (
+          <div className="slip-failed is-pass">
+            <b>{CLEARED_TITLE}:</b> {m.cleared.names.join('، ')} — امتحان {isolatedYear(m.cleared.year)}
           </div>
         )}
 

@@ -1,4 +1,5 @@
-import { cwTheoryMax, computeRow, lackingTerm, round2, type RowResult } from '../lib/calc'
+import { cwTheoryMax, computeRow, lackingTerm, round2 } from '../lib/calc'
+import { carriedAtYearEnd } from '../lib/carried'
 import { fmtNum } from '../lib/format'
 import type { Department, Grade, Settings, Student, Subject } from '../lib/types'
 import { noMarks } from './results'
@@ -26,6 +27,7 @@ export type HealthKind =
   | 'out_of_range'
   | 'term_absent'
   | 'single_term'
+  | 'carried_orphan'
   | 'short_name'
   | 'no_gender'
 
@@ -79,16 +81,8 @@ export const RULE_MAX_CARRY = 2
 export const RULE_MINISTERIAL_MIN = 30
 export const RULE_MINISTERIAL_MAX = 60
 
-/**
- * مجموع المادة قبل أي تقريب، في الدور الذي حُسمت به. الكسر فيه (مثل 49.5) حالة لم تُحسم في القواعد
- * (CLAUDE.md القسم 2 البند 2 والقرار المعلّق 8): تُعرض على اللجنة ولا تُعالج بصمت
- */
-export function rawTotal(r: RowResult, g: Pick<Grade, 'decision' | 'r2_decision'> | undefined): number | null {
-  if (r.overridden) return r.finalTotal
-  if (r.finalRound === 2) return r.r2Special || r.coursework == null || r.r2FinalSum == null ? null : round2(r.coursework + r.r2FinalSum + (g?.r2_decision ?? 0))
-  if (r.special || r.total == null) return null
-  return round2((r.coursework ?? 0) + (r.finalSum ?? 0) + (g?.decision ?? 0))
-}
+/** حقول الدرجات التي قد تحمل كسراً سُجّل قبل اعتماد جبر الكسور */
+const MARK_FIELDS = ['cw_theory', 'cw_practical', 'final_practical', 'final_theory', 'r2_final_practical', 'r2_final_theory'] as const
 
 export function runHealthCheck(input: { subjects: Subject[]; students: Student[]; grades: Grade[]; settings: Settings; departments?: Department[] }): HealthReport {
   const { subjects, students, grades, settings } = input
@@ -155,9 +149,9 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
     if (!sub.units || sub.units <= 0)
       issues.push({
         kind: 'no_units',
-        level: settings.average_mode === 'weighted' ? 'warning' : 'info',
+        level: 'warning',
         title: 'مادة بلا وحدات',
-        detail: `${sub.name} — ${termText}. ${settings.average_mode === 'weighted' ? 'المعدل الموزون يحتسبها بوحدة واحدة، فيتأثر مجموع الدرجات والمعدل.' : 'تُعرض الوحدات في النتيجة المطبوعة.'}`,
+        detail: `${sub.name} — ${termText}. المعدل الموزون يحتسبها بوحدة واحدة، فيتأثر مجموع الدرجات والمعدل.`,
         ...where,
         link: classLink(where, 'subjects', sub.term),
       })
@@ -205,20 +199,21 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       .map((x) => x.st.full_name)
     if (over.length)
       issues.push({ kind: 'out_of_range', level: 'error', title: `درجات خارج الحد المسموح لـ ${studentsCount(over.length)}`, detail: `${sub.name} — ${termText}. درجة أعلى من الحد الأعلى لمكوّنها في توزيع الدرجة: ${listNames(over)}`, ...where, link: `/subjects/${sub.id}`, names: over })
-    // مجاميع كسرية: لا قاعدة معتمدة لتقريبها
-    const frac = results.map((x) => ({ ...x, raw: rawTotal(x.r, x.g) })).filter((x) => x.raw != null && !Number.isInteger(x.raw))
-    if (frac.length) {
-      const flips = frac.some((x) => x.r.finalTotal != null && x.raw! < settings.pass_mark && x.r.finalTotal >= settings.pass_mark)
+    // درجات مخزونة بكسر (قبل اعتماد الجبر): المجموع يُجبر عند الاحتساب، أما الدرجة نفسها فتُجبر عند إعادة كتابتها
+    const frac = results.flatMap(({ st, g }) => {
+      const parts = MARK_FIELDS.filter((k) => g?.[k] != null && !Number.isInteger(g[k]))
+      return parts.length ? [{ name: st.full_name, text: `${st.full_name} (${parts.map((k) => fmtNum(g![k])).join('، ')})` }] : []
+    })
+    if (frac.length)
       issues.push({
         kind: 'fractional',
-        level: flips ? 'error' : 'warning',
-        title: flips ? 'مجموع كسري ينجح بالتقريب وحده' : `مجاميع كسرية لـ ${studentsCount(frac.length)}`,
-        detail: `${sub.name} — ${termText}. لم تُعتمد قاعدة لتقريب الكسور، فاعرضها على اللجنة: ${listNames(frac.map((x) => `${x.st.full_name} (${fmtNum(x.raw)}${x.r.finalTotal != null && x.r.finalTotal !== x.raw ? ` احتُسبت ${fmtNum(x.r.finalTotal)}` : ''})`))}`,
+        level: 'warning',
+        title: `درجات مسجلة بكسر لـ ${studentsCount(frac.length)}`,
+        detail: `${sub.name} — ${termText}. سُجّلت قبل اعتماد الأعداد الصحيحة. افتح القائمة وأعد كتابة الدرجة لتُجبر (49.5 ← 50، 49.4 ← 49): ${listNames(frac.map((x) => x.text))}`,
         ...where,
         link: `/subjects/${sub.id}`,
-        names: frac.map((x) => x.st.full_name),
+        names: frac.map((x) => x.name),
       })
-    }
     if (sub.final_min != null) {
       const below = results
         .filter(({ g }) => {
@@ -348,7 +343,28 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       issues.push({ kind: 'single_term', level: 'warning', title: `صف بلا مواد في ${t}`, detail: `لا تُحتسب النتيجة السنوية لطلبته قبل إضافة مواد ${t}.`, ...where, link: classLink(where, 'subjects', term) })
     }
 
-  // 3ب) الصفوف: طلبة بلا مواد، أو مواد بلا طلبة
+  // 3ب) امتحان تحميل معتمد لطالب تغيّرت درجاته الأصلية بعده فلم يعد «ناجحاً بالتحميل»
+  for (const [k, list] of subjectsByClass) {
+    const orphans = (byClass.get(k) ?? []).filter(
+      (st) => list.some((x) => gmap.get(`${x.id}|${st.id}`)?.carried) && !(st.status === 'active' && carriedAtYearEnd(list, (id) => gmap.get(`${id}|${st.id}`), settings)),
+    )
+    if (!orphans.length) continue
+    const [department_id, stage, shift] = k.split('|')
+    const names = orphans.map((st) => st.full_name)
+    issues.push({
+      kind: 'carried_orphan',
+      level: 'error',
+      title: `امتحان تحميل معتمد لـ ${studentsCount(orphans.length)} لم تعد نتيجتهم «ناجح بالتحميل»`,
+      detail: `تغيّرت درجة في سنة التحميل بعد اعتماد الامتحان: ${listNames(names)}. صحّح الدرجة الأصلية، أو ألغِ اعتماد امتحان التحميل من صفحة «الطلبة المحمّلون».`,
+      department_id,
+      stage: Number(stage),
+      shift: shift as Student['shift'],
+      link: `/student/${orphans[0].id}`,
+      names,
+    })
+  }
+
+  // 3ج) الصفوف: طلبة بلا مواد، أو مواد بلا طلبة
   for (const [k, list] of byClass)
     if (!subjectsByClass.has(k) && list.some((s) => s.status === 'active')) {
       const [department_id, stage, shift] = k.split('|')

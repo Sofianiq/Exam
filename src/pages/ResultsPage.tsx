@@ -5,7 +5,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { parseShift, useGrades, useStudents, useSubjects } from '../app/queries'
 import { buildStudentReport, overallGrade } from '../app/results'
 import { useSession } from '../app/session'
-import { ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
+import { CLEARED_TEXT, ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, buttonClass, StatusMark, RESULT_MARK } from '../components/ui'
 import { backend } from '../data'
@@ -227,7 +227,7 @@ export function ResultsPage() {
                 <tbody>
                   {shown.map((r) => {
                     const failed =
-                      r.status === 'fail' ? (r.summary?.finalFailed.length ? r.summary.finalFailed : (r.summary?.r1Failed ?? [])) : r.status === 'carry' ? (r.summary?.pendingR2 ?? []) : []
+                      r.status === 'fail' ? (r.summary?.finalFailed.length ? r.summary.finalFailed : (r.summary?.r1Failed ?? [])) : r.status === 'carry' ? (r.summary?.pendingR2 ?? []) : r.status === 'pass_carry' ? (r.summary?.finalFailed ?? []) : []
                     const inactive = r.student.status !== 'active'
                     return (
                       <tr key={r.student.id} className={cx(inactive && 'opacity-55')}>
@@ -267,7 +267,7 @@ export function ResultsPage() {
                             </StatusMark>
                           ) : (
                             <StatusMark tone={RESULT_MARK[r.status].tone} shape={RESULT_MARK[r.status].shape}>
-                              {RESULT_SHORT[r.status]}
+                              {r.status === 'pass_r2' && r.summary?.cleared.length ? CLEARED_TEXT : RESULT_SHORT[r.status]}
                             </StatusMark>
                           )}
                         </td>

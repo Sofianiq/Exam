@@ -78,13 +78,18 @@ describe('splitDuplicates', () => {
 describe('parseGradeInput', () => {
   it('parses numbers including Arabic-Indic digits and decimal comma', () => {
     expect(parseGradeInput('17', 25)).toEqual({ kind: 'number', value: 17 })
-    expect(parseGradeInput('١٧٫٥', 25)).toEqual({ kind: 'number', value: 17.5 })
-    expect(parseGradeInput('12,25', 25)).toEqual({ kind: 'number', value: 12.25 })
+    expect(parseGradeInput('١٧٫٤', 25)).toEqual({ kind: 'number', value: 17 })
+    expect(parseGradeInput('12,75', 25)).toEqual({ kind: 'number', value: 13 })
   })
-  it('rejects values above the maximum, non-numbers and >2 decimals', () => {
+  it('T31: الدرجة تُجبر لأقرب عدد صحيح عند الإدخال، ولا تتجاوز الحد', () => {
+    const v = (t: string, max = 40) => parseGradeInput(t, max)
+    expect(['19.5', '19.4', '0.5', '39.99', '19.49'].map((t) => (v(t) as { value: number }).value)).toEqual([20, 19, 1, 40, 19])
+    expect(v('40.2').kind).toBe('error')
+    expect(v('22.5', 22.5)).toEqual({ kind: 'number', value: 22 })
+  })
+  it('rejects values above the maximum and non-numbers', () => {
     expect(parseGradeInput('26', 25).kind).toBe('error')
     expect(parseGradeInput('abc', 25).kind).toBe('error')
-    expect(parseGradeInput('1.234', 25).kind).toBe('error')
     expect(parseGradeInput('-3', 25).kind).toBe('error')
   })
   it('recognizes special codes', () => {

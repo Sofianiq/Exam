@@ -13,6 +13,8 @@ import type { AppealStatus, GradeAppeal,
   AccountUpdate,
   AuditEntry,
   AuditFilter,
+  CarriedKey,
+  CarriedValues,
   ClassKey,
   CurriculumInput,
   CurriculumItem,
@@ -30,6 +32,7 @@ import type { AppealStatus, GradeAppeal,
   SubjectStatus,
   Term,
   VerifiedResult,
+  YearCarried,
 } from '../lib/types'
 
 export interface SubjectFilter {
@@ -54,7 +57,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 12
+export const SCHEMA_VERSION = 13
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -149,9 +152,24 @@ export interface Backend {
   saveAnnouncement(a: AnnouncementInput): Promise<void>
   deleteAnnouncement(id: string): Promise<void>
 
-  /** درجات المواد (حسب الصلاحية). التدريسي يتسلّم السعي فقط: درجات الامتحان النهائي لا تصله أصلاً */
+  /**
+   * درجات المواد (حسب الصلاحية)، ومعها آخر امتحان تحميل معتمد (Grade.carried).
+   * التدريسي يتسلّم السعي فقط: درجات الامتحان النهائي لا تصله أصلاً
+   */
   getGrades(subjectIds: string[]): Promise<Grade[]>
   saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string>
+
+  // امتحان المواد المحمل بها: درجات جديدة في سنة لاحقة تحل محل القديمة بعد اعتمادها (CLAUDE.md القسم 3-أ)
+  /** كل امتحانات التحميل في هذه المواد، المعتمد وغيره، في كل السنوات */
+  listCarried(subjectIds: string[]): Promise<YearCarried[]>
+  /** يحفظ الحقول المرسلة وحدها، ويعتمد الدور إن طُلب (الأول، ثم الثاني لمن لم يجتز) */
+  saveCarried(k: CarriedKey, values: Partial<CarriedValues>, approve?: boolean): Promise<void>
+  /** اعتماد مجموعة دفعة واحدة: كلها أو لا شيء. يعيد عددها */
+  approveCarried(keys: CarriedKey[]): Promise<number>
+  /** إلغاء آخر اعتماد مع ذكر السبب، فتعود الدرجة السابقة إلى سجل الطالب */
+  reopenCarried(k: CarriedKey, reason: string): Promise<void>
+  /** حذف إدخال لم يُعتمد */
+  deleteCarried(k: CarriedKey): Promise<void>
 
   listProgress(yearId: string): Promise<SubjectProgress[]>
   listAudit(f: AuditFilter): Promise<AuditEntry[]>

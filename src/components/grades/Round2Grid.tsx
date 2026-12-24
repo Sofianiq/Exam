@@ -79,7 +79,7 @@ export function Round2Grid({
             if (p.kind === 'special') {
               patch.r2_special = p.code
               patch[col.key2] = ''
-            } else patch[col.key2] = raw.trim()
+            } else patch[col.key2] = p.kind === 'number' ? String(p.value) : raw.trim()
           })
           undo.push([st.id, pickOld(latest.current.drafts[st.id], patch)])
           change(st.id, patch)
@@ -189,6 +189,7 @@ const R2Row = memo(function R2Row({
               onBlur={(e) => {
                 const parsedCell = parseGradeInput(e.target.value, c.max)
                 if (parsedCell.kind === 'special') h.change(st.id, { [c.key2]: '', r2_special: parsedCell.code })
+                else if (parsedCell.kind === 'number' && String(parsedCell.value) !== e.target.value.trim()) h.change(st.id, { [c.key2]: String(parsedCell.value) })
               }}
               onKeyDown={(e) => h.keyDown(e, r, ci)}
               onPaste={(e) => h.paste(e, r, ci)}

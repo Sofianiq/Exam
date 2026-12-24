@@ -7,7 +7,6 @@ const settings: Settings = {
   college_name: '',
   entry_open: true,
   pass_mark: 50,
-  rounding: 'round',
   grade_scale: [
     { min: 90, label: 'امتياز' },
     { min: 80, label: 'جيد جداً' },
@@ -16,7 +15,6 @@ const settings: Settings = {
     { min: 50, label: 'مقبول' },
     { min: 0, label: 'ضعيف' },
   ],
-  average_mode: 'weighted',
   idle_minutes: 60,
   current_year_id: null,
   second_round_cap: null,

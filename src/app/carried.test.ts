@@ -4,12 +4,10 @@ import { buildCarriedReport } from './carried'
 
 const settings = {
   pass_mark: 50,
-  rounding: 'round',
   grade_scale: [
     { min: 50, label: 'مقبول' },
     { min: 0, label: 'ضعيف' },
   ],
-  average_mode: 'weighted',
   max_failed_subjects: 2,
   second_round_deduction: 0,
   second_round_cap: null,

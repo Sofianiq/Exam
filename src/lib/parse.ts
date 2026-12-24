@@ -1,3 +1,4 @@
+import { roundGrade } from './calc'
 import type { SpecialCode } from './types'
 
 const toLatinDigits = (s: string) =>
@@ -119,9 +120,9 @@ export function parseGradeInput(raw: string, max: number): CellParse {
   if (sp) return { kind: 'special', code: sp }
   if (!/^\d+(\.\d+)?$/.test(s)) return { kind: 'error', message: 'قيمة غير رقمية' }
   const value = Number(s)
-  if (!/^\d+(\.\d{1,2})?$/.test(s)) return { kind: 'error', message: 'منزلتان عشريتان كحد أقصى' }
   if (value > max) return { kind: 'error', message: `الحد الأقصى ${max}` }
-  return { kind: 'number', value }
+  // كل درجة عدد صحيح: 19.5 تُسجَّل 20 و19.4 تُسجَّل 19 (CLAUDE.md القسم 2 البند 2)
+  return { kind: 'number', value: Math.min(roundGrade(value), Math.floor(max)) }
 }
 
 /** يحوّل نص الحافظة (أعمدة مفصولة بـ Tab) إلى مصفوفة */

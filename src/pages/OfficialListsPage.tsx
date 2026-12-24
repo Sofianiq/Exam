@@ -72,7 +72,7 @@ function OfficialLists() {
   const allowed = clean && (report.confirm.length === 0 || confirmed === input)
   const department = s.deptById(dept)
   const scopeText = [department ? `قسم ${department.name}` : 'الكلية', stage && stageLabel(stage), shift && SHIFT_LONG[shift]].filter(Boolean).join(' — ')
-  const describe = () => `${scopeText} — ${report?.students} طالب (ناجح ${report?.pass}، ناجح ومحمل ${report?.carry}، راسب ${report?.fail})`
+  const describe = () => `${scopeText} — ${report?.students} طالب (ناجح ${report?.pass}، ناجح بالتحميل ${report?.carry}، راسب ${report?.fail})`
 
   const print = () => {
     void backend.logEvent('report.print', `طباعة القوائم الرسمية (${show === 'all' ? 'كلها' : SECTION_NAME[show]}) — ${describe()}`)
@@ -198,7 +198,7 @@ function VerifyPanel({ report: r, clean, confirmed, onConfirm }: { report: Verif
           items={[
             { label: 'عدد الطلبة', value: r.students },
             { label: 'ناجح', value: r.pass },
-            { label: 'ناجح ومحمل', value: r.carry },
+            { label: 'ناجح بالتحميل', value: r.carry },
             { label: 'راسب', value: r.fail },
             { label: 'نسبة النجاح', value: r.pass + r.carry + r.fail === r.students ? fmtPct((r.pass + r.carry) / r.students) : '—' },
             { label: 'المستبعدون', value: excluded },

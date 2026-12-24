@@ -4,7 +4,6 @@ export type Term = 1 | 2
 export type SubjectStatus = 'draft' | 'submitted' | 'returned' | 'approved'
 export type SpecialCode = 'absent' | 'postponed' | 'banned'
 export type StudentStatus = 'active' | 'withdrawn' | 'postponed'
-export type Rounding = 'none' | 'round' | 'ceil'
 
 export interface Department {
   id: string
@@ -47,9 +46,7 @@ export interface Settings {
   college_name: string
   entry_open: boolean
   pass_mark: number
-  rounding: Rounding
   grade_scale: GradeBand[]
-  average_mode: 'simple' | 'weighted'
   idle_minutes: number
   current_year_id: string | null
   /** سقف درجة الدور الثاني (null = بدون سقف) */
@@ -205,7 +202,39 @@ export interface Grade extends GradeValues {
   cw_updated_at?: string | null
   /** السجل الأصلي كما ورد من النظام السابق (للمراجعة) */
   legacy?: LegacyGradeRaw | null
+  /** آخر امتحان تحميل معتمد في المادة: يحل محل الدرجة أعلاه في سجل الطالب (CLAUDE.md القسم 3-أ) */
+  carried?: YearCarried | null
 }
+
+/**
+ * درجات امتحان مادة محمل بها الطالب، يؤديه في سنة لاحقة بسعي وامتحان جديدين (دور أول ثم ثانٍ لمن لم يجتز).
+ * لا أثر لها قبل الاعتماد، والدرجة الأصلية تبقى في Grade كما هي
+ */
+export interface CarriedGrade {
+  subject_id: string
+  student_id: string
+  /** السنة الدراسية التي أُدّي فيها الامتحان */
+  exam_year_id: string
+  cw_theory: number | null
+  cw_practical: number | null
+  final_practical: number | null
+  final_theory: number | null
+  special: SpecialCode | null
+  r2_final_practical: number | null
+  r2_final_theory: number | null
+  r2_special: SpecialCode | null
+  note: string | null
+  /** 0 غير معتمد، 1 اعتُمد الدور الأول، 2 اعتُمد الدور الثاني */
+  approved_round: 0 | 1 | 2
+  updated_at: string
+  updated_by_name: string | null
+  approved_at: string | null
+  approved_by_name: string | null
+}
+export type CarriedKey = Pick<CarriedGrade, 'subject_id' | 'student_id' | 'exam_year_id'>
+export type CarriedValues = Pick<CarriedGrade, 'cw_theory' | 'cw_practical' | 'final_practical' | 'final_theory' | 'special' | 'r2_final_practical' | 'r2_final_theory' | 'r2_special' | 'note'>
+/** مع تسمية سنة الامتحان (مثل 2026-2027) */
+export type YearCarried = CarriedGrade & { exam_year: string }
 
 /** سجل درجة كما ورد في ملف النظام السابق */
 export interface LegacyGradeRaw {
@@ -366,6 +395,13 @@ export interface VerifiedSubject {
   override?: number | null
   by_decision?: boolean
   r2_by_decision?: boolean
+  /** امتحان تحميل معتمد أداه في سنة لاحقة: يحل محل النتيجة أعلاه (الإصدار 13) */
+  carried?: VerifiedCarried | null
+}
+
+export interface VerifiedCarried extends Pick<VerifiedSubject, 'special' | 'total' | 'passed' | 'r2_approved' | 'r2_special' | 'r2_total' | 'r2_passed'> {
+  /** السنة الدراسية التي أُدّي فيها الامتحان */
+  year: string
 }
 
 export interface VerifiedResult {
@@ -373,7 +409,7 @@ export interface VerifiedResult {
   student: Pick<Student, 'full_name' | 'stage' | 'shift' | 'status' | 'seq'>
   department: { name: string; head_name: string | null } | null
   year: string | null
-  settings: Pick<Settings, 'university_name' | 'college_name' | 'pass_mark' | 'grade_scale' | 'average_mode' | 'max_failed_subjects'>
+  settings: Pick<Settings, 'university_name' | 'college_name' | 'pass_mark' | 'grade_scale' | 'max_failed_subjects'>
   subjects: VerifiedSubject[]
   /** النتيجة محجوبة مؤقتاً: لا تُعرض موادها في صفحة التحقق */
   withheld?: boolean

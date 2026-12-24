@@ -200,12 +200,12 @@ function RateBar({ value, className }: { value: number | null; className?: strin
   )
 }
 
-/** اجتاز كل المواد (لا يشمل «ناجح ومحمل») */
+/** اجتاز كل المواد (لا يشمل «ناجح بالتحميل») */
 const cleanPass = (c: Counts) => c.pass - c.passCarry
 
 const PARTS: { k: string; n: (c: Counts) => number; label: string; cls: string }[] = [
   { k: 'pass', n: cleanPass, label: 'ناجح', cls: 'bg-success' },
-  { k: 'pass_carry', n: (c) => c.passCarry, label: 'ناجح ومحمل', cls: 'bg-success/50' },
+  { k: 'pass_carry', n: (c) => c.passCarry, label: 'ناجح بالتحميل', cls: 'bg-success/50' },
   { k: 'carry', n: (c) => c.carry, label: 'مكمل', cls: 'bg-warning' },
   { k: 'fail', n: (c) => c.fail, label: 'راسب', cls: 'bg-danger' },
   { k: 'incomplete', n: (c) => c.incomplete, label: 'غير محسومة', cls: 'bg-faint' },
@@ -253,7 +253,7 @@ function Kpis({ c, excluded }: { c: Counts; excluded: Excluded }) {
       <StatCard
         label="نسبة النجاح"
         value={fmtPct(c.passRate)}
-        hint={isFinal(c) ? '(ناجح + ناجح ومحمل) ÷ عدد الطلبة' : `أولية: من ${c.decided} طالب حُسمت نتيجتهم أو مكملين`}
+        hint={isFinal(c) ? '(ناجح + ناجح بالتحميل) ÷ عدد الطلبة' : `أولية: من ${c.decided} طالب حُسمت نتيجتهم أو مكملين`}
         icon={<TrendingUp className="size-5" />}
       />
       <StatCard
@@ -262,7 +262,7 @@ function Kpis({ c, excluded }: { c: Counts; excluded: Excluded }) {
         hint={[`من الدور الأول ${c.passR1}`, c.passR2 && `بعد الدور الثاني ${c.passR2}`, c.byDecision && `منهم ${c.byDecision} بقرار`].filter(Boolean).join(' · ')}
         icon={<GraduationCap className="size-5" />}
       />
-      <StatCard label="ناجح ومحمل" value={c.passCarry} hint={`نسبة التحميل ${of(c.passCarry)}`} icon={<BookMarked className="size-5" />} />
+      <StatCard label="ناجح بالتحميل" value={c.passCarry} hint={`نسبة التحميل ${of(c.passCarry)}`} icon={<BookMarked className="size-5" />} />
       <StatCard label="مكمل" value={c.carry} hint={c.carry ? 'بانتظار الدور الثاني' : `أُحيل إلى الدور الثاني ${c.referred} طالب`} icon={<RotateCcw className="size-5" />} />
       <StatCard label="راسب" value={c.fail} hint={`نسبة الرسوب ${of(c.fail)}`} icon={<UserX className="size-5" />} />
       <StatCard
@@ -334,7 +334,7 @@ function CountCells({ c }: { c: Counts }) {
   )
 }
 
-const COUNT_HEADS = ['الطلبة', 'ناجح', 'ناجح ومحمل', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'تركيب النتيجة', 'المعدل']
+const COUNT_HEADS = ['الطلبة', 'ناجح', 'ناجح بالتحميل', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'تركيب النتيجة', 'المعدل']
 
 /** النتائج حسب المرحلة ونوع الدراسة والجنس في جدول واحد، فتُقارن الأعمدة بين الأقسام الثلاثة */
 function BreakdownCard({ sections }: { sections: { title: string; rows: GroupStat[] }[] }) {
@@ -502,7 +502,7 @@ function ReferralCard({ rows }: { rows: { label: string; c: Counts }[] }) {
           <thead>
             <tr>
               <th>الفئة</th>
-              {['ناجح من الدور الأول', 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح ومحمل', 'راسب', 'بانتظار الحسم'].map((h) => (
+              {['ناجح من الدور الأول', 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح بالتحميل', 'راسب', 'بانتظار الحسم'].map((h) => (
                 <th key={h} className="text-center">
                   {h}
                 </th>
@@ -817,7 +817,7 @@ function PrintCounts({ c }: { c: Counts }) {
     </>
   )
 }
-const PRINT_HEADS = ['الطلبة', 'ناجح', 'ناجح ومحمل', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'المعدل', 'أعلى معدل']
+const PRINT_HEADS = ['الطلبة', 'ناجح', 'ناجح بالتحميل', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'المعدل', 'أعلى معدل']
 
 function PrintGroup({ title, rows, note }: { title: string; rows: { label: string; c: Counts }[]; note?: string }) {
   if (!rows.length) return null
@@ -862,7 +862,7 @@ function PrintReferral({ title, rows }: { title: string; rows: { label: string; 
       <table className="print-table">
         <thead>
           <tr>
-            {['الفئة', 'ناجح من الدور الأول', 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح ومحمل', 'راسب', 'بانتظار الحسم'].map((h) => (
+            {['الفئة', 'ناجح من الدور الأول', 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح بالتحميل', 'راسب', 'بانتظار الحسم'].map((h) => (
               <th key={h}>{h}</th>
             ))}
           </tr>

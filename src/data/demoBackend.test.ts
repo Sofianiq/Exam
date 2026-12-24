@@ -327,3 +327,71 @@ describe('DemoBackend', () => {
     expect(await b.verifyResult('0000000000000000')).toBeNull()
   })
 })
+
+describe('امتحان المواد المحمل بها (كما في قاعدة البيانات)', () => {
+  /** محمل بمادة لم تُدخل درجتها بعد، من السنة السابقة في البيانات التجريبية */
+  const waiting = { subject_id: 'sb-prev-2', student_id: 'st-prev-7', exam_year_id: 'y-2026' }
+  const gradeOf = async (k: { subject_id: string; student_id: string }) => (await b.getGrades([k.subject_id])).find((g) => g.student_id === k.student_id)!
+  const full = { cw_theory: 20, cw_practical: 10, final_practical: 15, final_theory: 20 }
+
+  it('مقرر القسم يُدخل ولا يعتمد، والدرجة غير المعتمدة لا تمس سجل الطالب', async () => {
+    await login('cht.head')
+    await b.saveCarried(waiting, { ...full, cw_theory: 19.5 })
+    expect((await b.listCarried([waiting.subject_id])).find((c) => c.student_id === waiting.student_id)).toMatchObject({ cw_theory: 20, approved_round: 0, exam_year: '2026-2027' })
+    expect((await gradeOf(waiting)).carried ?? null).toBeNull()
+    await expect(b.saveCarried(waiting, {}, true)).rejects.toThrow(/اللجنة الامتحانية/)
+    await b.setEntryOpen(false).catch(() => undefined)
+    await login('vice')
+    await b.setEntryOpen(false)
+    await login('cht.head')
+    await expect(b.saveCarried(waiting, { cw_theory: 21 })).rejects.toThrow(/مغلق/)
+    await login('ans.head')
+    await expect(b.saveCarried(waiting, full)).rejects.toThrow(/صلاحية/)
+    expect(await b.listCarried([waiting.subject_id])).toHaveLength(0)
+    await login('rad01')
+    await expect(b.saveCarried(waiting, full)).rejects.toThrow(/صلاحية/)
+  })
+
+  it('الاعتماد يحل الدرجة محل القديمة، وإلغاؤه يعيدها، والسجل الأصلي لا يُمس', async () => {
+    await login('committee')
+    const before = await gradeOf(waiting)
+    await b.saveCarried(waiting, full, true)
+    const after = await gradeOf(waiting)
+    expect(after).toMatchObject({ cw_theory: before.cw_theory, final_theory: before.final_theory, r2_final_theory: before.r2_final_theory })
+    expect(after.carried).toMatchObject({ ...full, approved_round: 1, approved_by_name: expect.stringContaining('سارة') })
+    await expect(b.saveCarried(waiting, { cw_theory: 25 })).rejects.toThrow(/معتمدة/)
+    await expect(b.deleteCarried(waiting)).rejects.toThrow(/معتمدة/)
+    await expect(b.reopenCarried(waiting, ' ')).rejects.toThrow(/سبب/)
+    await b.reopenCarried(waiting, 'خطأ في الإدخال')
+    expect((await gradeOf(waiting)).carried ?? null).toBeNull()
+    await b.deleteCarried(waiting)
+    expect((await b.listCarried([waiting.subject_id])).some((c) => c.student_id === waiting.student_id)).toBe(false)
+    await login('admin')
+    expect((await b.listAudit({ action_prefix: 'carried.' })).map((a) => a.action)).toEqual(['carried.delete', 'carried.reopen', 'carried.approve'])
+  })
+
+  it('يرفض من اجتاز المادة، والسنة نفسها، والاعتماد الجماعي كله إن كان أحدها ناقصاً', async () => {
+    await login('committee')
+    await expect(b.saveCarried({ ...waiting, student_id: 'st-prev-1' }, full)).rejects.toThrow(/مجتاز/)
+    await expect(b.saveCarried({ ...waiting, exam_year_id: 'y-2025' }, full)).rejects.toThrow(/لاحقة/)
+    // الراسب (4 مواد) يعيد سنته ولا امتحان تحميل له
+    await expect(b.saveCarried({ ...waiting, subject_id: 'sb-prev-1', student_id: 'st-prev-15' }, full)).rejects.toThrow(/ناجحاً بالتحميل/)
+    const entered = { subject_id: 'sb-prev-1', student_id: 'st-prev-7', exam_year_id: 'y-2026' }
+    await b.saveCarried(waiting, { cw_theory: 20 })
+    await expect(b.approveCarried([entered, waiting])).rejects.toThrow(/أكمل/)
+    expect((await gradeOf(entered)).carried ?? null).toBeNull()
+    expect(await b.approveCarried([entered])).toBe(1)
+    expect((await gradeOf(entered)).carried).toMatchObject({ approved_round: 1 })
+  })
+
+  it('صفحة التحقق تعرض الامتحان المعتمد، والنسخة الاحتياطية تشمله', async () => {
+    await login('admin')
+    const st = (await b.getStudent('st-prev-3'))!
+    const v = (await b.verifyResult(st.verify_code))!
+    expect(v.subjects[0]).toMatchObject({ r2_passed: false, carried: { year: '2026-2027', total: 68, passed: true, r2_approved: false } })
+    expect((await b.exportSnapshot()).carried_grades).toHaveLength(3)
+    // حذف سنة الامتحان يحذف امتحاناتها
+    await b.deleteYear('y-2026')
+    expect(await b.listCarried(['sb-prev-1'])).toHaveLength(0)
+  })
+})
