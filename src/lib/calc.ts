@@ -1,4 +1,4 @@
-import type { GradeBand, GradeComponent, GradeValues, R2Component, Rounding, Settings, SpecialCode, Subject } from './types'
+import type { GradeBand, GradeComponent, GradeValues, R2Component, Rounding, Settings, SpecialCode, Subject, Term } from './types'
 
 export type Scheme = Pick<Subject, 'coursework_max' | 'cw_practical_max' | 'practical_max' | 'final_max'> & Partial<Pick<Subject, 'final_min' | 'r2_deduction'>>
 
@@ -46,9 +46,17 @@ export function schemeForPlan(c: { practical_hours: number; ministerial?: boolea
 
 export const finalMaxOf = (coursework: number, practical: number) => round2(100 - coursework - practical)
 
-export function round2(x: number): number {
-  return Math.round((x + Number.EPSILON) * 100) / 100
+/**
+ * التقريب المعتاد (ROUND_HALF_UP) لعدد منازل: النصف يُقرَّب للأعلى دائماً (CLAUDE.md القسم 6).
+ * القيمة مثل 64.225 تُخزَّن ثنائياً 64.22499…، فيُزال فرق التمثيل أولاً (14 رقماً معنوياً) ثم تُقرَّب.
+ */
+export function roundHalfUp(x: number, digits: number): number {
+  const f = 10 ** digits
+  const v = Number((Math.abs(x) * f).toPrecision(14))
+  return (Math.sign(x) * Math.round(v)) / f
 }
+
+export const round2 = (x: number): number => roundHalfUp(x, 2)
 
 export function applyRounding(x: number, mode: Rounding): number {
   const v = round2(x)
@@ -263,11 +271,18 @@ export interface StudentSummary {
   statusText: string
 }
 
+/** الفصل الذي لا مواد له في النتيجة السنوية (null = الفصلان موجودان، أو لا يُعرف فصل المواد) */
+export function lackingTerm(subjects: { term?: Term }[]): Term | null {
+  const terms = new Set(subjects.map((x) => x.term).filter((t): t is Term => t != null))
+  return terms.size !== 1 ? null : terms.has(1) ? 2 : 1
+}
+
 type SummarySettings = Pick<Settings, 'pass_mark' | 'average_mode' | 'grade_scale'> & Partial<Pick<Settings, 'max_failed_subjects'>>
 
 /**
  * المصدر الوحيد لحالة الطالب (CLAUDE.md القسم 3): تُحسب من الدرجات النهائية للمواد بعد الدور الثاني.
  * للنتيجة السنوية تُمرَّر مواد الفصلين معاً، ونتيجة الفصل الواحد وصفية بالعتبات نفسها (القسم 4).
+ * - النتيجة السنوية تتطلب مواد الفصلين؛ ومواد فصل واحد فقط ← لا تُحتسب (الحالة T16)
  * - درجة غير مُدخلة ← «النتيجة غير مكتملة» (لا تُعامل صفراً)
  * - لا مادة غير مجتازة ← ناجح (من الدور الأول، أو من الدور الثاني إن دخله في أي مادة)
  * - مادة أو أكثر ما زالت بانتظار دورها الثاني ← «مكمل» مهما كان عدد المواد (ليست نتيجة نهائية)،
@@ -276,17 +291,18 @@ type SummarySettings = Pick<Settings, 'pass_mark' | 'average_mode' | 'grade_scal
  * - المرحلة الرابعة: لا تحميل؛ أي مادة غير مجتازة بعد الدور الثاني ← «undecided» بانتظار قرار اللجنة
  */
 export function summarizeStudent(
-  subjects: { name: string; units: number | null }[],
+  subjects: { name: string; units: number | null; term?: Term }[],
   results: RowResult[],
   settings: SummarySettings,
-  _scope: 'term' | 'annual' = 'term',
+  scope: 'term' | 'annual' = 'term',
   /** مرحلة الطالب؛ بدونها لا يُطبَّق منع التحميل في المرحلة الرابعة */
   stage?: number | null,
 ): StudentSummary {
   const maxCarry = settings.max_failed_subjects ?? 2
+  const lacking = scope === 'annual' ? lackingTerm(subjects) : null
   const nums: { v: number; u: number }[] = []
   results.forEach((r, i) => {
-    if (r.finalTotal != null) nums.push({ v: r.finalTotal, u: subjects[i]?.units && subjects[i].units! > 0 ? subjects[i].units! : 1 })
+    if (r.finalTotal != null && !lacking) nums.push({ v: r.finalTotal, u: subjects[i]?.units && subjects[i].units! > 0 ? subjects[i].units! : 1 })
   })
   const sum = nums.length ? round2(nums.reduce((a, n) => a + n.v, 0)) : null
   const weightedSum = nums.length ? round2(nums.reduce((a, n) => a + n.v * n.u, 0)) : null
@@ -315,7 +331,10 @@ export function summarizeStudent(
   let status: ResultStatus = 'none'
   let statusText = ''
   if (!any) status = 'none'
-  else if (missing > 0) {
+  else if (lacking) {
+    status = 'incomplete'
+    statusText = `النتيجة السنوية غير محتسبة: لا مواد مسجلة ل${lacking === 1 ? 'لفصل الأول' : 'لفصل الثاني'}`
+  } else if (missing > 0) {
     status = 'incomplete'
     statusText = `النتيجة غير مكتملة (${missing} ${missing === 1 ? 'مادة' : 'مواد'})`
   } else if (finalFailed.length === 0) {

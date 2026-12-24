@@ -3,6 +3,7 @@ import type * as ExcelJS from 'exceljs'
 import type { ClassResults } from '../app/results'
 import { componentsOf, type RowResult, type SheetStats } from './calc'
 import { courseworkComponents, courseworkSum, type CourseworkStats } from './coursework'
+import { fmtPct } from './format'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from './labels'
 import type { GradeValues, Settings, Student, Subject } from './types'
 
@@ -12,7 +13,7 @@ const GOLD = 'FFF6EDD8'
 const thin = { style: 'thin' as const, color: { argb: 'FF888888' } }
 const box = { top: thin, left: thin, bottom: thin, right: thin }
 
-async function workbook(): Promise<ExcelJS.Workbook> {
+export async function newWorkbook(): Promise<ExcelJS.Workbook> {
   const mod = await import('exceljs')
   const Excel = (mod as unknown as { default?: typeof ExcelJS }).default ?? (mod as unknown as typeof ExcelJS)
   const wb = new Excel.Workbook()
@@ -212,7 +213,7 @@ function writeSubjectSheet(ws: ExcelJS.Worksheet, e: SubjectExport) {
     ['أعلى درجة', st.max ?? '—'],
     ['أدنى درجة', st.min ?? '—'],
     ['المعدل العام', st.avg ?? '—'],
-    ['نسبة النجاح', st.passRate == null ? '—' : `${(st.passRate * 100).toFixed(1)}%`],
+    ['نسبة النجاح', fmtPct(st.passRate)],
   ]
   for (let i = 0; i < pairs.length; i += 2) {
     infoRow(ws, r++, cols, [pairs[i], pairs[i + 1]].filter(Boolean).map(([k, v]) => [k, String(v)]))
@@ -221,7 +222,7 @@ function writeSubjectSheet(ws: ExcelJS.Worksheet, e: SubjectExport) {
 }
 
 export async function exportSubjectXlsx(e: SubjectExport) {
-  const wb = await workbook()
+  const wb = await newWorkbook()
   const ws = newSheet(wb, safeSheetName(e.subject.name, new Set()))
   writeSubjectSheet(ws, e)
   await downloadWorkbook(wb, `درجات ${e.subject.name} - ${e.deptName} - ${e.yearLabel}.xlsx`)
@@ -240,7 +241,7 @@ export interface CourseworkExport {
 
 /** قائمة السعي في Excel (للتدريسي): درجات السعي ومجموعها فقط */
 export async function exportCourseworkXlsx(e: CourseworkExport) {
-  const wb = await workbook()
+  const wb = await newWorkbook()
   const ws = newSheet(wb, safeSheetName(e.subject.name, new Set()))
   const s = e.subject
   const cw = courseworkComponents(s)
@@ -346,7 +347,7 @@ function msHead(c: ExcelJS.Cell, text: string, fill: string, opts: { rotate?: bo
 /** الماستر شيت في Excel بترتيب سجل درجات برنامج اللجنة (A3 أفقي بحواف ضيقة، وتتكرر العناوين في كل صفحة) */
 export async function exportMasterXlsx(e: MasterExport) {
   const { masterCell, masterGroups, masterTotals, groupUnits, totalsCaption } = await import('../app/masterLayout')
-  const wb = await workbook()
+  const wb = await newWorkbook()
   const used = new Set<string>()
   const ws = wb.addWorksheet(safeSheetName('الماستر شيت', used), {
     views: [{ rightToLeft: true, state: 'frozen', xSplit: 2, ySplit: 7 }],
@@ -491,7 +492,7 @@ export async function exportMasterXlsx(e: MasterExport) {
   statRow('أدنى درجة', (x) => x.min)
   statRow('عدد الناجحين', (x) => x.pass)
   statRow('عدد الراسبين', (x) => x.fail)
-  statRow('نسبة النجاح', (x) => (x.passRate == null ? '—' : `${(x.passRate * 100).toFixed(1)}%`))
+  statRow('نسبة النجاح', (x) => fmtPct(x.passRate))
 
   // مفتاح القراءة
   r += 1
@@ -530,7 +531,7 @@ export async function exportMasterXlsx(e: MasterExport) {
 }
 
 export async function exportTableXlsx(opts: { title: string; subtitle?: string; sheet: string; headers: string[]; rows: ExcelJS.CellValue[][]; widths?: number[]; filename: string; settings: Settings }) {
-  const wb = await workbook()
+  const wb = await newWorkbook()
   const ws = newSheet(wb, safeSheetName(opts.sheet, new Set()), opts.headers.length > 7)
   const cols = opts.headers.length
   ws.columns = opts.headers.map((_, i) => ({ width: opts.widths?.[i] ?? 18 }))

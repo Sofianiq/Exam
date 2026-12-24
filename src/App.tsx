@@ -32,6 +32,7 @@ const StudentPage = lazy(() => pages.student().then((m) => ({ default: m.Student
 const StudentsSearchPage = lazy(() => pages.studentsSearch().then((m) => ({ default: m.StudentsSearchPage })))
 const UsersPage = lazy(() => pages.users().then((m) => ({ default: m.UsersPage })))
 const StatisticsPage = lazy(() => pages.statistics().then((m) => ({ default: m.StatisticsPage })))
+const OfficialListsPage = lazy(() => pages.official().then((m) => ({ default: m.OfficialListsPage })))
 const PortalPage = lazy(() => pages.portal().then((m) => ({ default: m.PortalPage })))
 const VerifyPage = lazy(() => pages.verify().then((m) => ({ default: m.VerifyPage })))
 const HealthPage = lazy(() => pages.health().then((m) => ({ default: m.HealthPage })))
@@ -71,6 +72,7 @@ const router = createHashRouter([
           { path: 'announcements', element: <AnnouncementsPage /> },
           { path: 'progress', element: <ProgressPage /> },
           { path: 'statistics', element: <StatisticsPage /> },
+          { path: 'official', element: <OfficialListsPage /> },
           { path: 'portal', element: <PortalPage /> },
           { path: 'health', element: <HealthPage /> },
           { path: 'round2', element: <Round2Page /> },

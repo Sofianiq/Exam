@@ -46,7 +46,7 @@ export function buildCarriedReport(subjects: Subject[], students: Student[], gra
     const classGrades = subs.flatMap((s) => gradesBySubject.get(s.id) ?? [])
     // لا نتيجة سنوية قبل وجود مواد الفصلين معاً
     if (!subs.some((s) => s.term === 1) || !subs.some((s) => s.term === 2)) continue
-    const annual = buildClassResults(subs, list, classGrades, settings)
+    const annual = buildClassResults(subs, list, classGrades, settings, 'annual')
     annual.rows.forEach((row, i) => {
       const pick = (res: typeof annual, i: number) =>
         res.subjects.flatMap((subject, j) => {

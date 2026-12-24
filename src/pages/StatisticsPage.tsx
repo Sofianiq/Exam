@@ -1,9 +1,9 @@
-import { AlertTriangle, Award, BarChart3, FileSpreadsheet, GraduationCap, Printer, RotateCcw, TrendingDown, TrendingUp, UserX, Users } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { AlertTriangle, Award, BarChart3, BookMarked, FileSpreadsheet, GraduationCap, Printer, RotateCcw, TrendingDown, TrendingUp, UserX, Users } from 'lucide-react'
+import { useMemo, useState } from 'react'
 import { printPage, usePrinting } from '../app/print'
 import { useGrades, useSubjects, useYearStudents } from '../app/queries'
 import { useSession } from '../app/session'
-import { SCOPE_LABEL, buildStatistics, type Band, type ClassStat, type CollegeStat, type Counts, type DeptStat, type GroupStat, type StatScope } from '../app/statistics'
+import { SCOPE_LABEL, STATUS_WORD, TERM_NOTE, buildStatistics, isFinal, type Excluded, type Band, type ClassStat, type CollegeStat, type Counts, type DeptStat, type GroupStat, type StatScope } from '../app/statistics'
 import { useToast } from '../components/feedback'
 import { PrintHeader, PrintSignatures } from '../components/PrintParts'
 import { LoadError, failedQueries } from '../components/LoadError'
@@ -148,6 +148,11 @@ function Statistics() {
             خيار «النتائج المعتمدة فقط» لرؤية الإحصائية الأولية بكل الدرجات المدخلة.
           </Callout>
         )}
+        {stats && lackingClasses(stats).length > 0 && (
+          <Callout tone="warning" icon={<AlertTriangle className="size-5" />} title="صفوف لا تُحتسب نتيجتها السنوية بعد">
+            النتيجة السنوية تُحسب من مواد الفصلين معاً، وهذه الصفوف فيها مواد فصل واحد فتظهر نتائج طلبتها «غير محسومة»: {lackingClasses(stats).join('، ')}.
+          </Callout>
+        )}
         {stats && stats.departments.length === 0 && (
           <Card>
             <EmptyState icon={<BarChart3 className="size-5" />} title="لا توجد بيانات لهذا النطاق">
@@ -195,19 +200,32 @@ function RateBar({ value, className }: { value: number | null; className?: strin
   )
 }
 
-const PARTS: { k: 'pass' | 'carry' | 'fail' | 'incomplete'; label: string; cls: string }[] = [
-  { k: 'pass', label: 'ناجح', cls: 'bg-success' },
-  { k: 'carry', label: 'مكمل', cls: 'bg-warning' },
-  { k: 'fail', label: 'راسب', cls: 'bg-danger' },
-  { k: 'incomplete', label: 'غير محسومة', cls: 'bg-faint' },
+/** اجتاز كل المواد (لا يشمل «ناجح ومحمل») */
+const cleanPass = (c: Counts) => c.pass - c.passCarry
+
+const PARTS: { k: string; n: (c: Counts) => number; label: string; cls: string }[] = [
+  { k: 'pass', n: cleanPass, label: 'ناجح', cls: 'bg-success' },
+  { k: 'pass_carry', n: (c) => c.passCarry, label: 'ناجح ومحمل', cls: 'bg-success/50' },
+  { k: 'carry', n: (c) => c.carry, label: 'مكمل', cls: 'bg-warning' },
+  { k: 'fail', n: (c) => c.fail, label: 'راسب', cls: 'bg-danger' },
+  { k: 'incomplete', n: (c) => c.incomplete, label: 'غير محسومة', cls: 'bg-faint' },
 ]
+
+/** الصفوف التي فيها مواد فصل واحد فلا تُحتسب نتيجتها السنوية */
+const lackingClasses = (st: CollegeStat) =>
+  st.departments.flatMap((d) => d.classes.filter((c) => c.lacking).map((c) => `${d.department.name} ${stageLabel(c.stage)} ${SHIFT_LABEL[c.shift]} (بلا مواد ${c.lacking === 1 ? 'الفصل الأول' : 'الفصل الثاني'})`))
+
+const excludedText = (x: Excluded) => {
+  const n = x.postponed + x.withdrawn
+  return n ? `المستبعدون: ${n} (${[x.postponed && `مؤجل ${x.postponed}`, x.withdrawn && `منسحب ${x.withdrawn}`].filter(Boolean).join('، ')})` : ''
+}
 
 function OutcomeBar({ c }: { c: Counts }) {
   const total = c.students || 1
   return (
-    <div className="flex h-2.5 min-w-28 gap-0.5 overflow-hidden rounded-full" role="img" aria-label={PARTS.map((p) => `${p.label} ${c[p.k]}`).join('، ')}>
-      {PARTS.filter((p) => c[p.k] > 0).map((p) => (
-        <div key={p.k} className={cx('h-full first:rounded-s-full last:rounded-e-full', p.cls)} style={{ width: `${(c[p.k] / total) * 100}%` }} title={`${p.label}: ${c[p.k]}`} />
+    <div className="flex h-2.5 min-w-28 gap-0.5 overflow-hidden rounded-full" role="img" aria-label={PARTS.map((p) => `${p.label} ${p.n(c)}`).join('، ')}>
+      {PARTS.filter((p) => p.n(c) > 0).map((p) => (
+        <div key={p.k} className={cx('h-full first:rounded-s-full last:rounded-e-full', p.cls)} style={{ width: `${(p.n(c) / total) * 100}%` }} title={`${p.label}: ${p.n(c)}`} />
       ))}
     </div>
   )
@@ -226,29 +244,35 @@ function OutcomeLegend() {
   )
 }
 
-function Kpis({ c, extra }: { c: Counts; extra?: ReactNode }) {
+function Kpis({ c, excluded }: { c: Counts; excluded: Excluded }) {
+  const of = (n: number) => fmtPct(c.students ? n / c.students : null)
+  const unsettled = c.incomplete ? `${c.incomplete} نتيجة غير محسومة${c.undecided ? ` (منها ${c.undecided} بانتظار قرار اللجنة — مرحلة رابعة)` : ''}` : 'كل النتائج مكتملة'
   return (
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
+    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
+      <StatCard label="الطلبة" value={c.students} hint={[unsettled, excludedText(excluded)].filter(Boolean).join(' · ')} icon={<Users className="size-5" />} />
       <StatCard
-        label="الطلبة"
-        value={c.students}
-        hint={c.incomplete ? `${c.incomplete} نتيجة غير محسومة${c.undecided ? ` (منها ${c.undecided} بانتظار قرار اللجنة — مرحلة رابعة)` : ''}` : 'كل النتائج مكتملة'}
-        icon={<Users className="size-5" />}
+        label="نسبة النجاح"
+        value={fmtPct(c.passRate)}
+        hint={isFinal(c) ? '(ناجح + ناجح ومحمل) ÷ عدد الطلبة' : `أولية: من ${c.decided} طالب حُسمت نتيجتهم أو مكملين`}
+        icon={<TrendingUp className="size-5" />}
       />
-      <StatCard label="نسبة النجاح" value={fmtPct(c.passRate)} hint={`من ${c.decided} طالب حُسمت نتيجتهم أو مكملين`} icon={<TrendingUp className="size-5" />} tone="success" />
       <StatCard
-        label="الناجحون"
-        value={c.pass}
-        hint={[c.passR2 && `${c.passR2} بالدور الثاني`, c.byDecision && `${c.byDecision} بقرار`, c.passCarry && `${c.passCarry} بالتحميل`].filter(Boolean).join(' · ') || '—'}
+        label="ناجح"
+        value={cleanPass(c)}
+        hint={[`من الدور الأول ${c.passR1}`, c.passR2 && `بعد الدور الثاني ${c.passR2}`, c.byDecision && `منهم ${c.byDecision} بقرار`].filter(Boolean).join(' · ')}
         icon={<GraduationCap className="size-5" />}
-        tone="success"
       />
-      <StatCard label="المكملون" value={c.carry} hint="بانتظار الدور الثاني" icon={<RotateCcw className="size-5" />} tone="warning" />
-      <StatCard label="الراسبون" value={c.fail} hint="بعد الدور الثاني" icon={<UserX className="size-5" />} tone="danger" />
-      <StatCard label="المعدل العام" value={fmtNum(c.average) || '—'} hint={c.highest != null ? `أعلى معدل ${fmtNum(c.highest)}` : undefined} icon={<Award className="size-5" />} tone="gold" />
-      {extra}
+      <StatCard label="ناجح ومحمل" value={c.passCarry} hint={`نسبة التحميل ${of(c.passCarry)}`} icon={<BookMarked className="size-5" />} />
+      <StatCard label="مكمل" value={c.carry} hint={c.carry ? 'بانتظار الدور الثاني' : `أُحيل إلى الدور الثاني ${c.referred} طالب`} icon={<RotateCcw className="size-5" />} />
+      <StatCard label="راسب" value={c.fail} hint={`نسبة الرسوب ${of(c.fail)}`} icon={<UserX className="size-5" />} />
+      <StatCard label="المعدل العام" value={fmtNum(c.average) || '—'} hint={c.highest != null ? `أعلى معدل ${fmtNum(c.highest)}` : undefined} icon={<Award className="size-5" />} />
     </div>
   )
+}
+
+/** الملاحظة الإلزامية تحت أول جدول فيه نتائج فصلية */
+function TermNote({ scope }: { scope: StatScope }) {
+  return scope === 0 ? null : <p className="border-t border-line px-5 py-2.5 text-caption text-muted">{TERM_NOTE}</p>
 }
 
 function BandsChart({ bands, title = 'توزيع معدلات الطلبة حسب التقدير' }: { bands: Band[]; title?: string }) {
@@ -288,7 +312,8 @@ function CountCells({ c }: { c: Counts }) {
   return (
     <>
       <td className="text-center tabular-nums">{c.students}</td>
-      <td className="text-center tabular-nums text-success">{c.pass}</td>
+      <td className="text-center tabular-nums text-success">{cleanPass(c)}</td>
+      <td className="text-center tabular-nums text-success">{c.passCarry}</td>
       <td className="text-center tabular-nums text-warning">{c.carry}</td>
       <td className="text-center tabular-nums text-danger">{c.fail}</td>
       <td className="text-center tabular-nums text-muted">{c.incomplete || '—'}</td>
@@ -303,7 +328,7 @@ function CountCells({ c }: { c: Counts }) {
   )
 }
 
-const COUNT_HEADS = ['الطلبة', 'ناجح', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'تركيب النتيجة', 'المعدل']
+const COUNT_HEADS = ['الطلبة', 'ناجح', 'ناجح ومحمل', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'تركيب النتيجة', 'المعدل']
 
 function GroupTable({ title, rows }: { title: string; rows: GroupStat[] }) {
   if (!rows.length) return null
@@ -343,7 +368,7 @@ function GroupTable({ title, rows }: { title: string; rows: GroupStat[] }) {
 function CollegeView({ st, onOpen }: { st: CollegeStat; onOpen: (id: string) => void }) {
   return (
     <div className="space-y-6">
-      <Kpis c={st.counts} />
+      <Kpis c={st.counts} excluded={st.excluded} />
       <Card>
         <CardHeader title="النتائج حسب القسم" subtitle="اضغط اسم القسم لعرض إحصائياته التفصيلية" icon={<BarChart3 className="size-5" />} actions={<OutcomeLegend />} />
         <div className="overflow-x-auto">
@@ -381,7 +406,10 @@ function CollegeView({ st, onOpen }: { st: CollegeStat; onOpen: (id: string) => 
             </tbody>
           </table>
         </div>
+        <TermNote scope={st.scope} />
       </Card>
+
+      <ReferralCard rows={[...st.departments.map((d) => ({ label: d.department.name, c: d.counts })), { label: 'الكلية', c: st.counts }]} />
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
         <GroupTable title="حسب المرحلة الدراسية" rows={st.byStage} />
@@ -441,6 +469,47 @@ function CollegeView({ st, onOpen }: { st: CollegeStat; onOpen: (id: string) => 
         />
       </div>
     </div>
+  )
+}
+
+/**
+ * أثر الدور الثاني على مستوى الطلبة: من أُحيلوا إليه موزّعون على نتائجهم النهائية (CLAUDE.md القسم 6)،
+ * فلا يُنسب إليه نجاح من بقي محملاً
+ */
+function ReferralCard({ rows }: { rows: { label: string; c: Counts }[] }) {
+  const last = rows.length - 1
+  if (!rows.some((r) => r.c.referred > 0)) return null
+  return (
+    <Card>
+      <CardHeader title="أثر الدور الثاني" subtitle="من أُحيل إلى الدور الثاني في مادة أو أكثر، وما آلت إليه نتيجته" icon={<RotateCcw className="size-5" />} />
+      <div className="overflow-x-auto">
+        <table className="table-base">
+          <thead>
+            <tr>
+              <th>الفئة</th>
+              {['ناجح من الدور الأول', 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح ومحمل', 'راسب', 'بانتظار الحسم'].map((h) => (
+                <th key={h} className="text-center">
+                  {h}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(({ label, c }, i) => (
+              <tr key={label} className={i === last && rows.length > 1 ? 'bg-surface-2/60 font-semibold' : undefined}>
+                <td className="font-medium whitespace-nowrap">{label}</td>
+                <td className="text-center tabular-nums">{c.passR1}</td>
+                <td className="text-center font-semibold tabular-nums">{c.referred}</td>
+                <td className="text-center tabular-nums text-success">{c.passR2}</td>
+                <td className="text-center tabular-nums text-success">{c.passCarry}</td>
+                <td className="text-center tabular-nums text-danger">{c.fail}</td>
+                <td className="text-center tabular-nums text-muted">{c.carry + c.undecided || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   )
 }
 
@@ -539,7 +608,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
   return (
     <div className="space-y-6">
       <h2 className="font-display text-page font-semibold text-ink">قسم {d.department.name}</h2>
-      <Kpis c={d.counts} />
+      <Kpis c={d.counts} excluded={d.excluded} />
       <Card>
         <CardHeader title="النتائج حسب المرحلة والدراسة" icon={<BarChart3 className="size-5" />} actions={<OutcomeLegend />} />
         <div className="overflow-x-auto">
@@ -573,7 +642,10 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
             </tbody>
           </table>
         </div>
+        <TermNote scope={scope} />
       </Card>
+
+      <ReferralCard rows={[...d.classes.map((c) => ({ label: classTitle(c), c: c.counts })), ...(d.classes.length > 1 ? [{ label: 'القسم', c: d.counts }] : [])]} />
 
       {d.classes.map((c) => (
         <SubjectsCard key={c.key} c={c} scope={scope} />
@@ -581,7 +653,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
 
       <Card>
         <CardHeader
-          title={`الطلبة الراسبون والمكملون (${failing.length})`}
+          title={`الراسبون والمكملون والمحمّلون (${failing.length})`}
           subtitle="مع المواد التي لم يجتزها كل طالب"
           icon={<UserX className="size-5" />}
           actions={
@@ -598,7 +670,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
           }
         />
         {failing.length === 0 ? (
-          <EmptyState icon={<GraduationCap className="size-5" />} title="لا يوجد طلبة راسبون أو مكملون" />
+          <EmptyState icon={<GraduationCap className="size-5" />} title="لا يوجد طلبة راسبون أو مكملون أو محمّلون" />
         ) : (
           <div className="overflow-x-auto">
             <table className="table-base">
@@ -624,7 +696,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
                     </td>
                     <td className="text-xs whitespace-nowrap text-muted">{classTitle(f.cls)}</td>
                     <td className="text-center">
-                      <StatusMark tone={RESULT_MARK[f.status].tone} shape={RESULT_MARK[f.status].shape}>{STATUS_TEXT[f.status]}</StatusMark>
+                      <StatusMark tone={RESULT_MARK[f.status].tone} shape={RESULT_MARK[f.status].shape}>{STATUS_WORD[f.status]}</StatusMark>
                     </td>
                     <td className="text-center font-semibold tabular-nums">{f.subjects.length}</td>
                     <td className="text-sm">{f.subjects.join('، ')}</td>
@@ -644,8 +716,6 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
     </div>
   )
 }
-
-const STATUS_TEXT: Record<string, string> = { fail: 'راسب', carry: 'مكمل', pass_carry: 'ناجح بالتحميل' }
 
 function SubjectsCard({ c, scope }: { c: ClassStat; scope: StatScope }) {
   return (
@@ -721,7 +791,8 @@ function PrintCounts({ c }: { c: Counts }) {
   return (
     <>
       <td>{c.students}</td>
-      <td>{c.pass}</td>
+      <td>{cleanPass(c)}</td>
+      <td>{c.passCarry}</td>
       <td>{c.carry}</td>
       <td>{c.fail}</td>
       <td>{c.incomplete}</td>
@@ -731,9 +802,9 @@ function PrintCounts({ c }: { c: Counts }) {
     </>
   )
 }
-const PRINT_HEADS = ['الطلبة', 'ناجح', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'المعدل', 'أعلى معدل']
+const PRINT_HEADS = ['الطلبة', 'ناجح', 'ناجح ومحمل', 'مكمل', 'راسب', 'غير محسومة', 'نسبة النجاح', 'المعدل', 'أعلى معدل']
 
-function PrintGroup({ title, rows }: { title: string; rows: { label: string; c: Counts }[] }) {
+function PrintGroup({ title, rows, note }: { title: string; rows: { label: string; c: Counts }[]; note?: string }) {
   if (!rows.length) return null
   return (
     <>
@@ -756,6 +827,7 @@ function PrintGroup({ title, rows }: { title: string; rows: { label: string; c: 
           ))}
         </tbody>
       </table>
+      {note && <div style={P.note}>{note}</div>}
     </>
   )
 }
@@ -767,6 +839,7 @@ function CollegePrint({ st, official }: { st: CollegeStat; official: boolean }) 
       <PrintGroup
         title="أولاً: النتائج حسب القسم"
         rows={[...st.departments.map((d) => ({ label: d.department.name, c: d.counts })), { label: 'الكلية', c: st.counts }]}
+        note={st.scope === 0 ? undefined : TERM_NOTE}
       />
       <PrintGroup title="ثانياً: النتائج حسب المرحلة الدراسية" rows={st.byStage.map((g) => ({ label: g.label, c: g.counts }))} />
       <PrintGroup title="ثالثاً: النتائج حسب نوع الدراسة" rows={st.byShift.map((g) => ({ label: g.label, c: g.counts }))} />
@@ -823,6 +896,8 @@ function PrintBasis({ official, st }: { official: boolean; st: CollegeStat }) {
     <span>
       أساس الاحتساب: {official ? 'النتائج المعتمدة فقط' : 'كل الدرجات المدخلة'} · المواد: {st.subjects} · سجلات الدرجات: {st.records}
       {official && st.unapproved > 0 ? ` · قوائم غير معتمدة: ${st.unapproved}` : ''}
+      {excludedText(st.excluded) ? ` · ${excludedText(st.excluded)}` : ''}
+      {isFinal(st.counts) ? '' : ' · إحصائية أولية: توجد نتائج غير محسومة'}
     </span>
   )
 }
@@ -891,9 +966,15 @@ function DeptPrint({ d, scope, official }: { d: DeptStat; scope: StatScope; offi
     <>
       <PrintHeader
         title={`إحصائيات قسم ${d.department.name} — ${SCOPE_LABEL[scope]}`}
-        extra={`أساس الاحتساب: ${official ? 'النتائج المعتمدة فقط' : 'كل الدرجات المدخلة'}`}
+        extra={[
+          `أساس الاحتساب: ${official ? 'النتائج المعتمدة فقط' : 'كل الدرجات المدخلة'}`,
+          excludedText(d.excluded),
+          isFinal(d.counts) ? '' : 'إحصائية أولية: توجد نتائج غير محسومة',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
       />
-      <PrintGroup title="أولاً: النتائج حسب المرحلة والدراسة" rows={[...d.classes.map((c) => ({ label: classTitle(c), c: c.counts })), ...(d.classes.length > 1 ? [{ label: 'القسم', c: d.counts }] : [])]} />
+      <PrintGroup title="أولاً: النتائج حسب المرحلة والدراسة" rows={[...d.classes.map((c) => ({ label: classTitle(c), c: c.counts })), ...(d.classes.length > 1 ? [{ label: 'القسم', c: d.counts }] : [])]} note={scope === 0 ? undefined : TERM_NOTE} />
       <div style={P.h2}>ثانياً: نسبة النجاح في كل مادة</div>
       {d.classes.map((c) => (
         <div key={c.key} style={{ breakInside: 'avoid' }}>
@@ -938,9 +1019,9 @@ function DeptPrint({ d, scope, official }: { d: DeptStat; scope: StatScope; offi
           </table>
         </div>
       ))}
-      <div style={P.h2}>ثالثاً: الطلبة الراسبون والمكملون ({d.failing.length})</div>
+      <div style={P.h2}>ثالثاً: الراسبون والمكملون والمحمّلون ({d.failing.length})</div>
       {d.failing.length === 0 ? (
-        <div style={P.note}>لا يوجد طلبة راسبون أو مكملون.</div>
+        <div style={P.note}>لا يوجد طلبة راسبون أو مكملون أو محمّلون.</div>
       ) : (
         <table className="print-table">
           <thead>
@@ -959,7 +1040,7 @@ function DeptPrint({ d, scope, official }: { d: DeptStat; scope: StatScope; offi
                 <td>{i + 1}</td>
                 <td className="name">{f.student.full_name}</td>
                 <td>{classTitle(f.cls)}</td>
-                <td>{STATUS_TEXT[f.status]}</td>
+                <td>{STATUS_WORD[f.status]}</td>
                 <td>{f.subjects.length}</td>
                 <td className="name">{f.subjects.join('، ')}</td>
               </tr>

@@ -1,7 +1,8 @@
 // تصدير إحصائيات اللجنة الامتحانية إلى Excel بتنسيق أكاديمي (يُحمَّل عند الطلب فقط)
 import type * as ExcelJS from 'exceljs'
-import { SCOPE_LABEL, type Band, type ClassStat, type CollegeStat, type Counts, type DeptStat } from '../app/statistics'
+import { SCOPE_LABEL, STATUS_WORD, TERM_NOTE, type Band, type ClassStat, type CollegeStat, type Counts, type DeptStat } from '../app/statistics'
 import { downloadWorkbook } from './excel'
+import { roundHalfUp } from './calc'
 import { fmtDate } from './format'
 import { SHIFT_LABEL, stageLabel } from './labels'
 
@@ -22,9 +23,9 @@ interface Meta {
   official: boolean
 }
 
-const STATUS_TEXT: Record<string, string> = { fail: 'راسب', carry: 'مكمل', pass_carry: 'ناجح بالتحميل' }
 const classTitle = (c: ClassStat) => `${stageLabel(c.stage)} — ${SHIFT_LABEL[c.shift]}`
-const rate = (v: number | null) => (v == null ? null : Math.round(v * 10000) / 10000)
+/** النسبة مقرّبة كما تظهر في الشاشة (منزلة عشرية واحدة بالمئة) فلا يختلف الملف عن التقرير */
+const rate = (v: number | null) => (v == null ? null : roundHalfUp(v, 3))
 
 /** ورقة بترويسة رسمية وكاتب جداول متتالية */
 class SheetWriter {
@@ -59,6 +60,13 @@ class SheetWriter {
     r.height = 20
   }
 
+  note(text: string) {
+    const r = this.ws.getRow(this.row++)
+    r.getCell(1).value = text
+    this.ws.mergeCells(r.number, 1, r.number, this.cols)
+    r.font = { italic: true, size: 10, color: { argb: 'FF555555' } }
+  }
+
   table(header: string[], rows: Cell[][], opts: { percentCols?: number[]; totalLast?: boolean } = {}) {
     const h = this.ws.getRow(this.row++)
     header.forEach((t, i) => {
@@ -89,9 +97,41 @@ class SheetWriter {
   }
 }
 
-const COUNT_HEAD = ['الطلبة', 'ناجح', 'منهم بالدور الثاني', 'منهم بقرار', 'منهم بالتحميل', 'مكمل', 'راسب', 'غير مكتمل', 'نسبة النجاح', 'المعدل', 'أعلى معدل']
-const countRow = (c: Counts): Cell[] => [c.students, c.pass, c.passR2, c.byDecision, c.passCarry, c.carry, c.fail, c.incomplete, rate(c.passRate), c.average, c.highest]
-const COUNT_PCT = [9]
+const COUNT_HEAD = [
+  'الطلبة',
+  'ناجح من الدور الأول',
+  'ناجح بعد الدور الثاني',
+  'ناجح ومحمل',
+  'مجموع الناجحين',
+  'منهم بقرار',
+  'مكمل',
+  'راسب',
+  'غير محسوم',
+  'نسبة النجاح',
+  'نسبة التحميل',
+  'نسبة الرسوب',
+  'المعدل',
+  'أعلى معدل',
+]
+const share = (n: number, c: Counts) => (c.students ? rate(n / c.students) : null)
+const countRow = (c: Counts): Cell[] => [
+  c.students,
+  c.passR1,
+  c.passR2,
+  c.passCarry,
+  c.pass,
+  c.byDecision,
+  c.carry,
+  c.fail,
+  c.incomplete,
+  rate(c.passRate),
+  share(c.passCarry, c),
+  share(c.fail, c),
+  c.average,
+  c.highest,
+]
+/** أعمدة النسب بعد عمود الفئة */
+const COUNT_PCT = [10, 11, 12]
 
 function bandsTable(w: SheetWriter, bands: Band[]) {
   const total = bands.reduce((a, b) => a + b.count, 0)
@@ -110,9 +150,10 @@ function deptSheet(wb: ExcelJS.Workbook, d: DeptStat, st: CollegeStat, header: s
   const ws = wb.addWorksheet(name, { views: [{ rightToLeft: true }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } })
   const w = new SheetWriter(ws, 17)
   w.title(header, `إحصائيات قسم ${d.department.name} — ${SCOPE_LABEL[st.scope]}`)
+  if (st.scope !== 0) w.note(TERM_NOTE)
   w.section('أولاً: النتائج حسب المرحلة والدراسة')
   w.table(['المرحلة والدراسة', ...COUNT_HEAD], [...d.classes.map((c) => [classTitle(c), ...countRow(c.counts)]), ['القسم', ...countRow(d.counts)]], {
-    percentCols: COUNT_PCT.map((i) => i + 1),
+    percentCols: COUNT_PCT,
     totalLast: true,
   })
   w.section('ثانياً: نسبة النجاح في كل مادة')
@@ -142,10 +183,10 @@ function deptSheet(wb: ExcelJS.Workbook, d: DeptStat, st: CollegeStat, header: s
       { percentCols: [9] },
     )
   }
-  w.section(`ثالثاً: الطلبة الراسبون والمكملون (${d.failing.length})`)
+  w.section(`ثالثاً: الراسبون والمكملون والمحمّلون (${d.failing.length})`)
   w.table(
     ['ت', 'اسم الطالب', 'الرقم الجامعي', 'المرحلة والدراسة', 'الحالة', 'عدد المواد', 'المواد', 'المعدل'],
-    d.failing.map((f, i) => [i + 1, f.student.full_name, f.student.student_no ?? null, classTitle(f.cls), STATUS_TEXT[f.status] ?? f.status, f.subjects.length, f.subjects.join('، '), f.average]),
+    d.failing.map((f, i) => [i + 1, f.student.full_name, f.student.student_no ?? null, classTitle(f.cls), STATUS_WORD[f.status] ?? f.status, f.subjects.length, f.subjects.join('، '), f.average]),
   )
   w.section('رابعاً: توزيع معدلات الطلبة حسب التقدير')
   bandsTable(w, d.bands)
@@ -174,7 +215,7 @@ export async function exportStatistics(st: CollegeStat, meta: Meta) {
   if (!meta.onlyDepartment) {
     const ws = wb.addWorksheet('ملخص الكلية', { views: [{ rightToLeft: true }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } })
     used.add('ملخص الكلية')
-    const w = new SheetWriter(ws, 12)
+    const w = new SheetWriter(ws, 15)
     w.title(header, `إحصائيات اللجنة الامتحانية — ${SCOPE_LABEL[st.scope]}`)
     w.section('أولاً: المؤشرات العامة')
     w.table(
@@ -184,10 +225,13 @@ export async function exportStatistics(st: CollegeStat, meta: Meta) {
         ['عدد الطلبة', st.counts.students],
         ['عدد المواد', st.subjects],
         ['سجلات الدرجات', st.records],
-        ['الناجحون', st.counts.pass],
-        ['المكملون', st.counts.carry],
-        ['الراسبون', st.counts.fail],
-        ['نتائج غير مكتملة', st.counts.incomplete],
+        ['ناجح', st.counts.pass - st.counts.passCarry],
+        ['ناجح ومحمل', st.counts.passCarry],
+        ['مكمل', st.counts.carry],
+        ['راسب', st.counts.fail],
+        ['نتائج غير محسومة', st.counts.incomplete],
+        ['المستبعدون (مؤجل)', st.excluded.postponed],
+        ['المستبعدون (منسحب)', st.excluded.withdrawn],
         ['نسبة النجاح الكلية', rate(st.counts.passRate)],
         ['المعدل العام', st.counts.average],
         ['أعلى معدل', st.counts.highest],
@@ -198,18 +242,19 @@ export async function exportStatistics(st: CollegeStat, meta: Meta) {
     ws.eachRow((r) => {
       if (r.getCell(1).value === 'نسبة النجاح الكلية') r.getCell(2).numFmt = '0.0%'
     })
+    if (st.scope !== 0) w.note(TERM_NOTE)
     w.section('ثانياً: النتائج حسب القسم')
     w.table(['القسم', ...COUNT_HEAD], [...st.departments.map((d) => [d.department.name, ...countRow(d.counts)]), ['الكلية', ...countRow(st.counts)]], {
-      percentCols: [9],
+      percentCols: COUNT_PCT,
       totalLast: true,
     })
     w.section('ثالثاً: النتائج حسب المرحلة الدراسية')
-    w.table(['المرحلة', ...COUNT_HEAD], st.byStage.map((g) => [g.label, ...countRow(g.counts)]), { percentCols: [9] })
+    w.table(['المرحلة', ...COUNT_HEAD], st.byStage.map((g) => [g.label, ...countRow(g.counts)]), { percentCols: COUNT_PCT })
     w.section('رابعاً: النتائج حسب نوع الدراسة')
-    w.table(['الدراسة', ...COUNT_HEAD], st.byShift.map((g) => [g.label, ...countRow(g.counts)]), { percentCols: [9] })
+    w.table(['الدراسة', ...COUNT_HEAD], st.byShift.map((g) => [g.label, ...countRow(g.counts)]), { percentCols: COUNT_PCT })
     if (st.byGender.length) {
       w.section('خامساً: النتائج حسب الجنس')
-      w.table(['الجنس', ...COUNT_HEAD], st.byGender.map((g) => [g.label, ...countRow(g.counts)]), { percentCols: [9] })
+      w.table(['الجنس', ...COUNT_HEAD], st.byGender.map((g) => [g.label, ...countRow(g.counts)]), { percentCols: COUNT_PCT })
     }
     w.section('توزيع معدلات الطلبة حسب التقدير')
     bandsTable(w, st.bands)
@@ -224,18 +269,18 @@ export async function exportStatistics(st: CollegeStat, meta: Meta) {
       ['ت', 'اسم الطالب', 'القسم', 'المرحلة والدراسة', 'المعدل', 'التقدير'],
       st.top.map((t, i) => [i + 1, t.student.full_name, t.department.name, classTitle(t.cls), t.average, t.label]),
     )
-    ws.columns.forEach((c, i) => (c.width = [30, 16, 14, 14, 12, 12, 12, 12, 12, 12, 10, 10][i] ?? 12))
+    ws.columns.forEach((c, i) => (c.width = [30, 16, 14, 14, 12, 12, 12, 12, 12, 12, 12, 12, 12, 10, 10][i] ?? 12))
   }
 
   for (const d of depts) deptSheet(wb, d, st, header, used)
 
   // كل الراسبين والمكملين في ورقة واحدة (للمتابعة والفرز)
-  const ws = wb.addWorksheet('الراسبون والمكملون', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] })
+  const ws = wb.addWorksheet('الراسبون والمكملون والمحملون', { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] })
   const all = depts.flatMap((d) => d.failing.map((f) => ({ d, f })))
   const w = new SheetWriter(ws, 9)
   w.table(
     ['ت', 'القسم', 'المرحلة والدراسة', 'اسم الطالب', 'الرقم الجامعي', 'الحالة', 'عدد المواد', 'المواد', 'المعدل'],
-    all.map(({ d, f }, i) => [i + 1, d.department.name, classTitle(f.cls), f.student.full_name, f.student.student_no ?? null, STATUS_TEXT[f.status] ?? f.status, f.subjects.length, f.subjects.join('، '), f.average]),
+    all.map(({ d, f }, i) => [i + 1, d.department.name, classTitle(f.cls), f.student.full_name, f.student.student_no ?? null, STATUS_WORD[f.status] ?? f.status, f.subjects.length, f.subjects.join('، '), f.average]),
   )
   ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: 9 } }
   ws.columns.forEach((c, i) => (c.width = [6, 26, 22, 30, 22, 14, 10, 50, 10][i] ?? 12))

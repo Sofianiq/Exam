@@ -65,7 +65,7 @@ export function buildPortalSnapshots(
     const o = sub ? officialGrade(sub, g) : undefined
     return o ? [o] : []
   })
-  const ranks = new Map(buildClassResults(scoped, students, official, settings).rows.map((r) => [r.student.id, r.rank]))
+  const ranks = new Map(buildClassResults(scoped, students, official, settings, term === 0 ? 'annual' : 'term').rows.map((r) => [r.student.id, r.rank]))
   return active.map((st) => {
     const m = slipModel(st, buildStudentReport(subjects, grades, st.id, settings, true), term)
     const rank = ranks.get(st.id) ?? null

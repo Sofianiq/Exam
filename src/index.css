@@ -1524,6 +1524,179 @@
   font-weight: 700;
   color: var(--s-gold);
 }
+/* ===== القوائم الرسمية: صفحات A4 عمودية بترويسة وتواقيع في كل صفحة (CLAUDE.md القسم 12) =====
+   ألوانها ثابتة (لا رموز الشاشة) فلا يغيّرها الوضع الداكن ولا أي تعديل في الواجهة. */
+.of-sheet {
+  display: flex;
+  flex-direction: column;
+  width: 210mm;
+  height: 297mm;
+  padding: 9mm 11mm 6mm;
+  overflow: hidden;
+  background: #fff;
+  color: #111;
+  font-family: 'Times New Roman', 'Traditional Arabic', 'Noto Naskh Arabic', 'Amiri', serif;
+  font-size: 12pt;
+  line-height: 1.4;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.of-sheet.hidden {
+  display: none;
+}
+.of-head {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding-bottom: 2mm;
+  border-bottom: 0.4mm solid #333;
+  font-size: 11.5pt;
+  font-weight: 700;
+  line-height: 1.45;
+}
+.of-ref {
+  justify-self: end;
+  width: 44mm;
+}
+.of-title {
+  margin-top: 3.5mm;
+  font-size: 15pt;
+  font-weight: 700;
+  text-align: center;
+}
+.of-sub {
+  margin-bottom: 3mm;
+  font-size: 12.5pt;
+  text-align: center;
+}
+.of-body {
+  flex: 1;
+  min-height: 0;
+}
+.of-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 11.5pt;
+}
+.of-table + .of-table {
+  margin-top: 16px;
+}
+.of-table th,
+.of-table td {
+  padding: 0.75mm 1.2mm;
+  border: 0.25mm solid #777;
+  text-align: center;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.of-table th {
+  padding-inline: 0.6mm;
+  overflow-wrap: normal;
+}
+.of-table thead tr:last-child th {
+  background: #f2f2f2;
+  font-weight: 700;
+}
+.of-table .of-group th {
+  padding: 1.2mm 2mm;
+  border-color: var(--of-ink);
+  border-bottom-width: 0.5mm;
+  background: var(--of-tint);
+  font-size: 12pt;
+  font-weight: 700;
+  text-align: start;
+}
+.of-group i {
+  margin-inline: 2mm;
+  color: var(--of-ink);
+  font-style: normal;
+  font-weight: 400;
+}
+.of-table .of-name {
+  text-align: start;
+}
+.of-reason {
+  display: block;
+  color: #333;
+  font-size: 9.5pt;
+}
+.of-table .of-caption th {
+  padding: 0 0 1.5mm;
+  border: 0;
+  text-align: start;
+}
+.of-total td {
+  background: #f2f2f2;
+  font-weight: 700;
+}
+.of-notes {
+  margin-top: 16px;
+  font-size: 11pt;
+  line-height: 1.6;
+  text-align: justify;
+}
+.of-notes p + p {
+  margin-top: 2mm;
+}
+.of-empty {
+  margin-top: 20mm;
+  text-align: center;
+}
+.of-sign {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding-top: 3mm;
+  font-size: 11.5pt;
+  font-weight: 700;
+  text-align: center;
+}
+.of-sign-name {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  height: 15mm;
+  font-weight: 400;
+}
+.of-meta {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2mm;
+  color: #555;
+  font-size: 8pt;
+}
+/* القياس في نسخة مخفية قبل التقسيم على الصفحات */
+.of-measure {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.of-long {
+  display: block;
+  height: auto;
+}
+/* المعاينة: تصغير لعرض الشاشة */
+.of-scale-box {
+  position: relative;
+  overflow: hidden;
+}
+.of-scale {
+  position: absolute;
+  inset-block-start: 0;
+  left: 50%;
+  width: 794px;
+  margin-left: -397px;
+  transform-origin: top center;
+}
+.of-scale .of-sheet {
+  margin-bottom: 8mm;
+  box-shadow: var(--shadow-lg);
+}
+
 /* المعاينة على الشاشة */
 .slip-preview .slip-sheet {
   box-shadow: var(--shadow-lg);
@@ -1598,6 +1771,25 @@
   .slip-sheet:last-child {
     break-after: auto;
   }
+  .of-measure {
+    display: none;
+  }
+  .of-scale-box {
+    height: auto !important;
+    overflow: visible;
+  }
+  .of-scale {
+    position: static;
+    width: auto;
+    margin: 0;
+    transform: none !important;
+  }
+  .of-scale .of-sheet {
+    page: official;
+    break-after: page;
+    margin: 0;
+    box-shadow: none;
+  }
   .app-shell {
     padding: 0 !important;
   }
@@ -1628,6 +1820,11 @@
     font-size: 7.5pt;
     color: #555;
   }
+}
+
+@page official {
+  size: A4 portrait;
+  margin: 0;
 }
 
 @page slips {

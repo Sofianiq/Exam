@@ -1,5 +1,5 @@
 // إحصائيات اللجنة الامتحانية: تُحسب من محرك النتائج نفسه (buildClassResults) فتطابق الماستر شيت والنتائج تماماً
-import { RANKED_STATUSES, bandCounts, round2, type ResultStatus, type RowResult } from '../lib/calc'
+import { RANKED_STATUSES, bandCounts, lackingTerm, round2, type ResultStatus, type RowResult } from '../lib/calc'
 import type { Department, Grade, Settings, Shift, Student, Subject, Term } from '../lib/types'
 import { buildClassResults, officialGrade, type StudentResultRow } from './results'
 
@@ -9,10 +9,16 @@ export type StatScope = 1 | 2 | 0
 export interface Counts {
   /** الطلبة المستمرون الذين لهم مواد في هذا النطاق */
   students: number
-  /** ناجحون (بما فيهم الناجحون في الدور الثاني وبالتحميل) */
+  /** ناجحون (بما فيهم الناجحون في الدور الثاني والمحمّلون): بسط نسبة النجاح الكلية */
   pass: number
+  /** اجتازوا كل المواد من الدور الأول */
+  passR1: number
+  /** اجتازوا كل المواد بعد الدور الثاني */
   passR2: number
+  /** ناجح ومحمل */
   passCarry: number
+  /** أُحيلوا إلى الدور الثاني في مادة أو أكثر أياً كانت نتيجتهم النهائية (passR1 + referred = كل من عُرفت نتيجة دوره الأول) */
+  referred: number
   /** ناجحون بقرار (ضمن الناجحين) */
   byDecision: number
   carry: number
@@ -75,12 +81,21 @@ export interface TopStudent {
   label: string | null
 }
 
+/** المستبعدون من الإحصاء وأسبابهم (CLAUDE.md القسم 5) */
+export interface Excluded {
+  postponed: number
+  withdrawn: number
+}
+
 export interface ClassStat {
   key: string
   department_id: string
   stage: number
   shift: Shift
   counts: Counts
+  excluded: Excluded
+  /** في النتيجة السنوية: الفصل الذي لا مواد له في هذا الصف (فلا تُحتسب نتيجته السنوية) */
+  lacking: Term | null
   subjects: SubjectStat[]
   failing: FailingStudent[]
   top: TopStudent[]
@@ -90,6 +105,7 @@ export interface ClassStat {
 export interface DeptStat {
   department: Department
   counts: Counts
+  excluded: Excluded
   classes: ClassStat[]
   subjects: SubjectStat[]
   failing: (FailingStudent & { cls: ClassStat })[]
@@ -105,6 +121,7 @@ export interface GroupStat {
 export interface CollegeStat {
   scope: StatScope
   counts: Counts
+  excluded: Excluded
   departments: DeptStat[]
   byStage: GroupStat[]
   byShift: GroupStat[]
@@ -122,8 +139,10 @@ export interface CollegeStat {
 const emptyCounts = (): Counts => ({
   students: 0,
   pass: 0,
+  passR1: 0,
   passR2: 0,
   passCarry: 0,
+  referred: 0,
   byDecision: 0,
   carry: 0,
   fail: 0,
@@ -144,9 +163,16 @@ function finish(c: Counts): Counts {
   return c
 }
 
+const addExcluded = (list: Excluded[]): Excluded => ({ postponed: list.reduce((a, x) => a + x.postponed, 0), withdrawn: list.reduce((a, x) => a + x.withdrawn, 0) })
+
+/** النتيجة نهائية: لا نتائج ناقصة ولا مكملون بانتظار الدور الثاني ولا حالات بانتظار قرار اللجنة */
+export const isFinal = (c: Counts) => c.students > 0 && c.incomplete === 0 && c.carry === 0
+
 function addRow(c: Counts, r: StudentResultRow) {
   const s = r.summary
   c.students++
+  if (s.status === 'pass') c.passR1++
+  else if (s.status !== 'none' && s.status !== 'incomplete') c.referred++
   if (RANKED_STATUSES.includes(s.status)) {
     c.pass++
     if (s.status === 'pass_r2') c.passR2++
@@ -170,8 +196,10 @@ export function mergeCounts(list: Counts[]): Counts {
   for (const x of list) {
     c.students += x.students
     c.pass += x.pass
+    c.passR1 += x.passR1
     c.passR2 += x.passR2
     c.passCarry += x.passCarry
+    c.referred += x.referred
     c.byDecision += x.byDecision
     c.carry += x.carry
     c.fail += x.fail
@@ -266,7 +294,7 @@ export function buildStatistics({ subjects, students, grades, settings, departme
   for (const [k, subs] of subsByClass) {
     const sts = (studentsByClass.get(k) ?? []).slice().sort((a, b) => a.seq - b.seq)
     if (!sts.length) continue
-    const res = buildClassResults(subs, sts, subs.flatMap((x) => gradesBySubject.get(x.id) ?? []), settings)
+    const res = buildClassResults(subs, sts, subs.flatMap((x) => gradesBySubject.get(x.id) ?? []), settings, scope === 0 ? 'annual' : 'term')
     const active = res.rows.filter((r) => r.student.status === 'active')
     rowsByClass.set(k, active)
     const [department_id, stage, shift] = k.split('|')
@@ -276,6 +304,8 @@ export function buildStatistics({ subjects, students, grades, settings, departme
       stage: Number(stage),
       shift: shift as Shift,
       counts: countsOf(active),
+      excluded: { postponed: sts.filter((x) => x.status === 'postponed').length, withdrawn: sts.filter((x) => x.status === 'withdrawn').length },
+      lacking: scope === 0 ? lackingTerm(subs) : null,
       subjects: res.subjects.map((sub, j) => subjectStat(sub, active.map((r) => r.results[j]), settings)),
       failing: active
         .filter((r) => r.summary.status === 'fail' || r.summary.status === 'carry' || r.summary.status === 'pass_carry')
@@ -304,6 +334,7 @@ export function buildStatistics({ subjects, students, grades, settings, departme
       return {
         department,
         counts: mergeCounts(cls.map((c) => c.counts)),
+        excluded: addExcluded(cls.map((c) => c.excluded)),
         classes: cls,
         subjects: cls.flatMap((c) => c.subjects),
         failing: cls.flatMap((c) => c.failing.map((f) => ({ ...f, cls: c }))),
@@ -325,11 +356,17 @@ export function buildStatistics({ subjects, students, grades, settings, departme
   return {
     scope,
     counts: mergeCounts(depts.map((d) => d.counts)),
+    excluded: addExcluded(depts.map((d) => d.excluded)),
     departments: depts,
     byStage: stages.map((st) => group(`المرحلة ${STAGE_WORD[st] ?? st}`, (r) => r.student.stage === st)),
     byShift: (['morning', 'evening'] as Shift[]).map((sh) => group(sh === 'morning' ? 'الدراسة الصباحية' : 'الدراسة المسائية', (r) => r.student.shift === sh)).filter((g) => g.counts.students > 0),
     byGender: genders
-      ? [group('الذكور', (r) => r.student.gender === 'male'), group('الإناث', (r) => r.student.gender === 'female')].filter((g) => g.counts.students > 0)
+      ? // من لم يُسجَّل جنسه يظهر في صف مستقل حتى يساوي مجموعُ الصفوف عددَ الطلبة
+        [
+          group('الذكور', (r) => r.student.gender === 'male'),
+          group('الإناث', (r) => r.student.gender === 'female'),
+          group('غير محدد', (r) => !r.student.gender),
+        ].filter((g) => g.counts.students > 0)
       : [],
     bands: averageBands(allRows, settings),
     hardest: classes
@@ -355,8 +392,10 @@ function averageBands(rows: StudentResultRow[], settings: Settings): Band[] {
   return bandCounts(avgs, settings.grade_scale)
 }
 
-export const pct = (v: number | null | undefined) => (v == null ? '—' : `${round2(v * 100)}%`)
-
 export const SCOPE_LABEL: Record<StatScope, string> = { 1: 'الفصل الأول', 2: 'الفصل الثاني', 0: 'النتيجة السنوية' }
 
-export const STATUS_WORD: Partial<Record<ResultStatus, string>> = { fail: 'راسب', carry: 'مكمل', pass_carry: 'ناجح بالتحميل' }
+/** تسميات النتائج في الإحصاءات بالمصطلح الرسمي (CLAUDE.md القسم 1) */
+export const STATUS_WORD: Partial<Record<ResultStatus, string>> = { fail: 'راسب', carry: 'مكمل', pass_carry: 'ناجح ومحمل' }
+
+/** ملاحظة إلزامية تحت أول جدول فيه نتائج فصلية (CLAUDE.md القسم 4) */
+export const TERM_NOTE = 'نتيجة الفصل الواحد وصفية فقط؛ والنتيجة المعتمدة هي النتيجة السنوية التي تُحتسب من مواد الفصلين معاً.'

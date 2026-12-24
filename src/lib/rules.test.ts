@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { computeRow, summarizeStudent, type CalcSettings, type RowResult } from './calc'
+import { computeRow, round2, roundHalfUp, summarizeStudent, type CalcSettings, type RowResult } from './calc'
+import { fmtNum, fmtPct } from './format'
 import type { GradeValues, SpecialCode } from './types'
 
 /**
  * حالات الاختبار الإلزامية في CLAUDE.md (القسم 8) الخاصة باحتساب النجاح والرسوب والتحميل.
  * المادة: سعي من 40 + امتحان نهائي من 60. المادة الوزارية (التقويمية): يُشترط الامتحان ≥ 30 مع المجموع ≥ 50.
  * لا تُختبر هنا البنود التي تخص مصدر البيانات أو القرارات المعلّقة (T9–T10 إشارة moh غير موجودة في النظام،
- * T13–T16 و T18 و T20 و T27).
+ * T13–T15 و T18 و T20 و T27: تُختبر في src/app/official.test.ts و src/app/health.test.ts).
  */
 
 const settings: CalcSettings & { average_mode: 'weighted'; max_failed_subjects: number } = {
@@ -52,7 +53,7 @@ const row = (s: Subj): RowResult => computeRow(s.ministerial ? MINISTERIAL : NOR
 /** النتيجة السنوية (الفصلان معاً) لطالب في مرحلة معينة */
 function classify(subjects: Subj[], stage = 2) {
   const results = subjects.map(row)
-  const meta = subjects.map((s, i) => ({ name: `مادة ${i + 1} (ف${s.term})`, units: 2 }))
+  const meta = subjects.map((s, i) => ({ name: `مادة ${i + 1} (ف${s.term})`, units: 2, term: s.term }))
   return summarizeStudent(meta, results, settings, 'annual', stage)
 }
 
@@ -132,6 +133,19 @@ describe('CLAUDE.md القسم 8: النجاح والرسوب والتحميل',
     expect(classify([absent, ...passes(3, 1), ...passes(4, 2)]).status).toBe('pass_carry')
   })
 
+  it('T16: مواد فصل واحد فقط من الفصلين ← لا تُحتسب النتيجة السنوية (لا ناجح ولا راسب)', () => {
+    for (const only of [passes(5, 1), passes(5, 2), [fail(1), fail(1), fail(1)]]) {
+      const s = classify(only)
+      expect(s.status).toBe('incomplete')
+      expect(s.average).toBeNull()
+      expect(s.sum).toBeNull()
+    }
+    expect(classify(passes(5, 1)).statusText).toBe('النتيجة السنوية غير محتسبة: لا مواد مسجلة للفصل الثاني')
+    // نتيجة الفصل الواحد (وصفية) تُحسب كالمعتاد
+    const term = passes(3, 1)
+    expect(summarizeStudent(term.map((s, i) => ({ name: `م${i}`, units: 2, term: s.term })), term.map(row), settings, 'term', 1).status).toBe('pass')
+  })
+
   it('T17: درجة غير مُدخلة لا تُعامل صفراً ← النتيجة غير مكتملة', () => {
     const s = classify([{ term: 1, cw: 30, exam: null }, ...passes(3, 1), ...passes(4, 2)])
     expect(s.status).toBe('incomplete')
@@ -199,5 +213,35 @@ describe('CLAUDE.md القسم 8: النجاح والرسوب والتحميل',
     )
     expect(results[0].finalTotal).toBe(50)
     expect(summarizeStudent(results.map((_, i) => ({ name: `م${i}`, units: 2 })), results, settings, 'annual', 2).status).toBe('pass_r2')
+  })
+})
+
+describe('CLAUDE.md القسم 6: التقريب ROUND_HALF_UP', () => {
+  it('النسب لمنزلة عشرية واحدة، و0.05 تُقرَّب للأعلى رغم التمثيل الثنائي للأعداد', () => {
+    expect(fmtPct(23 / 80)).toBe('28.8%') // 28.75
+    expect(fmtPct(41 / 80)).toBe('51.3%') // 51.25
+    expect(fmtPct(102 / 160)).toBe('63.8%') // 63.75
+    expect(fmtPct(578 / 587)).toBe('98.5%')
+    expect(fmtPct(1)).toBe('100.0%')
+    expect(fmtPct(0)).toBe('0.0%')
+    expect(fmtPct(null)).toBe('—')
+  })
+  it('كل نسبة ممكنة حتى 700 طالب تطابق الحساب بالأعداد الصحيحة', () => {
+    const wrong: string[] = []
+    for (let n = 1; n <= 700; n++)
+      for (let k = 0; k <= n; k++) {
+        // ⌊(k/n × 1000) + 0.5⌋ بالأعداد الصحيحة وحدها
+        const tenths = Math.floor((2000 * k + n) / (2 * n))
+        if (fmtPct(k / n) !== `${Math.floor(tenths / 10)}.${tenths % 10}%`) wrong.push(`${k}/${n}`)
+      }
+    expect(wrong).toEqual([])
+  })
+  it('المعدل لمنزلتين: 64.225 ← 64.23', () => {
+    expect(round2(2569 / 40)).toBe(64.23)
+    expect(round2(2599 / 40)).toBe(64.98)
+    expect(roundHalfUp(59.995, 2)).toBe(60)
+    expect(roundHalfUp(-2.5, 0)).toBe(-3)
+    expect(fmtNum(2569 / 40)).toBe('64.23')
+    expect(fmtNum(70)).toBe('70')
   })
 })

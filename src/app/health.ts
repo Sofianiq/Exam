@@ -1,5 +1,7 @@
-import { computeRow } from '../lib/calc'
+import { cwTheoryMax, computeRow, lackingTerm, round2, type RowResult } from '../lib/calc'
+import { fmtNum } from '../lib/format'
 import type { Department, Grade, Settings, Student, Subject } from '../lib/types'
+import { noMarks } from './results'
 
 /**
  * فحص سلامة البيانات: يكشف ما قد يؤثر في صحة النتائج قبل اعتمادها ونشرها، دون تعديل أي شيء.
@@ -19,12 +21,20 @@ export type HealthKind =
   | 'no_teacher'
   | 'class_no_subjects'
   | 'class_no_students'
+  | 'rule_settings'
+  | 'fractional'
+  | 'out_of_range'
+  | 'term_absent'
+  | 'single_term'
+  | 'short_name'
+  | 'no_gender'
 
 export interface HealthIssue {
   kind: HealthKind
   level: HealthLevel
   title: string
   detail: string
+  /** فارغ للمشكلات العامة (الإعدادات) */
   department_id: string
   stage: number
   shift: Student['shift']
@@ -63,6 +73,23 @@ const classLink = (x: { department_id: string; stage: number; shift: Student['sh
 const studentsCount = (n: number) => (n === 1 ? 'طالب واحد' : n === 2 ? 'طالبان' : n <= 10 ? `${n} طلبة` : `${n} طالباً`)
 const listNames = (names: string[], max = 6) => (names.length > max ? `${names.slice(0, max).join('، ')} و${names.length - max} آخرين` : names.join('، '))
 
+/** قيم الإعدادات كما تنص عليها القواعد المعتمدة (CLAUDE.md القسمان 2 و3) */
+export const RULE_PASS_MARK = 50
+export const RULE_MAX_CARRY = 2
+export const RULE_MINISTERIAL_MIN = 30
+export const RULE_MINISTERIAL_MAX = 60
+
+/**
+ * مجموع المادة قبل أي تقريب، في الدور الذي حُسمت به. الكسر فيه (مثل 49.5) حالة لم تُحسم في القواعد
+ * (CLAUDE.md القسم 2 البند 2 والقرار المعلّق 8): تُعرض على اللجنة ولا تُعالج بصمت
+ */
+export function rawTotal(r: RowResult, g: Pick<Grade, 'decision' | 'r2_decision'> | undefined): number | null {
+  if (r.overridden) return r.finalTotal
+  if (r.finalRound === 2) return r.r2Special || r.coursework == null || r.r2FinalSum == null ? null : round2(r.coursework + r.r2FinalSum + (g?.r2_decision ?? 0))
+  if (r.special || r.total == null) return null
+  return round2((r.coursework ?? 0) + (r.finalSum ?? 0) + (g?.decision ?? 0))
+}
+
 export function runHealthCheck(input: { subjects: Subject[]; students: Student[]; grades: Grade[]; settings: Settings; departments?: Department[] }): HealthReport {
   const { subjects, students, grades, settings } = input
   const issues: HealthIssue[] = []
@@ -78,6 +105,19 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
     const k = classKeyOf(sub)
     subjectsByClass.set(k, [...(subjectsByClass.get(k) ?? []), sub])
   }
+
+  // 0) إعدادات الاحتساب مقارنةً بالقواعد المعتمدة
+  const general = { department_id: '', stage: 0, shift: 'morning' as const, link: '/settings' }
+  if (settings.pass_mark !== RULE_PASS_MARK)
+    issues.push({ kind: 'rule_settings', level: 'error', title: 'درجة النجاح في الإعدادات تخالف القواعد المعتمدة', detail: `الإعداد الحالي ${settings.pass_mark}، والقاعدة ${RULE_PASS_MARK}. كل النتائج تُحتسب بالإعداد الحالي.`, ...general })
+  if (settings.max_failed_subjects !== RULE_MAX_CARRY)
+    issues.push({
+      kind: 'rule_settings',
+      level: 'error',
+      title: 'حد مواد التحميل في الإعدادات يخالف القواعد المعتمدة',
+      detail: `الإعداد الحالي ${settings.max_failed_subjects}، والقاعدة ${RULE_MAX_CARRY} (3 مواد فأكثر = راسب). كل النتائج تُحتسب بالإعداد الحالي.`,
+      ...general,
+    })
 
   // 1) المواد
   for (const sub of subjects) {
@@ -124,12 +164,61 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
     if (sub.ministerial && sub.final_min == null)
       issues.push({
         kind: 'ministerial_min',
-        level: 'warning',
+        level: 'error',
         title: 'مادة تقويمية بلا حد أدنى للامتحان النهائي',
-        detail: `${sub.name} — ${termText}. لن يُطبَّق شرط النجاح في الامتحان النهائي (30 من 60 عادةً).`,
+        detail: `${sub.name} — ${termText}. لا يُطبَّق عليها شرط النجاح في الامتحان التقويمي (30 من 60)، فقد يظهر راسبٌ ناجحاً.`,
         ...where,
         link: classLink(where, 'subjects', sub.term),
       })
+    else if (sub.ministerial && (sub.final_min !== RULE_MINISTERIAL_MIN || round2(100 - sub.coursework_max) !== RULE_MINISTERIAL_MAX))
+      issues.push({
+        kind: 'ministerial_min',
+        level: 'warning',
+        title: 'شرط الامتحان التقويمي يختلف عن القاعدة',
+        detail: `${sub.name} — ${termText}. المسجل ${fmtNum(sub.final_min)} من ${fmtNum(100 - sub.coursework_max)}، والقاعدة ${RULE_MINISTERIAL_MIN} من ${RULE_MINISTERIAL_MAX}.`,
+        ...where,
+        link: classLink(where, 'subjects', sub.term),
+      })
+    else if (!sub.ministerial && sub.final_min != null)
+      issues.push({
+        kind: 'ministerial_min',
+        level: 'error',
+        title: 'شرط امتحان تقويمي على مادة غير مؤشرة وزارية',
+        detail: `${sub.name} — ${termText}. يُشترط فيها ${fmtNum(sub.final_min)} في الامتحان النهائي رغم أنها غير وزارية. أشّرها وزارية أو أزل الشرط.`,
+        ...where,
+        link: classLink(where, 'subjects', sub.term),
+      })
+    // درجات تتجاوز الحد الأعلى للمكوّن (تبقى بعد تغيير توزيع الدرجة أو من بيانات قديمة)
+    const over = results
+      .filter(({ g }) => {
+        if (!g) return false
+        const out = (v: number | null | undefined, max: number) => v != null && (v < 0 || v > max)
+        return (
+          out(g.cw_theory, cwTheoryMax(sub)) ||
+          out(g.cw_practical, sub.cw_practical_max) ||
+          out(g.final_practical, sub.practical_max) ||
+          out(g.final_theory, sub.final_max) ||
+          out(g.r2_final_practical, sub.practical_max) ||
+          out(g.r2_final_theory, sub.final_max)
+        )
+      })
+      .map((x) => x.st.full_name)
+    if (over.length)
+      issues.push({ kind: 'out_of_range', level: 'error', title: `درجات خارج الحد المسموح لـ ${studentsCount(over.length)}`, detail: `${sub.name} — ${termText}. درجة أعلى من الحد الأعلى لمكوّنها في توزيع الدرجة: ${listNames(over)}`, ...where, link: `/subjects/${sub.id}`, names: over })
+    // مجاميع كسرية: لا قاعدة معتمدة لتقريبها
+    const frac = results.map((x) => ({ ...x, raw: rawTotal(x.r, x.g) })).filter((x) => x.raw != null && !Number.isInteger(x.raw))
+    if (frac.length) {
+      const flips = frac.some((x) => x.r.finalTotal != null && x.raw! < settings.pass_mark && x.r.finalTotal >= settings.pass_mark)
+      issues.push({
+        kind: 'fractional',
+        level: flips ? 'error' : 'warning',
+        title: flips ? 'مجموع كسري ينجح بالتقريب وحده' : `مجاميع كسرية لـ ${studentsCount(frac.length)}`,
+        detail: `${sub.name} — ${termText}. لم تُعتمد قاعدة لتقريب الكسور، فاعرضها على اللجنة: ${listNames(frac.map((x) => `${x.st.full_name} (${fmtNum(x.raw)}${x.r.finalTotal != null && x.r.finalTotal !== x.raw ? ` احتُسبت ${fmtNum(x.r.finalTotal)}` : ''})`))}`,
+        ...where,
+        link: `/subjects/${sub.id}`,
+        names: frac.map((x) => x.st.full_name),
+      })
+    }
     if (sub.final_min != null) {
       const below = results
         .filter(({ g }) => {
@@ -161,7 +250,51 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       })
   }
 
-  // 2) الطلبة: الأسماء المكررة في الصف، والرقم الجامعي المكرر في السنة
+  // 2أ) الغياب عن فصل كامل: يبقى الطالب مشمولاً وموادّه غير مجتازة، ويُعرض للتأكد من وضعه الإداري (CLAUDE.md القسم 5)
+  for (const [k, list] of byClass) {
+    const subs = subjectsByClass.get(k) ?? []
+    for (const term of [1, 2] as const) {
+      const inTerm = subs.filter((x) => x.term === term)
+      if (inTerm.length < 2) continue
+      const absent = list
+        .filter((st) => st.status === 'active' && inTerm.every((sub) => noMarks(computeRow(sub, gmap.get(`${sub.id}|${st.id}`), settings), gmap.get(`${sub.id}|${st.id}`))))
+        .map((st) => st.full_name)
+      if (absent.length) {
+        const [department_id, stage, shift] = k.split('|')
+        const where = { department_id, stage: Number(stage), shift: shift as Student['shift'] }
+        issues.push({
+          kind: 'term_absent',
+          level: 'warning',
+          title: `${studentsCount(absent.length)} بلا أي درجة في ${term === 1 ? 'الفصل الأول' : 'الفصل الثاني'} كله`,
+          detail: `غياب أو صفر في كل المواد (${inTerm.length} مواد) دون تأجيل مسجل، فتُعدّ كلها غير مجتازة. تأكد من الوضع الإداري: ${listNames(absent)}`,
+          ...where,
+          link: classLink(where, 'master', term),
+          names: absent,
+        })
+      }
+    }
+  }
+
+  // 2ب) سجلات ناقصة: اسم من كلمة واحدة أو بلا أحرف، وطلبة بلا جنس مسجل (تحتاجه القوائم الرسمية)
+  for (const [k, list] of byClass) {
+    const [department_id, stage, shift] = k.split('|')
+    const where = { department_id, stage: Number(stage), shift: shift as Student['shift'] }
+    const short = list.filter((st) => st.full_name.trim().split(/\s+/).filter((w) => /\p{L}/u.test(w)).length < 2).map((st) => st.full_name)
+    if (short.length)
+      issues.push({ kind: 'short_name', level: 'warning', title: `اسم غير مكتمل لـ ${studentsCount(short.length)}`, detail: `سجل بلا اسم أو باسم من كلمة واحدة: ${listNames(short.map((n) => `«${n}»`))}`, ...where, link: classLink(where, 'students'), names: short })
+    const noGender = list.filter((st) => st.status === 'active' && !st.gender)
+    if (noGender.length)
+      issues.push({
+        kind: 'no_gender',
+        level: 'info',
+        title: `${studentsCount(noGender.length)} بلا جنس مسجل`,
+        detail: 'القوائم الرسمية والإحصاء حسب الجنس يحتاجان إليه. أكمله من «قائمة الطلبة».',
+        ...where,
+        link: classLink(where, 'students'),
+      })
+  }
+
+  // 2ج) الطلبة: الأسماء المكررة في الصف، والرقم الجامعي المكرر في السنة
   for (const [k, list] of byClass) {
     const seen = new Map<string, Student[]>()
     for (const st of list) {
@@ -204,7 +337,18 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
         names: list.map((s) => s.full_name),
       })
 
-  // 3) الصفوف: طلبة بلا مواد، أو مواد بلا طلبة
+  // 3أ) صف بمواد فصل واحد بينما أُضيفت مواد الفصلين لغيره: لا تُحتسب نتيجته السنوية
+  const lacking = [...subjectsByClass].map(([k, list]) => ({ k, term: lackingTerm(list) }))
+  if (lacking.some((x) => x.term == null))
+    for (const { k, term } of lacking) {
+      if (term == null || !byClass.get(k)?.some((st) => st.status === 'active')) continue
+      const [department_id, stage, shift] = k.split('|')
+      const where = { department_id, stage: Number(stage), shift: shift as Student['shift'] }
+      const t = term === 1 ? 'الفصل الأول' : 'الفصل الثاني'
+      issues.push({ kind: 'single_term', level: 'warning', title: `صف بلا مواد في ${t}`, detail: `لا تُحتسب النتيجة السنوية لطلبته قبل إضافة مواد ${t}.`, ...where, link: classLink(where, 'subjects', term) })
+    }
+
+  // 3ب) الصفوف: طلبة بلا مواد، أو مواد بلا طلبة
   for (const [k, list] of byClass)
     if (!subjectsByClass.has(k) && list.some((s) => s.status === 'active')) {
       const [department_id, stage, shift] = k.split('|')

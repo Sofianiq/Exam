@@ -48,7 +48,7 @@ export function HealthPage() {
   const busy = subjectsQ.isFetching || studentsQ.isFetching || gradesQ.isFetching
   const shown = (report?.issues ?? []).filter((i) => level === 'all' || i.level === level)
   const where = (i: { department_id: string; stage: number; shift: 'morning' | 'evening' }) =>
-    `${dept ? '' : `${s.deptById(i.department_id)?.name ?? ''} — `}المرحلة ${stageShort(i.stage)} ${SHIFT_LABEL[i.shift]}`
+    i.department_id === '' ? 'إعدادات النظام' : `${dept ? '' : `${s.deptById(i.department_id)?.name ?? ''} — `}المرحلة ${stageShort(i.stage)} ${SHIFT_LABEL[i.shift]}`
 
   return (
     <div className="space-y-6">
