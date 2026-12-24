@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { Building2, CalendarRange, DatabaseBackup, GraduationCap, Pencil, Plus, RotateCcw, Save, ShieldCheck, Trash2 } from 'lucide-react'
+import { Building2, CalendarRange, DatabaseBackup, FileJson, GraduationCap, Pencil, Plus, RotateCcw, Save, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { backupAgeDays, backupAgeText, backupDue } from '../app/backup'
 import { useSession } from '../app/session'
 import { useBackupDownload, useLastBackup } from '../app/useBackup'
 import { useConfirm, useToast } from '../components/feedback'
 import { Button, Callout, Card, CardHeader, Checkbox, Field, IconButton, Input, Modal, PageHeader, Select, cx, StatusMark } from '../components/ui'
+import { RestoreDialog } from '../components/RestoreDialog'
 import { backend, isDemo } from '../data'
 import type { DemoBackend } from '../data/demoBackend'
 import { fmtDateTime, yearLabel } from '../lib/format'
@@ -277,6 +278,7 @@ function YearsCard() {
 function BackupCard() {
   const confirm = useConfirm()
   const { busy, download } = useBackupDownload()
+  const [restore, setRestore] = useState(false)
   const lastQ = useLastBackup()
   const last = lastQ.data
   const age = backupAgeDays(last?.at)
@@ -295,12 +297,18 @@ function BackupCard() {
             {due && <div className="mt-1 text-xs">يُنصح بتنزيل نسخة كل أسبوع على الأقل، وقبل أي عملية كبيرة (ترحيل بيانات أو بداية سنة دراسية).</div>}
           </div>
         )}
+        <div className="flex flex-wrap gap-2">
         <Button variant="primary" loading={busy} icon={<DatabaseBackup className="size-4" />} onClick={() => void download()} data-backup-download>
           تنزيل نسخة احتياطية الآن
         </Button>
+        <Button icon={<FileJson className="size-4" />} onClick={() => setRestore(true)} data-restore-open>
+          الاستعادة من نسخة
+        </Button>
+        </div>
         <Callout tone="info" icon={<ShieldCheck className="size-4" />}>
-          يتضمن المشروع أيضاً نسخاً احتياطياً يومياً مشفراً لقاعدة البيانات عبر GitHub Actions (راجع دليل التشغيل).
+          يمكن أيضاً تفعيل نسخة يومية مشفرة تُحفظ في GitHub، ولا تعمل إلا بعد إضافة المفتاحين المذكورين في دليل التشغيل (المرحلة 8). وحتى تُفعَّل، النسخة التي تنزّلها من هنا هي النسخة الوحيدة.
         </Callout>
+        <RestoreDialog open={restore} onClose={() => setRestore(false)} />
         {isDemo && (
           <Button
             variant="danger-soft"

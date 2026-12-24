@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { createHashRouter, RouterProvider } from 'react-router-dom'
 import { Layout } from './app/Layout'
 import { pages } from './app/preload'
@@ -136,6 +136,10 @@ export default function App() {
     }
   }, [offline, resume])
 
+  // آخر من كان داخلاً في هذه الصفحة: من يعود بالحساب نفسه (بعد الخروج للخمول مثلاً) يعود إلى صفحته،
+  // ومن يفتح رابطاً مباشراً يصل إليه بعد الدخول، ومن يدخل بحساب آخر يبدأ من لوحة المتابعة
+  const lastUser = useRef<string | null>(null)
+  if (auth.status === 'in') lastUser.current = auth.profile.id
   const onSignedOut = useCallback((notice?: string) => {
     queryClient.clear()
     setAuth({ status: 'out', notice })
@@ -176,7 +180,8 @@ export default function App() {
           <LoginPage
             notice={auth.notice}
             onLogin={(p) => {
-              if (window.location.hash && window.location.hash !== '#/') window.location.hash = '#/'
+              const other = lastUser.current !== null && lastUser.current !== p.id
+              if (other && window.location.hash && window.location.hash !== '#/') window.location.hash = '#/'
               setAuth({ status: 'in', profile: p })
             }}
           />

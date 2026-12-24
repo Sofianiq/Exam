@@ -36,7 +36,13 @@ jobs:
         id: cfg
         run: |
           if [ -z "$DB_URL" ] || [ -z "$PASSPHRASE" ]; then
-            echo "Backup secrets are not configured — skipping."
+            # المهمة تنتهي «ناجحة» دون نسخة: يُعلن ذلك بوضوح في صفحة التشغيل حتى لا يُظن أن النسخ يعمل
+            echo "::warning title=لا توجد نسخة احتياطية::لم تُؤخذ نسخة لأن SUPABASE_DB_URL أو BACKUP_PASSPHRASE غير مضبوط. راجع README، المرحلة 8."
+            {
+              echo "## ⚠️ لم تُؤخذ نسخة احتياطية"
+              echo "المفتاحان \`SUPABASE_DB_URL\` و\`BACKUP_PASSPHRASE\` غير مضبوطين في Settings ← Secrets and variables ← Actions."
+              echo "الخطوات في README: المرحلة 8. وحتى تُضبط، النسخة الوحيدة هي ما يُنزَّل يدوياً من **الإعدادات ← النسخ الاحتياطي**."
+            } >> "$GITHUB_STEP_SUMMARY"
             echo "enabled=false" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=true" >> "$GITHUB_OUTPUT"
@@ -56,6 +62,10 @@ jobs:
           mkdir backup
           /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" --schema=public --no-owner -Fc -f backup/public.dump
           /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" --table=auth.users --table=auth.identities --data-only --no-owner -Fc -f backup/auth.dump
+          # نسخة لا تحتوي جداول الدرجات والطلبة لا تُعد نسخة: تفشل المهمة ويصل بريد بذلك
+          for t in students subjects grades profiles; do
+            /usr/lib/postgresql/17/bin/pg_restore -l backup/public.dump | grep -q "TABLE DATA public $t " || { echo "::error::الجدول $t غير موجود في النسخة"; exit 1; }
+          done
           tar czf "exam-backup-$STAMP.tar.gz" backup
           gpg --batch --yes --pinentry-mode loopback --passphrase "$PASSPHRASE" \
             --symmetric --cipher-algo AES256 -o "exam-backup-$STAMP.tar.gz.gpg" "exam-backup-$STAMP.tar.gz"

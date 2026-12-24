@@ -328,6 +328,23 @@ const PRINTS = [
     trigger: async () => {},
     ready: '.print-only',
   },
+  {
+    id: '15',
+    name: 'القوائم الرسمية (الكلية كلها)',
+    file: '15-official-lists',
+    path: () => '/official',
+    setup: async (page) => {
+      await page.evaluate(`(${require('../demo-complete.cjs')})(45)`)
+      await page.reload()
+      await page.waitForSelector('aside nav')
+    },
+    before: async (page) => {
+      await page.waitForSelector('[data-verify="ok"]', { timeout: 20000 })
+      await page.locator('[data-verify] input[type=checkbox]').check()
+    },
+    trigger: (page) => page.click('[data-print-official]'),
+    ready: '.of-sheet',
+  },
 ]
 
 async function printJob(browser, job) {

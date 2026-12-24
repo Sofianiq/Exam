@@ -11,7 +11,8 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'prompt',
-      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'logo.png'],
+      includeAssets: ['favicon.png', 'logo.png'],
+      includeManifestIcons: false,
       manifest: {
         name: 'نظام اللجنة الامتحانية — كلية التقنيات الصحية والطبية',
         short_name: 'اللجنة الامتحانية',
@@ -31,6 +32,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
+        // أيقونات التثبيت يجلبها نظام التشغيل عند الحاجة، فلا تُنزَّل مع كل إصدار على كل جهاز
+        globIgnores: ['**/icon-*.png'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
         // لا يُخزَّن أي طلب لقاعدة البيانات مؤقتاً
