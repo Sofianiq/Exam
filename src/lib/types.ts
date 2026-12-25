@@ -20,6 +20,16 @@ export interface Department {
 export interface AcademicYear {
   id: string
   label: string
+  /** استثناء وزاري لهذه السنة: يدخل الدور الثاني من لم يجتز أكثر من نصف المواد (المادة 8/أولاً من تعليمات 11 لسنة 2026) */
+  allow_r2_over_half?: boolean
+  /** استثناء وزاري لهذه السنة: يدخل الدور الثاني من غاب بلا عذر عن الدور الأول (المادة 8/ثانياً) */
+  allow_r2_absent?: boolean
+}
+
+/** أحكام الرسوب في الدور الأول السارية في سنة (المادة 8) */
+export interface Round1Rules {
+  half: boolean
+  absence: boolean
 }
 
 export interface Profile {
@@ -60,6 +70,8 @@ export interface Settings {
   /** أسماء الموقعين على النتيجة الرسمية */
   dean_name: string | null
   committee_head_name: string | null
+  /** أحكام الدور الأول لكل سنة (حسب معرّفها)، تُبنى من السنوات الدراسية عند الدخول ولا تُحفظ مع الإعدادات */
+  round1_rules?: Record<string, Round1Rules>
 }
 
 /** صف دراسي: سنة + قسم + مرحلة + دراسة */
@@ -411,6 +423,8 @@ export interface VerifiedResult {
   year: string | null
   settings: Pick<Settings, 'university_name' | 'college_name' | 'pass_mark' | 'grade_scale' | 'max_failed_subjects'>
   subjects: VerifiedSubject[]
+  /** الاستثناءات الوزارية لسنة النتيجة (الإصدار 14) */
+  year_exceptions?: Pick<AcademicYear, 'allow_r2_over_half' | 'allow_r2_absent'> | null
   /** النتيجة محجوبة مؤقتاً: لا تُعرض موادها في صفحة التحقق */
   withheld?: boolean
 }

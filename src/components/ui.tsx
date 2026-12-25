@@ -267,7 +267,7 @@ export const STATUS_SHAPE: Record<SubjectStatus, ShapeKind> = {
 
 /**
  * مفردات نتيجة الطالب (عرضٌ فقط، والتسميات من labels.ts): ناجح دائرة ممتلئة، ناجح بالتحميل نصف دائرة،
- * مكمل مثلث، راسب علامة ×، بانتظار قرار اللجنة معيّن، غير مكتملة حلقة متقطعة، لم تُرصد حلقة.
+ * مكمل مثلث، راسب علامة ×، غير مكتملة حلقة متقطعة، لم تُرصد حلقة.
  */
 export const RESULT_MARK: Record<ResultStatus, { tone: Tone; shape: ShapeKind }> = {
   pass: { tone: 'success', shape: 'dot' },
@@ -275,7 +275,6 @@ export const RESULT_MARK: Record<ResultStatus, { tone: Tone; shape: ShapeKind }>
   pass_carry: { tone: 'success', shape: 'half' },
   carry: { tone: 'warning', shape: 'triangle' },
   fail: { tone: 'danger', shape: 'cross' },
-  undecided: { tone: 'pending', shape: 'diamond' },
   incomplete: { tone: 'neutral', shape: 'dashed' },
   none: { tone: 'neutral', shape: 'ring' },
 }

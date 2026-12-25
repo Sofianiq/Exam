@@ -200,14 +200,16 @@ describe('DemoBackend', () => {
   it('enforces second-round rules', async () => {
     await login('cht.head')
     const subs = await b.listSubjects({ year_id: 'y-2026', department_id: 'd-cht', stage: 2, term: 1 })
-    const draftR2 = subs.find((x) => x.status === 'approved' && x.r2_status === 'draft')!
-    const students = await b.listStudents(draftR2)
-    const grades = await b.getGrades([draftR2.id])
     const settings = await b.getSettings()
     const { computeRow } = await import('../lib/calc')
-    const byStudent = new Map(grades.map((g) => [g.student_id, g]))
+    const grades = await b.getGrades(subs.map((x) => x.id))
+    const gradeOf = (sub: string, st: string) => grades.find((g) => g.subject_id === sub && g.student_id === st)
+    const students = await b.listStudents(subs[0])
+    const failing = (x: (typeof subs)[number]) => students.find((st) => computeRow(x, gradeOf(x.id, st.id), settings).needsR2 && !grades.some((g) => g.student_id === st.id && g.special === 'absent'))
+    const draftR2 = subs.find((x) => x.status === 'approved' && x.r2_status === 'draft' && failing(x))!
+    const byStudent = new Map(students.map((st) => [st.id, gradeOf(draftR2.id, st.id)!]))
     const passer = students.find((st) => computeRow(draftR2, byStudent.get(st.id), settings).passed === true)!
-    const failer = students.find((st) => computeRow(draftR2, byStudent.get(st.id), settings).needsR2)!
+    const failer = failing(draftR2)!
     const row = (id: string, extra: object) => ({ ...byStudent.get(id)!, student_id: id, ...extra })
     await expect(b.saveGrades(draftR2.id, [row(passer.id, { r2_final_theory: 20 })])).rejects.toThrow(/ناجح في الدور الأول/)
     await expect(b.saveGrades(draftR2.id, [row(failer.id, { cw_theory: 0 })])).rejects.toThrow(/معتمد/)
@@ -325,6 +327,27 @@ describe('DemoBackend', () => {
     expect(approved.every((x) => x.total != null || x.special != null)).toBe(true)
     expect(v!.subjects.filter((x) => !x.approved).every((x) => x.total == null && x.passed == null)).toBe(true)
     expect(await b.verifyResult('0000000000000000')).toBeNull()
+  })
+})
+
+describe('المادة 8 من تعليمات 11 لسنة 2026 (كما في قاعدة البيانات)', () => {
+  it('الغائب بلا عذر لا يدخل الدور الثاني ولا يُعدّ فيه، إلا باستثناء وزاري للسنة', async () => {
+    await login('committee')
+    const subs = await b.listSubjects({ year_id: 'y-2026', department_id: 'd-cht', stage: 2, term: 1 })
+    const grades = await b.getGrades(subs.map((x) => x.id))
+    const away = grades.find((g) => g.special === 'absent' && subs.some((x) => x.id === g.subject_id && x.r2_status === 'draft'))!
+    const needed = async () => (await b.listProgress('y-2026')).find((p) => p.subject_id === away.subject_id)!.n_r2_needed
+    const r2 = { student_id: away.student_id, r2_special: 'banned' as const }
+    const before = await needed()
+    await expect(b.saveGrades(away.subject_id, [r2], 'سبب')).rejects.toThrow(/بلا عذر/)
+    await expect(b.setYearExceptions('y-2026', { allow_r2_over_half: false, allow_r2_absent: true })).rejects.toThrow(/العميد/)
+    await login('dean')
+    await expect(b.setYearExceptions('y-2025', { allow_r2_over_half: true, allow_r2_absent: true })).rejects.toThrow(/2026-2027/)
+    await b.setYearExceptions('y-2026', { allow_r2_over_half: false, allow_r2_absent: true })
+    expect(await needed()).toBe(before + 1)
+    await expect(b.saveGrades(away.subject_id, [{ student_id: away.student_id, r2_special: 'postponed' }], 'سبب')).rejects.toThrow(/لا يجوز تأجيل/)
+    await expect(b.saveGrades(away.subject_id, [r2], 'سبب')).resolves.toBeTruthy()
+    expect((await b.listAudit({ action_prefix: 'settings.year' }))[0].details).toMatchObject({ old: { allow_r2_absent: false }, new: { allow_r2_absent: true } })
   })
 })
 

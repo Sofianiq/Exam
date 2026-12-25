@@ -14,7 +14,8 @@ import {
   type Printed,
   type PrintedGroup,
 } from '../app/official'
-import type { Settings } from '../lib/types'
+import { round1RuleText } from '../lib/labels'
+import type { Round1Rules, Settings } from '../lib/types'
 import { cx } from './ui'
 
 /** ما يُطبع: خلاصة الأعداد، ثم القوائم الثلاث (كل منها كتاب مستقل بترقيم صفحاته) */
@@ -25,6 +26,8 @@ export const SECTION_NAME: Record<OfficialSection, string> = { summary: 'خلا�
 export interface OfficialMeta {
   settings: Pick<Settings, 'university_name' | 'college_name' | 'committee_head_name' | 'dean_name'>
   year: string
+  /** أحكام الدور الأول للسنة (تُذكر في المنهجية بنصها) */
+  rules?: Round1Rules | null
   /** المستبعدون وأسبابهم (يُذكرون في منهجية الخلاصة) */
   excluded: { postponed: number; withdrawn: number }
 }
@@ -244,7 +247,7 @@ function SummaryTable({ groups, from, to, meta }: { groups: OfficialGroup[]; fro
           <p>المصدر: سجلات الدرجات المعتمدة في نظام اللجنة الامتحانية.</p>
           <p>
             <b>طريقة الاحتساب:</b> تُعدّ المادة مجتازة إذا كانت درجتها النهائية 50 فأكثر، ويُشترط في المادة الوزارية أيضاً ألا تقل درجة الامتحان التقويمي عن 30 من 60. وتُحتسب النتيجة السنوية من مواد الفصلين الأول والثاني معاً
-            بعد الدور الثاني: من اجتاز جميع المواد «ناجح»، ومن لم يجتز مادة أو مادتين «ناجح بالتحميل» (في المراحل الثلاث الأولى فقط)، ومن لم يجتز ثلاث مواد فأكثر «راسب». ونسبة النجاح = (ناجح + ناجح بالتحميل) ÷ عدد الطلبة × 100.
+            بعد الدور الثاني: من اجتاز جميع المواد «ناجح»، ومن لم يجتز مادة أو مادتين «ناجح بالتحميل» (في المراحل الثلاث الأولى فقط)، ومن لم يجتز ثلاث مواد فأكثر «راسب». {round1RuleText(meta.rules)} ونسبة النجاح = (ناجح + ناجح بالتحميل) ÷ عدد الطلبة × 100.
           </p>
           <p>
             <b>المستبعدون من الإحصاء:</b>{' '}

@@ -3,7 +3,7 @@
 // هذه الوحدة تعيد احتساب حالة كل طالب من الدرجات الخام بشيفرة مستقلة تماماً، ثم تقارنها بما ظهر في الصفحات المطبوعة.
 // تكرار منطق القواعد هنا مقصود ومطلوب (القسم 7 البند 1): لا تستورد هذه الوحدة شيئاً من lib/calc.ts ولا من بناء القوائم،
 // ولا يستعملها أي تقرير لاحتساب نتيجة؛ وظيفتها اكتشاف الاختلاف فقط. الحساب بالأعداد الصحيحة (أجزاء المئة).
-import type { Department, Grade, Settings, Student, Subject } from '../lib/types'
+import type { AcademicYear, Department, Grade, Settings, Student, Subject } from '../lib/types'
 import type { ListKind, Printed, PrintedGroup, PrintedStudent } from './official'
 
 // القواعد كما هي في CLAUDE.md (القسمان 2 و3)، لا كما في إعدادات النظام: اختلاف الإعدادات عنها يجب أن يُكتشف
@@ -11,6 +11,8 @@ const PASS = 50_00
 const MINISTERIAL_EXAM = 30_00
 const MAX_CARRY = 2
 const LAST_CARRY_STAGE = 3
+/** أول سنة تسري عليها المادة 8 من تعليمات 11 لسنة 2026 (القسم 3-ب) */
+const ARTICLE_8_FROM = 2026
 
 export interface VerifyInput {
   subjects: Subject[]
@@ -19,6 +21,8 @@ export interface VerifyInput {
   grades: Grade[]
   settings: Settings
   departments: Department[]
+  /** السنوات واستثناءاتها الوزارية: منها يُعرف هل تسري المادة 8 على الصف */
+  years: AcademicYear[]
 }
 
 export interface VerifyNote {
@@ -61,6 +65,12 @@ interface Outcome {
   exam: number | null
   /** رسب في الدور الأول فدخل الدور الثاني */
   second: boolean
+  /** نتيجة الدور الأول وحده: اجتاز، لم يجتز، غائب بلا عذر، مؤجل بعذر، أو درجة مثبتة بقرار */
+  first: 'ok' | 'failed' | 'absent' | 'excused' | 'fixed' | null
+  firstTotal: number | null
+  firstExam: number | null
+  /** لا درجة له في المادة إطلاقاً (للدور الأول) */
+  firstBlank: boolean
   /** نجح بدرجة مثبتة يدوياً رغم أن الامتحان التقويمي أقل من الحد */
   fixedBelowExam: boolean
   /** لا درجة ولا حضور: كل ما سُجل فارغ أو صفر */
@@ -70,7 +80,7 @@ interface Outcome {
 const WORDS = { absent: 'غائب', banned: 'محروم', postponed: 'مؤجل' } as const
 
 function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings): Outcome {
-  const out: Outcome = { state: 'open', total: null, word: '', exam: null, second: false, fixedBelowExam: false, blank: false }
+  const out: Outcome = { state: 'open', total: null, word: '', exam: null, second: false, first: null, firstTotal: null, firstExam: null, firstBlank: false, fixedBelowExam: false, blank: false }
   if (sub.status !== 'approved') return { ...out, why: 'unapproved' }
   if (!g) return { ...out, why: 'missing' }
   const second = sub.r2_status === 'approved'
@@ -95,6 +105,9 @@ function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings): Outc
   const raw1 = g.special || cw == null || exam1 == null ? null : whole(cw + exam1 + (cents(g.decision) ?? 0))
   const failed1 = g.special ? true : raw1 == null ? null : !enough(raw1, exam1!)
   const entered = (failed1 === true && second) || false
+  out.first = g.final_override != null ? 'fixed' : g.special === 'absent' ? 'absent' : g.special === 'postponed' ? 'excused' : failed1 == null ? null : failed1 ? 'failed' : 'ok'
+  out.firstTotal = raw1
+  out.firstExam = exam1
   const r2sat = second && (g.r2_final_practical != null || g.r2_final_theory != null)
   const exam2 = r2sat
     ? add([
@@ -104,6 +117,7 @@ function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings): Outc
     : null
   const marks = [g.cw_theory, g.cw_practical, g.final_practical, g.final_theory, g.decision, ...(second ? [g.r2_final_practical, g.r2_final_theory, g.r2_decision] : [])]
   const blankMarks = marks.every((v) => !v)
+  out.firstBlank = blankMarks && (g.special === 'absent' || (!g.special && raw1 === 0))
 
   if (g.final_override != null) {
     const total = whole(cents(g.final_override)!)
@@ -150,7 +164,7 @@ interface Expected {
 const TERMS = { 1: 'الأول', 2: 'الثاني' } as const
 const LIST_WORD: Record<ListKind, string> = { pass: 'الناجحين', carry: 'المحملين', fail: 'الراسبين' }
 /** ترتيب عرض الموانع: ما يحل غيره أولاً (الإعدادات، ثم المواد، ثم الدرجات، ثم بيانات الطلبة) */
-const ORDER = ['settings', 'none', 'term', 'unapproved', 'missing', 'fixed', 'round2', 'postponed', 'stage4', 'nameless', 'gender']
+const ORDER = ['settings', 'none', 'term', 'unapproved', 'missing', 'fixed', 'round2', 'postponed', 'nameless', 'gender']
 const rank = (key: string) => ORDER.indexOf(key.split('|')[0])
 const alphabetical = (s: string) =>
   clean(s.normalize('NFC'))
@@ -159,7 +173,7 @@ const alphabetical = (s: string) =>
     .replace(/ة/g, 'ه')
     .replace(/ى/g, 'ي')
 
-export function verifyOfficial({ subjects, students, grades, settings, departments }: VerifyInput, printed: Printed): VerifyReport {
+export function verifyOfficial({ subjects, students, grades, settings, departments, years }: VerifyInput, printed: Printed): VerifyReport {
   const differences: string[] = []
   const blockers = new Map<string, { title: string; items: string[]; link?: string }>()
   const confirm: VerifyNote[] = []
@@ -169,6 +183,7 @@ export function verifyOfficial({ subjects, students, grades, settings, departmen
     blockers.set(key, b)
   }
   const deptName = new Map(departments.map((d) => [d.id, d.name]))
+  const yearOf = new Map(years.map((y) => [y.id, y]))
   const where = (x: { department_id: string; stage: number; shift: string }) =>
     `${deptName.get(x.department_id) ?? ''} — المرحلة ${['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة'][x.stage - 1] ?? x.stage} — ${x.shift === 'morning' ? 'صباحي' : 'مسائي'}`
   const classLink = (x: { department_id: string; stage: number; shift: string }, tab: string) => `/class/${x.department_id}/${x.stage}/${x.shift}?tab=${tab}`
@@ -202,6 +217,41 @@ export function verifyOfficial({ subjects, students, grades, settings, departmen
       continue
     }
     const all = subs.map((sub) => ({ sub, r: outcomeOf(sub, gradeOf.get(`${sub.id}/${st.id}`), settings) }))
+    // المادة 8 (القسم 3-ب): الغائب بلا عذر عن الدور الأول، ومن لم يجتز أكثر من نصف المواد، راسبان ولا دور ثانياً لهما
+    const year = yearOf.get(st.year_id)
+    if (year && Number(year.label.slice(0, 4)) >= ARTICLE_8_FROM && all.every((x) => x.r.first)) {
+      const away = all.filter((x) => x.r.first === 'absent')
+      const lost = all.filter((x) => x.r.first === 'failed' || x.r.first === 'absent')
+      const barredByAbsence = away.length > 0 && !year.allow_r2_absent
+      if (barredByAbsence || (2 * lost.length > all.length + (all.length % 2) && !year.allow_r2_over_half)) {
+        const down = all.filter((x) => x.r.first === 'failed' || x.r.first === 'absent' || x.r.first === 'excused')
+        const terms = ([1, 2] as const).flatMap((t) => {
+          const inTerm = all.filter((x) => x.sub.term === t)
+          return inTerm.length > 1 && inTerm.every((x) => x.r.firstBlank) ? [{ term: TERMS[t], n: inTerm.length }] : []
+        })
+        if (terms.length) absent.push(`${name} (${terms.length === 2 ? 'الفصلان' : `الفصل ${terms[0].term}`} — ${where(st)})`)
+        expected.set(st.id, {
+          st,
+          list: 'fail',
+          label: '',
+          round: '',
+          lines: down.map(({ sub, r }) => ({
+            term: TERMS[sub.term],
+            subject: clean(sub.name),
+            grade: r.first === 'absent' ? WORDS.absent : r.first === 'excused' ? WORDS.postponed : r.firstTotal == null ? WORDS.banned : asText(r.firstTotal),
+            reason:
+              r.first === 'absent' && barredByAbsence
+                ? 'غياب بلا عذر عن الدور الأول'
+                : r.first === 'failed' && sub.ministerial && r.firstExam != null && r.firstTotal != null && r.firstExam < MINISTERIAL_EXAM
+                  ? `الامتحان التقويمي ${asText(r.firstExam)} أقل من ${MINISTERIAL_EXAM / 100}`
+                  : '',
+          })),
+          absentTerms: terms,
+          count: down.length,
+        })
+        continue
+      }
+    }
     let open = false
     for (const { sub, r } of all) {
       const label = clean(sub.name)
@@ -215,17 +265,13 @@ export function verifyOfficial({ subjects, students, grades, settings, departmen
       open = true
       if (r.why === 'unapproved') block(`unapproved|${k}`, `قوائم غير معتمدة — ${where(st)}`, label, classLink(st, 'subjects'))
       else if (r.why === 'missing') block(`missing|${sub.id}`, `درجات غير مُدخلة — ${label} — ${where(st)}`, name, `/subjects/${sub.id}`)
-      else if (r.why === 'postponed') block(`postponed|${sub.id}`, `مؤجل في الدور الثاني أيضاً: حالة لم تُحسم — ${label} — ${where(st)}`, name, `/subjects/${sub.id}`)
+      else if (r.why === 'postponed') block(`postponed|${sub.id}`, `مؤجل في الدور الثاني، ولا يجوز تأجيله (سجّله غائباً أو أدخل درجته) — ${label} — ${where(st)}`, name, `/subjects/${sub.id}`)
       else block(`round2|${sub.id}`, `بانتظار نتيجة الدور الثاني — ${label} — ${where(st)}`, name, `/subjects/${sub.id}`)
     }
     if (open) continue
 
     const failed = all.filter((x) => x.r.state === 'fail')
-    if (st.stage > LAST_CARRY_STAGE && failed.length) {
-      block('stage4', 'طلبة المرحلة الرابعة غير المجتازين: لا تحميل فيها وحالتهم قرار معلّق', `${name} (${failed.map((x) => clean(x.sub.name)).join('، ')}) — ${where(st)}`)
-      continue
-    }
-    const list: ListKind = failed.length === 0 ? 'pass' : failed.length <= MAX_CARRY ? 'carry' : 'fail'
+    const list: ListKind = failed.length === 0 ? 'pass' : failed.length <= MAX_CARRY && st.stage <= LAST_CARRY_STAGE ? 'carry' : 'fail'
     const absentTerms = ([1, 2] as const).flatMap((t) => {
       const inTerm = all.filter((x) => x.sub.term === t)
       return inTerm.length > 1 && inTerm.every((x) => x.r.blank) ? [{ term: TERMS[t], n: inTerm.length }] : []

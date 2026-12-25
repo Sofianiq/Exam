@@ -22,7 +22,7 @@ import {
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useParams, useSearchParams } from 'react-router-dom'
 import { registerSaver } from '../app/pendingSaves'
-import { classKeyOf, patchSavedGrades, useGrades, useInvalidate, useStudents } from '../app/queries'
+import { classKeyOf, patchSavedGrades, useGrades, useInvalidate, useStudents, useSubjects } from '../app/queries'
 import { effectiveRow } from '../app/results'
 import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
@@ -42,8 +42,9 @@ import { bandCounts, finalStats, sheetStats } from '../lib/calc'
 import { markText } from '../lib/carried'
 import { courseworkComplete, courseworkStats } from '../lib/coursework'
 import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, yearLabel } from '../lib/format'
-import { CW_STATUS_LABEL, SHIFT_LABEL, SPECIAL_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
+import { BAR_LABEL, CW_STATUS_LABEL, SHIFT_LABEL, SPECIAL_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { normalizeArabic } from '../lib/parse'
+import { barredFromRound2 } from '../lib/round1'
 import { canViewAll, courseworkActions, courseworkEditBlock, gradeEditBlock, gradeEditBlockR2, gradesHiddenFor, isTeacherOnly, workflowActions } from '../lib/perm'
 import type { GradeRowInput, Round, SpecialCode, Subject, SubjectStatus } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
@@ -161,11 +162,19 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
   // السعي: يُحسب من قيمه وحدها (ما يراه التدريسي)
   const cwStats = subject ? courseworkStats(subject, active.map((st) => editor.parsed[st.id]?.values)) : null
   const cwIncomplete = cwStats ? cwStats.count - cwStats.complete : 0
-  // الدور الثاني: الطلبة غير الناجحين في الدور الأول فقط
-  const r2Students = useMemo(
-    () => students.filter((st) => st.status === 'active' && editor.parsed[st.id]?.result.complete && editor.parsed[st.id]?.result.needsR2),
-    [students, editor.parsed],
+  // المادة 8 من تعليمات 11 لسنة 2026: من لا يحق لهم الدور الثاني يُعرفون من مواد الصف كلها لا من هذه المادة وحدها
+  const checkBar = !teacherView && !!subject && !!s.settings.round1_rules?.[subject.year_id] && (round === 2 || subject.status === 'approved')
+  const classSubjectsQ = useSubjects(subject ? classKeyOf(subject) : { year_id: '' }, checkBar)
+  const classGradesQ = useGrades(checkBar ? (classSubjectsQ.data ?? []).map((x) => x.id) : [])
+  const barLoading = checkBar && (!classSubjectsQ.data || !classGradesQ.data)
+  const barred = useMemo(
+    () => (checkBar && classSubjectsQ.data && classGradesQ.data ? barredFromRound2(classSubjectsQ.data, students, classGradesQ.data, s.settings) : new Map<string, never>()),
+    [checkBar, classSubjectsQ.data, classGradesQ.data, students, s.settings],
   )
+  const failedR1 = useMemo(() => students.filter((st) => st.status === 'active' && editor.parsed[st.id]?.result.complete && editor.parsed[st.id]?.result.needsR2), [students, editor.parsed])
+  // الدور الثاني: الطلبة غير الناجحين في الدور الأول فقط، عدا من لا يحق لهم
+  const r2Students = useMemo(() => failedR1.filter((st) => !barred.has(st.id)), [failedR1, barred])
+  const r2Barred = failedR1.filter((st) => barred.has(st.id))
   const r2Shown = useMemo(() => {
     const t = normalizeArabic(search)
     return r2Students.filter((st) => !t || normalizeArabic(st.full_name).includes(t))
@@ -718,7 +727,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
             <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted">
               <Info className="size-4 shrink-0 text-faint" />
               <span>الصق من Excel: عمود الدرجات بترتيب القائمة، أو الاسم مع الدرجة فتُطابَق بالأسماء</span>
-              <span>«غ» غائب، «ح» محروم، «م» مؤجل</span>
+              <span>«غ» غائب بلا عذر، «ح» محروم، «م» مؤجل بعذر</span>
               <span className="flex items-center gap-1">
                 الأسهم و<Kbd>Enter</Kbd> للتنقل
               </span>
@@ -734,9 +743,11 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
             يجب على مقرر القسم إضافة أسماء الطلبة أولاً من صفحة «قائمة الطلبة».
           </Callout>
         ) : round === 2 ? (
-          r2Students.length === 0 ? (
+          barLoading ? (
+            <LoadingBlock label="جارٍ التحقق ممن يحق لهم الدور الثاني…" />
+          ) : r2Students.length === 0 ? (
             <Callout tone="success" icon={<CheckCircle2 className="size-4" />} title="لا يوجد طلبة للدور الثاني">
-              جميع الطلبة ناجحون في الدور الأول لهذه المادة.
+              {r2Barred.length ? 'كل من لم يجتز هذه المادة راسب في الدور الأول.' : 'جميع الطلبة ناجحون في الدور الأول لهذه المادة.'}
             </Callout>
           ) : (
             <div className="card relative max-h-[calc(100dvh-14rem)] min-h-60 overflow-auto scrollbar-thin">
@@ -750,6 +761,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
                 onChange={editor.update}
                 roster={r2Students}
                 onPaste={onPaste}
+                noPostpone={!!s.settings.round1_rules?.[subject.year_id]}
               />
             </div>
           )
@@ -771,6 +783,22 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
               onPaste={onPaste}
             />
           </div>
+        )}
+
+        {round === 2 && !barLoading && r2Barred.length > 0 && (
+          <p className="mt-3 text-meta text-muted" data-r2-barred>
+            لا يحق لهم الدور الثاني (المادة 8 من تعليمات 11 لسنة 2026):{' '}
+            {r2Barred.map((st, i) => (
+              <Fragment key={st.id}>
+                {i > 0 && '، '}
+                <Link to={`/student/${st.id}`} className="font-medium text-ink hover:text-primary-text hover:underline">
+                  {st.full_name}
+                </Link>{' '}
+                ({BAR_LABEL[barred.get(st.id)!]})
+              </Fragment>
+            ))}
+            . الغائب بعذر مشروع يُسجَّل «مؤجلاً» في الدور الأول فيعود إلى القائمة.
+          </p>
         )}
 
         {/* السجل كما اعتُمد في سنته؛ وما حُدّث بعده بامتحان تحميل يُذكر تحته */}

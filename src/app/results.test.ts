@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { formatCode, slipDensity, slipModel } from '../components/ResultSlip'
 import type { Grade, Settings, Student, Subject, VerifiedResult, VerifiedSubject } from '../lib/types'
-import { buildStudentReport, buildVerifiedReport, officialGrade, rowFromVerified } from './results'
+import { buildClassResults, buildStudentReport, buildVerifiedReport, officialGrade, rowFromVerified } from './results'
 
 const settings: Settings = {
   university_name: 'جامعة السراج الأهلية',
@@ -190,6 +190,53 @@ describe('result slip (labels only)', () => {
 
   it('formats the verification code in groups of four', () => {
     expect(formatCode('8843DAD56288CB68')).toBe('8843-DAD5-6288-CB68')
+  })
+})
+
+describe('T45: نتيجة الفصل الواحد للراسب في الدور الأول (CLAUDE.md القسمان 3-ب و4)', () => {
+  // الفصل الأول: 3 مواد غير مجتازة من 3؛ الثاني: مادة غير مجتازة من 2؛ والثالث صف آخر اجتاز فصله الثاني كله
+  const subs = [subject('a', 'مادة أ', 1, 3), subject('b', 'مادة ب', 1, 3), subject('c', 'مادة ج', 1, 3), subject('d', 'مادة د', 2, 3), subject('e', 'مادة هـ', 2, 3)]
+  const low = (id: string, extra: Partial<Grade> = {}) => grade(id, 10, 20, extra)
+  const pass = (id: string) => grade(id, 25, 45)
+  const st = { ...student, id: 'st', full_name: 'علي حسن', year_id: 'y', department_id: 'd', stage: 2, shift: 'morning', seq: 1 } as Student
+  const now = { ...settings, round1_rules: { y: { half: true, absence: true } } }
+  const both = (grades: Grade[], over: Settings = now) => {
+    const report = buildStudentReport(subs, grades, 'st', over)
+    const sheet = ([1, 2] as const).map((t) => buildClassResults(subs.filter((x) => x.term === t), [st], grades, over, 'term', subs).rows[0].summary)
+    // صفحة الطالب والماستر شيت بالنتيجة نفسها
+    expect(sheet).toEqual(report.sections.map((x) => x.summary))
+    return [...report.sections.map((x) => x.summary), report.annual]
+  }
+
+  it('4 من 5: راسب في الفصلين لا «مكمل»، ولا تُنتظر له مادة', () => {
+    const list = both([low('a'), low('b'), low('c'), low('d'), pass('e')])
+    expect(list.map((x) => [x.status, x.bar, x.pendingR2.length])).toEqual([
+      ['fail', 'half', 0],
+      ['fail', 'half', 0],
+      ['fail', 'half', 0],
+    ])
+    expect(list[1].statusText).toBe('راسب في الدور الأول (لم يجتز أكثر من نصف مواد السنة)')
+    expect(list[1].finalFailed).toEqual(['مادة د'])
+    // قبل 2026-2027 يبقى مكملاً
+    expect(both([low('a'), low('b'), low('c'), low('d'), pass('e')], settings).map((x) => x.status)).toEqual(['carry', 'carry', 'carry'])
+  })
+
+  it('الغياب في فصل: ناجح في الفصل الذي اجتاز كل مواده، وراسب في غيره وفي السنة', () => {
+    const list = both([pass('a'), pass('b'), pass('c'), { ...grade('d', 25, 0), final_theory: null, special: 'absent' }, pass('e')])
+    expect(list.map((x) => x.status)).toEqual(['pass', 'fail', 'fail'])
+    expect(list[1].statusText).toBe('راسب (غائب بلا عذر عن الدور الأول: مادة د)')
+    // له مادة غير مجتازة في الفصل الآخر أيضاً: لا دور ثانياً لها
+    const other = both([low('a'), pass('b'), pass('c'), { ...grade('d', 25, 0), final_theory: null, special: 'absent' }, pass('e')])
+    expect(other[0]).toMatchObject({ status: 'fail', statusText: 'راسب في الدور الأول (غياب بلا عذر)', finalFailed: ['مادة أ'] })
+  })
+
+  it('قبل اكتمال مواد السنة لا يُحكم بالنصف في نتيجة الفصل', () => {
+    expect(both([low('a'), low('b'), low('c'), low('d')]).map((x) => x.status)).toEqual(['carry', 'incomplete', 'incomplete'])
+  })
+
+  it('النتيجة المطبوعة للطالب تذكر المواد بعنوان «راسب في»', () => {
+    const m = slipModel(student, buildStudentReport(subs, [low('a'), low('b'), low('c'), low('d'), pass('e')], 'st', now, true), 2)
+    expect(m).toMatchObject({ status: 'fail', failed: ['مادة د'], overallLabel: null })
   })
 })
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Grade, Settings, Student, Subject, SubjectProgress } from '../lib/types'
+import { barredFromRound2 } from '../lib/round1'
 import { round2Roster, round2Rows, round2State, round2Summary, visibleForRound2 } from './round2'
 
 const subject = (id: string, extra: Partial<Subject> = {}): Subject =>
@@ -53,5 +54,24 @@ describe('round 2 follow-up', () => {
     const grades = [g('a', 30, 40), g('b', 10, 20), g('c', 20, null, 'absent'), g('d', 5, 5), g('e', 15, null), g('f', 5, 5)]
     // a ناجح، b راسب، c غائب، d منسحب، e درجاته ناقصة، f من مرحلة أخرى
     expect(round2Roster(sub, students, grades, settings).map((x) => x.id)).toEqual(['b', 'c'])
+  })
+
+  it('المادة 8 من تعليمات 11 لسنة 2026: من لا يحق لهم الدور الثاني خارج القائمة', () => {
+    const settings = { pass_mark: 50, grade_scale: [{ min: 50, label: 'مقبول' }, { min: 0, label: 'ضعيف' }] } as unknown as Settings
+    const now = { ...settings, round1_rules: { y: { half: true, absence: true } } }
+    const parts = { coursework_max: 40, cw_practical_max: 0, practical_max: 0, final_max: 60, final_min: null }
+    const subs = [subject('s1', parts), subject('s2', parts), subject('s3', { ...parts, term: 2 }), subject('s4', { ...parts, term: 2 })]
+    const st = (id: string, seq: number): Student => ({ id, seq, full_name: `طالب ${id}`, status: 'active', year_id: 'y', department_id: 'd1', stage: 1, shift: 'morning' }) as Student
+    const g = (subject_id: string, student_id: string, fin: number | null, special: Grade['special'] = null): Grade => ({ subject_id, student_id, cw_theory: 20, final_theory: fin, special }) as Grade
+    const of = (id: string, ...f: (number | null)[]) => subs.map((x, i) => g(x.id, id, f[i], f[i] == null ? 'absent' : null))
+    // a نصف المواد، b أكثر من النصف، c غائب في مادة واحدة وغير مجتاز لأخرى، d محروم
+    const grades = [...of('a', 5, 40, 5, 40), ...of('b', 5, 5, 5, 40), ...of('c', 5, 40, 40, null), g('s1', 'd', null, 'banned'), ...of('d', 0, 40, 40, 40).slice(1)]
+    const students = [st('a', 1), st('b', 2), st('c', 3), st('d', 4)]
+    const barred = barredFromRound2(subs, students, grades, now)
+    expect([...barred]).toEqual([['b', 'half'], ['c', 'absence']])
+    expect(round2Roster(subs[0], students, grades, now, barred).map((x) => x.id)).toEqual(['a', 'd'])
+    // السنوات السابقة بلا أثر، والقائمة غير المعتمدة لا يُحكم منها
+    expect(barredFromRound2(subs, students, grades, settings).size).toBe(0)
+    expect([...barredFromRound2(subs.map((x) => (x.id === 's4' ? { ...x, status: 'submitted' as const } : x)), students, grades, now)]).toEqual([['b', 'half']])
   })
 })

@@ -136,6 +136,27 @@ describe('data health check', () => {
     expect(one([subject('a', { final_max: 60 })], [{ cw_theory: 10, final_theory: 20, r2_final_theory: 65 }]).issues.find((i) => i.kind === 'out_of_range')).toMatchObject({ level: 'error' })
   })
 
+  it('تعليمات 11 لسنة 2026: لا يُنتظر دور ثانٍ لراسب في الدور الأول، ودرجته المحفوظة فيه خطأ', () => {
+    const rules = { round1_rules: { y: { half: true, absence: true } } }
+    const subs = [subject('a', { r2_status: 'approved' }), subject('b', { term: 2 })]
+    const v = [{ cw_theory: 10, final_theory: 20 }, { cw_theory: 20, special: 'absent' as const }]
+    expect(kindsOf(one(subs, v))).toContain('missing_r2')
+    expect(kindsOf(one(subs, v, rules))).not.toContain('missing_r2')
+    expect(kindsOf(one(subs, [{ ...v[0], r2_final_theory: 50 }, v[1]]))).not.toContain('r2_barred')
+    expect(one(subs, [{ ...v[0], r2_final_theory: 50 }, v[1]], rules).issues.find((i) => i.kind === 'r2_barred')).toMatchObject({ level: 'error', names: ['علي حسن'] })
+    // المادة 9: لا يجوز تأجيل الدور الثاني
+    const late = [{ cw_theory: 10, final_theory: 20, r2_special: 'postponed' as const }, { cw_theory: 30, final_theory: 40 }]
+    expect(kindsOf(one(subs, late))).not.toContain('r2_postponed')
+    expect(kindsOf(one(subs, late, rules))).toContain('r2_postponed')
+  })
+
+  it('تعليمات 11 لسنة 2026: السعي بين 30 و50، ولا امتحان من 100', () => {
+    const rules = { round1_rules: { y: { half: true, absence: true } } }
+    const level = (cw: number, over: Partial<Settings> = rules) => one([subject('a', { coursework_max: cw, final_max: 100 - cw })], [{ cw_theory: cw || null, final_theory: 100 - cw }], over).issues.find((i) => i.kind === 'cw_range')?.level
+    expect([0, 20, 30, 40, 50, 60].map((x) => level(x))).toEqual(['error', 'warning', undefined, undefined, undefined, 'warning'])
+    expect(level(0, {})).toBeUndefined()
+  })
+
   it('T15: سجل باسم غير مكتمل، وطالب بلا جنس مسجل', () => {
     const r = one([subject('a')], [{ cw_theory: 30, final_theory: 40 }], {}, { full_name: '56', gender: null })
     expect(kindsOf(r)).toEqual(expect.arrayContaining(['short_name', 'no_gender']))

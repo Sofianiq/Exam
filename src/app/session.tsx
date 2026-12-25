@@ -4,6 +4,7 @@ import { errorText } from '../components/feedback'
 import { Button } from '../components/ui'
 import { backend } from '../data'
 import type { AcademicYear, Department, Profile, Settings } from '../lib/types'
+import { withRound1Rules } from '../lib/calc'
 import { savePending } from './pendingSaves'
 
 export interface Session {
@@ -70,7 +71,7 @@ export function SessionProvider({
   })
 
   const years = yearsQ.data ?? []
-  const settings = settingsQ.data
+  const settings = useMemo(() => settingsQ.data && yearsQ.data && withRound1Rules(settingsQ.data, yearsQ.data), [settingsQ.data, yearsQ.data])
 
   // عند فتح الإدخال أو غلقه تُعاد قراءة الدرجات (قد تُحجب عن التدريسي أو تظهر له)
   const entryKey = settings ? `${settings.entry_open}|${(deptsQ.data ?? []).map((d) => +d.entry_open).join('')}` : ''

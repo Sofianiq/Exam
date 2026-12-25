@@ -19,6 +19,7 @@ export function Round2Grid({
   onChange,
   roster = students,
   onPaste,
+  noPostpone = false,
 }: {
   subject: Subject
   students: Student[]
@@ -29,6 +30,8 @@ export function Round2Grid({
   onChange: (studentId: string, patch: Partial<DraftRow>) => void
   roster?: Student[]
   onPaste?: (plan: PastePlan, undo: PasteUndo) => void
+  /** لا يجوز تأجيل امتحان الدور الثاني (المادة 9 من تعليمات 11 لسنة 2026) */
+  noPostpone?: boolean
 }) {
   const cols = useMemo<R2Col[]>(
     () => componentsOf(subject).filter((c) => c.group === 'final').map((c) => ({ ...c, key2: R2_OF[c.key] as R2Component })),
@@ -126,7 +129,7 @@ export function Round2Grid({
       </thead>
       <tbody>
         {students.map((st, r) => (
-          <R2Row key={st.id} st={st} r={r} n={numberOf.get(st.id)} d={drafts[st.id]} p={parsed[st.id]} cols={cols} readOnly={readOnly} h={h} />
+          <R2Row key={st.id} st={st} r={r} n={numberOf.get(st.id)} d={drafts[st.id]} p={parsed[st.id]} cols={cols} readOnly={readOnly} noPostpone={noPostpone} h={h} />
         ))}
       </tbody>
     </table>
@@ -149,6 +152,7 @@ const R2Row = memo(function R2Row({
   p,
   cols,
   readOnly,
+  noPostpone,
   h,
 }: {
   st: Student
@@ -158,6 +162,7 @@ const R2Row = memo(function R2Row({
   p: ParsedRow | undefined
   cols: R2Col[]
   readOnly: boolean
+  noPostpone: boolean
   h: R2Handlers
 }) {
   const res = p?.result
@@ -218,11 +223,13 @@ const R2Row = memo(function R2Row({
           onChange={(e) => h.change(st.id, { r2_special: e.target.value as SpecialCode | '' })}
         >
           <option value="">—</option>
-          {Object.entries(SPECIAL_LABEL).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
+          {Object.entries(SPECIAL_LABEL)
+            .filter(([k]) => k !== 'postponed' || !noPostpone || d?.r2_special === 'postponed')
+            .map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
         </select>
       </td>
     </tr>

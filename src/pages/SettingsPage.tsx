@@ -9,9 +9,10 @@ import { Button, Callout, Card, CardHeader, Checkbox, Field, IconButton, Input, 
 import { RestoreDialog } from '../components/RestoreDialog'
 import { backend, isDemo } from '../data'
 import type { DemoBackend } from '../data/demoBackend'
+import { REGULATION_FROM } from '../lib/calc'
 import { fmtDateTime, yearLabel } from '../lib/format'
 import { canEditSettings } from '../lib/perm'
-import type { Department, GradeBand, Settings } from '../lib/types'
+import type { AcademicYear, Department, GradeBand, Settings } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
 
 export function SettingsPage() {
@@ -236,18 +237,21 @@ function YearsCard() {
       <CardHeader title="السنوات الدراسية" icon={<CalendarRange className="size-4" />} subtitle="السنة الحالية هي التي تظهر افتراضياً لكل المستخدمين" />
       <ul className="divide-y divide-line">
         {s.years.map((y) => (
-          <li key={y.id} className="flex items-center gap-3 px-5 py-2.5">
-            <span className="flex-1 font-semibold tabular-nums">{yearLabel(y.label)}</span>
-            {s.settings.current_year_id === y.id ? (
-              <StatusMark tone="success" shape="dot">السنة الحالية</StatusMark>
-            ) : (
-              <Button size="sm" variant="ghost" onClick={() => void setCurrent(y.id)}>
-                تعيين كحالية
-              </Button>
-            )}
-            <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(y.id, y.label)}>
-              <Trash2 className="size-4" />
-            </IconButton>
+          <li key={y.id} className="px-5 py-2.5">
+            <div className="flex items-center gap-3">
+              <span className="flex-1 font-semibold tabular-nums">{yearLabel(y.label)}</span>
+              {s.settings.current_year_id === y.id ? (
+                <StatusMark tone="success" shape="dot">السنة الحالية</StatusMark>
+              ) : (
+                <Button size="sm" variant="ghost" onClick={() => void setCurrent(y.id)}>
+                  تعيين كحالية
+                </Button>
+              )}
+              <IconButton label="حذف" className="hover:bg-danger-soft! hover:text-danger!" onClick={() => void remove(y.id, y.label)}>
+                <Trash2 className="size-4" />
+              </IconButton>
+            </div>
+            {y.label >= REGULATION_FROM && <YearRules year={y} onSaved={refresh} />}
           </li>
         ))}
       </ul>
@@ -258,6 +262,54 @@ function YearsCard() {
         </Button>
       </div>
     </Card>
+  )
+}
+
+/**
+ * أحكام الدور الأول لسنة (المادة 8 من تعليمات 11 لسنة 2026): سارية ما لم يُفعَّل استثناء وزاري لتلك السنة.
+ */
+function YearRules({ year, onSaved }: { year: AcademicYear; onSaved: () => Promise<unknown> }) {
+  const toast = useToast()
+  const confirm = useConfirm()
+  const [busy, setBusy] = useState(false)
+  const now = { allow_r2_over_half: !!year.allow_r2_over_half, allow_r2_absent: !!year.allow_r2_absent }
+  const change = async (patch: Partial<typeof now>, on: boolean, whom: string) => {
+    const ok = await confirm({
+      title: on ? 'تفعيل استثناء وزاري' : 'إلغاء الاستثناء الوزاري',
+      message: (
+        <>
+          {on ? `يُسمح لـ${whom} بأداء الدور الثاني في ` : `يُعدّ ${whom} راسباً في الدور الأول في `}
+          <bdi>{year.label}</bdi>. يتغير احتساب نتائج هذه السنة في كل الصفحات فوراً.
+        </>
+      ),
+      confirmText: on ? 'تفعيل' : 'إلغاء الاستثناء',
+      cancelText: 'تراجع',
+    })
+    if (!ok) return
+    setBusy(true)
+    try {
+      await backend.setYearExceptions(year.id, { ...now, ...patch })
+      toast.success(on ? 'فُعّل الاستثناء' : 'أُلغي الاستثناء')
+      await onSaved()
+    } catch (e) {
+      toast.error(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="mt-1 mb-1.5 space-y-1.5 text-meta text-muted" data-year-rules={year.label}>
+      <p>الراسب في الدور الأول (المادة 8 من تعليمات 11 لسنة 2026) لا يدخل الدور الثاني. فعّل الاستثناء إذا صدر به قرار وزاري لهذه السنة:</p>
+      <div className="flex flex-col gap-1">
+        <Checkbox
+          checked={now.allow_r2_over_half}
+          disabled={busy}
+          onChange={(v) => void change({ allow_r2_over_half: v }, v, 'من لم يجتز أكثر من نصف المواد')}
+          label="يدخل الدور الثاني من لم يجتز أكثر من نصف المواد"
+        />
+        <Checkbox checked={now.allow_r2_absent} disabled={busy} onChange={(v) => void change({ allow_r2_absent: v }, v, 'من غاب بلا عذر')} label="يدخل الدور الثاني من غاب بلا عذر عن الدور الأول" />
+      </div>
+    </div>
   )
 }
 

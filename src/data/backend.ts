@@ -57,7 +57,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 13
+export const SCHEMA_VERSION = 14
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -80,6 +80,8 @@ export interface Backend {
   listYears(): Promise<AcademicYear[]>
   createYear(label: string): Promise<AcademicYear>
   deleteYear(id: string): Promise<void>
+  /** الاستثناء الوزاري لسنة من أحكام المادة 8 (من 2026-2027): للعميد ومدير النظام */
+  setYearExceptions(id: string, e: { allow_r2_over_half: boolean; allow_r2_absent: boolean }): Promise<void>
 
   listProfiles(): Promise<Profile[]>
   createAccount(a: AccountInput): Promise<string>

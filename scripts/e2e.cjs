@@ -321,8 +321,11 @@ async function main() {
     await page.keyboard.type('20')
   }
   await page.keyboard.press('Enter')
-  const expected = String(Math.min(100, Math.round(cw + 20 * nIn)))
-  assert((await r2row.locator('td').nth(4 + nIn + (nIn > 1 ? 1 : 0)).innerText()).trim() === expected, `round-2 total = coursework ${cw} + finals → ${expected}`)
+  // الناجح في الدور الثاني تُخصم منه 10 درجات على ألا يقل عن 50، ويُذكر المجموع قبل الخصم تحته
+  const raw = Math.round(cw + 20 * nIn)
+  const expected = String(raw >= 50 ? Math.max(50, raw - 10) : raw)
+  const r2total = (await r2row.locator('td').nth(4 + nIn + (nIn > 1 ? 1 : 0)).innerText()).trim().split(/\s+/)
+  assert(r2total[0] === expected && (expected === String(raw) || r2total.at(-1) === String(raw)), `round-2 total = coursework ${cw} + finals = ${raw}, after the deduction ${expected}`)
   await page.waitForSelector('[data-save-state="saved"]', { timeout: 8000 })
   await shot('09-round2')
   log(`second round: coursework kept (${cw}) + new final exam → ${expected}`)

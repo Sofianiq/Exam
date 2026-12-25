@@ -16,7 +16,6 @@ const STATUS_TEXT: Record<ResultStatus, string> = {
   fail: 'راسب',
   incomplete: 'غير مكتملة',
   none: 'لم تُرصد بعد',
-  undecided: 'بانتظار قرار اللجنة الامتحانية',
 }
 const STATUS_CLASS: Record<ResultStatus, string> = {
   pass: 'bg-[var(--v-navy-soft)] text-[var(--v-navy)] border-[var(--v-navy-line)]',
@@ -26,7 +25,6 @@ const STATUS_CLASS: Record<ResultStatus, string> = {
   fail: 'bg-[var(--v-bad-soft)] text-[var(--v-bad)] border-[var(--v-bad-line)]',
   incomplete: 'bg-[var(--v-bg)] text-[var(--v-muted)] border-[var(--v-line)]',
   none: 'bg-[var(--v-bg)] text-[var(--v-muted)] border-[var(--v-line)]',
-  undecided: 'bg-[var(--v-warn-soft)] text-[var(--v-warn)] border-[var(--v-warn-line)]',
 }
 
 /** صفحة عامة يفتحها رمز QR المطبوع على النتيجة: تعرض النتيجة المعتمدة من قاعدة البيانات مباشرة */
@@ -183,7 +181,7 @@ const clearedIn = (items: { subject: { name: string }; result: RowResult }[]) =>
 function failedOf(s: { status: ResultStatus; finalFailed: string[]; r1Failed: string[]; pendingR2: string[] }) {
   if (s.status === 'fail') return s.finalFailed.length ? s.finalFailed : s.r1Failed
   if (s.status === 'carry') return s.pendingR2.length ? s.pendingR2 : s.r1Failed
-  if (s.status === 'pass_carry' || s.status === 'undecided') return s.finalFailed
+  if (s.status === 'pass_carry') return s.finalFailed
   return []
 }
 
@@ -202,7 +200,7 @@ function StatusBar({ status, failed, cleared, boxed }: { status: ResultStatus; f
       </span>
       {failed.length > 0 && (
         <span>
-          {status === 'fail' ? 'المواد الراسب فيها' : status === 'pass_carry' ? 'المواد المحملة' : status === 'undecided' ? 'المواد غير المجتازة' : 'المواد المكمل فيها'}: {failed.join('، ')}
+          {status === 'fail' ? 'المواد الراسب فيها' : status === 'pass_carry' ? 'المواد المحملة' : 'المواد المكمل فيها'}: {failed.join('، ')}
         </span>
       )}
       {cleared && (

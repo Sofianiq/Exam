@@ -134,7 +134,7 @@ export const TOTALS_CAPTION = { total: 'الدرجة × الوحدات', average
 /** ترتيب طلبة الماستر شيت: التسلسل المعتمد، أو أبجدياً، أو تنازلياً حسب المعدل */
 export type MsOrder = 'seq' | 'name' | 'avg'
 /** تصفية حسب النتيجة (المنسحب والمؤجل يظهران في «الكل» فقط) */
-export type MsShow = 'all' | 'pass' | 'pass_carry' | 'carry' | 'fail' | 'undecided' | 'incomplete'
+export type MsShow = 'all' | 'pass' | 'pass_carry' | 'carry' | 'fail' | 'incomplete'
 
 export const MS_SHOW_LABEL: Record<MsShow, string> = {
   all: 'الكل',
@@ -142,7 +142,6 @@ export const MS_SHOW_LABEL: Record<MsShow, string> = {
   pass_carry: 'المحمّلون',
   carry: 'المكملون',
   fail: 'الراسبون',
-  undecided: 'بانتظار قرار اللجنة',
   incomplete: 'غير المكتملة',
 }
 

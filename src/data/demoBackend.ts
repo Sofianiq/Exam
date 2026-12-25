@@ -1,5 +1,6 @@
 // تنفيذ تجريبي يعمل بالكامل داخل المتصفح (localStorage) ويطبق نفس قواعد قاعدة البيانات
-import { computeRow, cwTheoryMax, finalMaxOf, round2 } from '../lib/calc'
+import { REGULATION_FROM, computeRow, cwTheoryMax, finalMaxOf, round2, withRound1Rules } from '../lib/calc'
+import { barredFromRound2 } from '../lib/round1'
 import { APPEAL_STATUS_LABEL, SHIFT_LABEL } from '../lib/labels'
 import { arabicPattern, cleanName, normalizeArabic, toLatinDigits } from '../lib/parse'
 import { USERNAME_RE } from '../lib/password'
@@ -148,6 +149,23 @@ export class DemoBackend implements Backend {
       details,
     })
     if (this.db.audit.length > 5000) this.db.audit.splice(0, this.db.audit.length - 5000)
+  }
+
+  /** الإعدادات مع أحكام الدور الأول لكل سنة (المادة 8) */
+  private get rules(): Settings {
+    return withRound1Rules(this.db.settings, this.db.years)
+  }
+
+  /** من لا يحق لهم الدور الثاني في صف */
+  private barredIn(k: ClassKey) {
+    const subjects = this.db.subjects.filter((x) => sameClass(x, k))
+    const ids = new Set(subjects.map((x) => x.id))
+    return barredFromRound2(
+      subjects,
+      this.db.students.filter((x) => sameClass(x, k)),
+      this.db.grades.filter((g) => ids.has(g.subject_id)),
+      this.rules,
+    )
   }
 
   private dept(id: string) {
@@ -327,6 +345,18 @@ export class DemoBackend implements Backend {
     this.db.years.push(y)
     this.persist()
     return clone(y)
+  }
+
+  async setYearExceptions(id: string, e: { allow_r2_over_half: boolean; allow_r2_absent: boolean }): Promise<void> {
+    await wait()
+    const p = this.me()
+    if (p.role !== 'admin' && p.role !== 'dean') fail('الاستثناء الوزاري يفعّله مدير النظام أو العميد فقط')
+    const y = this.db.years.find((x) => x.id === id) ?? fail('السنة الدراسية غير موجودة')
+    if (y.label < REGULATION_FROM) fail(`تسري المادة 8 من السنة الدراسية ${REGULATION_FROM}`)
+    const old = { allow_r2_over_half: !!y.allow_r2_over_half, allow_r2_absent: !!y.allow_r2_absent }
+    Object.assign(y, e)
+    this.audit('settings.year', 'academic_year', id, null, `أحكام الدور الأول — ${y.label}`, { old, new: e })
+    this.persist()
   }
 
   async deleteYear(id: string): Promise<void> {
@@ -712,6 +742,7 @@ export class DemoBackend implements Backend {
     const st = this.db.students.find((x) => x.verify_code === c)
     if (!st) return null
     const dept = this.db.departments.find((d) => d.id === st.department_id)
+    const year = this.db.years.find((y) => y.id === st.year_id)
     const set = this.db.settings
     const subjects = this.db.subjects
       .filter((s) => sameClass(s, st) && !st.result_withheld)
@@ -747,7 +778,8 @@ export class DemoBackend implements Backend {
       withheld: !!st.result_withheld,
       student: { full_name: st.full_name, stage: st.stage, shift: st.shift, status: st.status, seq: st.seq },
       department: dept ? { name: dept.name, head_name: dept.head_name ?? null } : null,
-      year: this.db.years.find((y) => y.id === st.year_id)?.label ?? null,
+      year: year?.label ?? null,
+      year_exceptions: { allow_r2_over_half: !!year?.allow_r2_over_half, allow_r2_absent: !!year?.allow_r2_absent },
       settings: {
         university_name: set.university_name,
         college_name: set.college_name,
@@ -1250,7 +1282,7 @@ export class DemoBackend implements Backend {
     if (!settled || original.finalPassed !== false) fail(`الطالب مجتاز لمادة «${s.name}» أو لم تُعتمد نتيجتها بعد الدور الثاني، فلا امتحان تحميل له فيها`)
     const cls = this.db.subjects.filter((x) => sameClass(x, s))
     const gradeOf = (id: string) => this.db.grades.find((g) => g.subject_id === id && g.student_id === st.id)
-    if (st.status !== 'active' || !carriedAtYearEnd(cls, gradeOf, this.db.settings)) fail(`${st.full_name} ليس «ناجحاً بالتحميل» في نتيجة سنته المعتمدة، فلا امتحان تحميل له`)
+    if (st.status !== 'active' || !carriedAtYearEnd(cls, gradeOf, this.rules)) fail(`${st.full_name} ليس «ناجحاً بالتحميل» في نتيجة سنته المعتمدة، فلا امتحان تحميل له`)
     const old = this.db.carried.find((c) => sameCarried(c, k)) ?? null
     const next = nextCarried(s, old, values, this.db.settings, { approve, name: st.full_name })
     if ('error' in next) return fail(next.error)
@@ -1399,6 +1431,12 @@ export class DemoBackend implements Backend {
         const res = computeRow(s, { ...cur, ...v }, this.db.settings)
         if (v.special == null && res.total == null) fail('درجات الدور الأول للطالب غير مكتملة')
         if (v.special == null && res.total != null && res.passed) fail('الطالب ناجح في الدور الأول ولا يحتاج إلى دور ثانٍ')
+        if (this.rules.round1_rules?.[s.year_id]) {
+          if (v.r2_special === 'postponed') fail('لا يجوز تأجيل امتحان الدور الثاني (المادة 9 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026)')
+          const bar = r2Changed ? this.barredIn(s).get(st!.id) : undefined
+          if (bar === 'absence') fail('الغائب بلا عذر عن الدور الأول راسب ولا يحق له الدور الثاني (المادة 8 من تعليمات 11 لسنة 2026). إن كان غيابه بعذر مشروع فسجّله «مؤجلاً» في الدور الأول')
+          if (bar === 'half') fail('الطالب لم يجتز أكثر من نصف المواد في الدور الأول، فهو راسب ولا يحق له الدور الثاني (المادة 8 من تعليمات 11 لسنة 2026)')
+        }
       }
       return { st: st!, v, cur, changed: cwChanged || snChanged || r1Changed || r2Changed, cwChanged }
     })
@@ -1435,6 +1473,9 @@ export class DemoBackend implements Backend {
       m.set(g.student_id, g)
     }
     const classKey = (k: ClassKey) => `${k.year_id}|${k.department_id}|${k.stage}|${k.shift}`
+    // الراسبون في الدور الأول (المادة 8) لا يُعدّون من طلبة الدور الثاني
+    const barred = new Map<string, ReturnType<typeof barredFromRound2>>()
+    for (const s of subjects) if (!isTeacherOnly(me) && !barred.has(classKey(s))) barred.set(classKey(s), this.barredIn(s))
     const byClass = new Map<string, Student[]>()
     for (const x of this.db.students) {
       if (x.year_id !== yearId || x.status !== 'active') continue
@@ -1451,6 +1492,7 @@ export class DemoBackend implements Backend {
         const gmap = this.gradesHidden(me, s) || isTeacherOnly(me) ? new Map<string, Grade>() : (bySubject.get(s.id) ?? new Map<string, Grade>())
         const rs = cls.map((x) => computeRow(s, gmap.get(x.id), st))
         const totals = rs.map((r) => r.total).filter((t): t is number => t != null)
+        const second = rs.filter((r, i) => r.complete && r.needsR2 && !barred.get(classKey(s))?.has(cls[i].id))
         return {
           subject_id: s.id,
           year_id: s.year_id,
@@ -1466,8 +1508,8 @@ export class DemoBackend implements Backend {
           n_special: rs.filter((r) => r.special != null).length,
           avg_total: totals.length ? round2(totals.reduce((a, b) => a + b, 0) / totals.length) : null,
           r2_status: s.r2_status,
-          n_r2_needed: rs.filter((r) => r.complete && r.needsR2).length,
-          n_r2_done: rs.filter((r) => r.complete && r.needsR2 && r.r2Complete).length,
+          n_r2_needed: second.length,
+          n_r2_done: second.filter((r) => r.r2Complete).length,
           cw_status: s.cw_status,
           n_cw_complete: cls.filter((x) => courseworkComplete(s, gmap.get(x.id))).length,
         }

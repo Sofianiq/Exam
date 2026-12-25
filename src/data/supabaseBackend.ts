@@ -275,7 +275,7 @@ export class SupabaseBackend implements Backend {
   }
 
   async listYears(): Promise<AcademicYear[]> {
-    return must(await this.sb.from('academic_years').select('id,label').order('label')) as AcademicYear[]
+    return must(await this.sb.from('academic_years').select('*').order('label')) as AcademicYear[]
   }
 
   async createYear(label: string): Promise<AcademicYear> {
@@ -284,6 +284,10 @@ export class SupabaseBackend implements Backend {
 
   async deleteYear(id: string): Promise<void> {
     must(await this.sb.from('academic_years').delete().eq('id', id))
+  }
+
+  async setYearExceptions(id: string, e: { allow_r2_over_half: boolean; allow_r2_absent: boolean }): Promise<void> {
+    await this.rpc('set_year_exceptions', { p_year_id: id, p_over_half: e.allow_r2_over_half, p_absent: e.allow_r2_absent })
   }
 
   // ---------- الحسابات ----------

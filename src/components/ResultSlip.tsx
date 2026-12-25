@@ -59,7 +59,6 @@ const STATUS_TEXT: Record<ResultStatus, string> = {
   fail: 'راسب',
   incomplete: 'النتيجة غير مكتملة',
   none: 'لم تُرصد النتيجة بعد',
-  undecided: 'بانتظار قرار اللجنة الامتحانية',
 }
 
 /** حالة من كان محملاً بمواد ثم اجتازها كلها (النتيجة المطبوعة وصفحة التحقق وبوابة الطالب) */
@@ -110,7 +109,7 @@ export function slipModel(student: Pick<Student, 'status'>, report: StudentRepor
       ? summary.finalFailed.length
         ? summary.finalFailed
         : summary.r1Failed
-      : status === 'pass_carry' || status === 'undecided'
+      : status === 'pass_carry'
         ? summary.finalFailed
         : status === 'carry'
           ? summary.pendingR2.length
@@ -128,7 +127,7 @@ export function slipModel(student: Pick<Student, 'status'>, report: StudentRepor
     units: sections.reduce((a, s) => a + s.units, 0),
     status: inactive ? (student.status as 'withdrawn' | 'postponed') : status,
     statusText: inactive ? (student.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : cleared && status === 'pass_r2' ? CLEARED_TEXT : byDecision ? 'ناجح بقرار' : STATUS_TEXT[status],
-    failedTitle: status === 'fail' ? 'المواد الراسب فيها' : status === 'pass_carry' ? 'المواد المحملة' : status === 'undecided' ? 'المواد غير المجتازة (لا تحميل في المرحلة الرابعة)' : 'المواد المكمل فيها',
+    failedTitle: status === 'fail' ? 'المواد الراسب فيها' : status === 'pass_carry' ? 'المواد المحملة' : 'المواد المكمل فيها',
     failed: inactive ? [] : failed,
     round: anyR2 ? 'الأول والثاني' : 'الأول',
     cleared,

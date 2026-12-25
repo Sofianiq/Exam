@@ -19,11 +19,11 @@ import { NotFoundPage } from './NotFoundPage'
 
 type Filter = 'all' | 'pass' | 'carry' | 'fail' | 'incomplete'
 const MATCH: Record<Filter, ResultStatus[]> = {
-  all: ['pass', 'pass_r2', 'pass_carry', 'carry', 'fail', 'incomplete', 'none', 'undecided'],
+  all: ['pass', 'pass_r2', 'pass_carry', 'carry', 'fail', 'incomplete', 'none'],
   pass: ['pass', 'pass_r2', 'pass_carry'],
   carry: ['carry'],
   fail: ['fail'],
-  incomplete: ['incomplete', 'none', 'undecided'],
+  incomplete: ['incomplete', 'none'],
 }
 
 /** صفحة النتائج: نتائج طلبة كل قسم ومرحلة ودراسة، مع طباعة النتيجة الرسمية (نتيجتان في كل صفحة A4 أفقية) */
