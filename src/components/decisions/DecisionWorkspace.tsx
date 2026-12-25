@@ -55,7 +55,6 @@ export function DecisionWorkspace({ decision, book, data, onEdit, onDeleted }: {
   const approver = canApproveDecisions(s.profile)
   const isHead = s.profile.role === 'head'
 
-  const [tab, setTab] = useState<Tab | null>(null)
   const [dept, setDept] = useState('')
   const [stage, setStage] = useState(0)
   const [shift, setShift] = useState<Shift | ''>('')
@@ -70,6 +69,10 @@ export function DecisionWorkspace({ decision, book, data, onEdit, onDeleted }: {
 
   const input = useMemo<BoardInput>(() => ({ ...data, decision, decisions: book.decisions, grants: book.grants }), [data, decision, book])
   const board = useMemo(() => buildDecisionBoard(input, picks), [input, picks])
+  // يُفتح على أول تبويب فيه عمل: ما ينتظر الاعتماد لمن يعتمد، ثم المرشحون لمن يُعدّ القائمة، ثم المعتمدون
+  const [current, setTab] = useState<Tab>(() =>
+    approver && board.proposed.length ? 'proposed' : prepare && board.candidates.length ? 'candidates' : board.proposed.length ? 'proposed' : board.approved.length ? 'approved' : 'candidates',
+  )
 
   const inScope = useCallback((x: { department_id: string; stage: number; shift: string }) => (!dept || x.department_id === dept) && (!stage || x.stage === stage) && (!shift || x.shift === shift), [dept, stage, shift])
   const scoped = useMemo(
@@ -83,9 +86,6 @@ export function DecisionWorkspace({ decision, book, data, onEdit, onDeleted }: {
   )
   const word = normalizeArabic(q)
   const found = <T extends { student: Student }>(rows: T[]) => (word ? rows.filter((r) => normalizeArabic(r.student.full_name).includes(word)) : rows)
-  // أول تبويب فيه عمل: المرشحون لمن يُعدّ القائمة، ثم ما ينتظر المصادقة، ثم المعتمدون
-  const auto: Tab = prepare && board.candidates.length ? 'candidates' : board.proposed.length ? 'proposed' : board.approved.length ? 'approved' : 'candidates'
-  const current = tab ?? auto
   const listTab = current === 'candidates' || current === 'proposed' || current === 'approved' ? current : null
   const shown = listTab ? found(scoped[listTab]).filter((r) => current !== 'candidates' || !benefit || r.benefit === benefit) : []
   const selected = listTab ? shown.filter((r) => chosen[listTab].has(r.student.id)) : []

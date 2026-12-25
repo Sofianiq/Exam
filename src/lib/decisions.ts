@@ -8,7 +8,7 @@ import type { DecisionGrant, Grade, GrantInput, MarkDecision, SpecialCode, Stude
 type Rule = Pick<MarkDecision, 'round' | 'scope'>
 
 /** لماذا لا تُضاف إلى المادة درجات قرار */
-export type NeedBlock = 'scope' | 'unapproved' | 'missing' | 'waiting_r2' | 'fixed' | 'granted' | 'passed' | 'special' | 'round2' | 'exam'
+export type NeedBlock = 'scope' | 'unapproved' | 'missing' | 'waiting_r2' | 'fixed' | 'granted' | 'passed' | 'special' | 'round2' | 'exam' | 'barred'
 
 export interface SubjectNeed {
   /** الدرجة قبل القرار في دوره */
@@ -29,6 +29,10 @@ export function subjectNeed(subject: Subject, grade: Grade | undefined, rule: Ru
   // «خارج المواد المشمولة» تُذكر لمادة تحتاج درجات فعلاً، لا لكل مادة غير مشمولة
   return inScope(subject, rule.scope) || n.block === 'passed' || n.block === 'granted' || n.block === 'unapproved' ? n : { ...n, need: null, block: 'scope' }
 }
+
+/** الراسب في الدور الأول لا دور ثانياً له (القسم 3-ب)، فلا يشمله قرار الدور الثاني */
+export const ifBarred = (n: SubjectNeed, barred: boolean): SubjectNeed =>
+  barred && n.block !== 'passed' && n.block !== 'granted' && n.block !== 'unapproved' ? { ...n, need: null, block: 'barred' } : n
 
 function needInRound(subject: Subject, grade: Grade | undefined, round: MarkDecision['round'], settings: CalcSettings): SubjectNeed {
   const second = round === 2
@@ -78,6 +82,8 @@ export function needText(n: SubjectNeed, subject: Subject, left: number): string
       return SPECIAL_LABEL[n.special!]
     case 'round2':
       return 'أدى فيها الدور الثاني'
+    case 'barred':
+      return 'راسب في الدور الأول ولا دور ثانياً له'
     case 'exam':
       return `الامتحان التقويمي ${fmtNum(n.exam)} أقل من ${fmtNum(subject.final_min)}`
     default:
@@ -129,7 +135,7 @@ export function leftFor(d: MarkDecision, all: MarkDecision[], grants: DecisionGr
   return Math.max(0, left)
 }
 
-/** هل تقبل المادة هذه الدرجات من هذا القرار؟ يعيد سبب الرفض، أو null. grants = درجات القرارات الأخرى المسجلة للطالب */
+/** هل تقبل المادة هذه الدرجات من هذا القرار؟ يعيد سبب الرفض، أو null. grants = درجات القرارات الأخرى المسجلة للطالب، وbarred = راسب في الدور الأول (barredFromRound2) */
 export function grantError(x: {
   decision: MarkDecision
   all: MarkDecision[]
@@ -139,6 +145,7 @@ export function grantError(x: {
   grade: Grade | undefined
   item: Pick<GrantInput, 'marks' | 'before'>
   settings: CalcSettings
+  barred?: boolean
 }): string | null {
   const { decision: d, subject, student, item } = x
   const who = `${student.full_name} — ${subject.name}`
@@ -148,7 +155,7 @@ export function grantError(x: {
   if (d.stages && !d.stages.includes(subject.stage)) return `${who}: المرحلة غير مشمولة بالقرار`
   const other = x.grants.find((g) => g.subject_id === subject.id && g.student_id === student.id && g.round === d.round)
   if (other) return `${who}: لها درجة قرار مسجلة`
-  const n = subjectNeed(subject, x.grade, d, x.settings)
+  const n = ifBarred(subjectNeed(subject, x.grade, d, x.settings), d.round === 2 && !!x.barred)
   const left = leftFor(d, x.all, x.grants, student.id)
   if (n.block || n.need == null) return `${who}: ${needText(n, subject, left)}`
   if (n.before !== item.before) return `${who}: تغيّرت الدرجة من ${fmtNum(item.before)} إلى ${fmtNum(n.before)} بعد إعداد القائمة`

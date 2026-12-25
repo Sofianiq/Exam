@@ -2,8 +2,9 @@
 // قواعد القرار في lib/decisions.ts، والنتيجة من محرك النتائج وحده (buildStudentReport). دوال نقية تُختبر بمعزل عن الواجهة.
 import type { StudentSummary } from '../lib/calc'
 import { stripCarried } from '../lib/carried'
-import { capOf, distribute, grantError, leftFor, needText, subjectNeed, usedOf, withGrants, withoutGrants, type SubjectNeed } from '../lib/decisions'
+import { capOf, distribute, grantError, ifBarred, leftFor, needText, subjectNeed, usedOf, withGrants, withoutGrants, type SubjectNeed } from '../lib/decisions'
 import { fmtNum } from '../lib/format'
+import { barredFromRound2 } from '../lib/round1'
 import type { DecisionGrant, Department, Grade, GrantInput, MarkDecision, Settings, Student, Subject } from '../lib/types'
 import { byName } from './official'
 import { buildStudentReport } from './results'
@@ -81,8 +82,9 @@ const classOf = (x: { department_id: string; stage: number; shift: string }) => 
 const SILENT = new Set(['passed', 'granted', 'unapproved'])
 const lacking = (before: number, need: number): SubjectNeed => ({ before, need, block: null, special: null, exam: null })
 
-/** ما يحتاجه حساب كل طالب: مواده ودرجاته، بلا امتحانات التحميل اللاحقة */
-export function studentData({ subjects, students, grades, decision }: Pick<BoardInput, 'subjects' | 'students' | 'grades' | 'decision'>) {
+/** ما يحتاجه حساب كل طالب: مواده ودرجاته، بلا امتحانات التحميل اللاحقة. barred = لا دور ثانياً له، والقرار للدور الثاني */
+export function studentData({ subjects, students, grades, decision, settings }: Pick<BoardInput, 'subjects' | 'students' | 'grades' | 'decision' | 'settings'>) {
+  const barred = decision.round === 2 ? barredFromRound2(subjects, students, grades, settings) : null
   const byClass = new Map<string, Subject[]>()
   for (const x of [...subjects].sort((a, b) => a.term - b.term || a.sort - b.sort)) if (x.year_id === decision.year_id) byClass.set(classOf(x), [...(byClass.get(classOf(x)) ?? []), x])
   const byStudent = new Map<string, Grade[]>()
@@ -93,7 +95,7 @@ export function studentData({ subjects, students, grades, decision }: Pick<Board
   }
   return students
     .filter((st) => st.year_id === decision.year_id && st.status === 'active' && (!decision.stages || decision.stages.includes(st.stage)))
-    .map((student) => ({ student, subjects: byClass.get(classOf(student)) ?? [], grades: byStudent.get(student.id) ?? [] }))
+    .map((student) => ({ student, subjects: byClass.get(classOf(student)) ?? [], grades: byStudent.get(student.id) ?? [], barred: !!barred?.has(student.id) }))
 }
 type StudentData = ReturnType<typeof studentData>[number]
 
@@ -102,7 +104,7 @@ function needsOf(d: StudentData, decision: MarkDecision, settings: Settings) {
   const open: { subject: Subject; before: number; need: number }[] = []
   const blocked: { subject: Subject; need: SubjectNeed }[] = []
   for (const subject of d.subjects) {
-    const need = subjectNeed(subject, d.grades.find((g) => g.subject_id === subject.id), decision, settings)
+    const need = ifBarred(subjectNeed(subject, d.grades.find((g) => g.subject_id === subject.id), decision, settings), d.barred)
     if (need.need != null) open.push({ subject, before: need.before!, need: need.need })
     else blocked.push({ subject, need })
   }
@@ -165,8 +167,10 @@ export function buildDecisionBoard(input: BoardInput, picks?: Picks): DecisionBo
           const grade = grades.find((x) => x.subject_id === g.subject_id)
           const problem =
             state === 'approved'
-              ? approvedProblem(d, g, subject, grade, settings)
-              : grantError({ decision: d, all: decisions, grants: own.filter((x) => x !== g), subject, student, grade, item: g, settings })?.replace(`${student.full_name} — ${subject.name}: `, '')
+              ? data.barred
+                ? 'راسب في الدور الأول ولا دور ثانياً له'
+                : approvedProblem(d, g, subject, grade, settings)
+              : grantError({ decision: d, all: decisions, grants: own.filter((x) => x !== g), subject, student, grade, item: g, settings, barred: data.barred })?.replace(`${student.full_name} — ${subject.name}: `, '')
           return { subject, before: g.before, marks: g.marks, after: g.after, grant: g, problem }
         })
         .sort((a, b) => a.subject.term - b.subject.term || a.subject.sort - b.subject.sort)

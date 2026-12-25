@@ -230,7 +230,7 @@ function ImpactStrip({ impact, value, now, joined, onPick }: { impact: Impact[];
         {now && now.students > 0 ? (
           <>
             {value ? marksText(value) : ''}
-            {joined ? ' مع المتبقي من السابق' : ''}: يستفيد <b className="font-semibold">{studentsText(now.students)}</b>، وتنجح لهم <b className="font-semibold">{subjectsText(now.subjects)}</b>
+            {joined ? ' مع المتبقي من السابق' : ''}: يستفيد <b className="font-semibold">{studentsText(now.students)}</b>، وتنجح {now.students === 1 ? 'له' : now.students === 2 ? 'لهما' : 'لهم'} <b className="font-semibold">{subjectsText(now.subjects)}</b>
           </>
         ) : (
           'لا يوجد في القوائم المعتمدة من ينجح في مادة بهذا الحد'

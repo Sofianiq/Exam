@@ -67,16 +67,20 @@ function bareTotal(s: Subject, g: Grade | undefined, round: 1 | 2): { total: num
   return { total: whole(sum(parts) + sum(exam)), exam: sum(exam) }
 }
 
+/** راسب في الدور الأول ولا دور ثانياً له (القسم 3-ب)، باحتساب مستقل */
+function lostRound1(all: ReturnType<typeof outcomeOf>[], year: AcademicYear | undefined): boolean {
+  if (!year || Number(year.label.slice(0, 4)) < 2026) return false
+  const away = all.some((r) => r.first === 'absent')
+  const lost = all.filter((r) => r.first === 'absent' || r.first === 'failed').length
+  return (away && !year.allow_r2_absent) || (2 * lost > all.length + (all.length % 2) && !year.allow_r2_over_half)
+}
+
 /** النتيجة السنوية بكلمة واحدة، باحتساب مستقل */
 function wordOf(subs: Subject[], grades: Map<string, Grade>, settings: Settings, year: AcademicYear | undefined, stage: number): string {
   if (!subs.some((x) => x.term === 1) || !subs.some((x) => x.term === 2)) return 'لم تكتمل'
   const all = subs.map((s) => outcomeOf(s, grades.get(s.id), settings))
   if (all.some((r) => r.state === 'open' && (r.why === 'unapproved' || r.why === 'missing'))) return 'لم تكتمل'
-  if (year && Number(year.label.slice(0, 4)) >= 2026) {
-    const away = all.some((r) => r.first === 'absent')
-    const lost = all.filter((r) => r.first === 'absent' || r.first === 'failed').length
-    if ((away && !year.allow_r2_absent) || (2 * lost > all.length + (all.length % 2) && !year.allow_r2_over_half)) return 'راسب'
-  }
+  if (lostRound1(all, year)) return 'راسب'
   const failed = all.filter((r) => r.state === 'fail').length
   if (all.some((r) => r.state === 'open')) return stage <= 3 && failed > 2 ? 'راسب' : 'مكمل'
   return failed === 0 ? 'ناجح' : failed <= 2 && stage <= 3 ? 'ناجح بالتحميل' : 'راسب'
@@ -152,6 +156,9 @@ export function verifyDecision(v: DecisionVerifyInput, printed: PrintedDecision)
     const [now, other] = [wordOf(subs, raw, v.settings, year, st.stage), wordOf(subs, turned, v.settings, year, st.stage)]
     check('النتيجة قبل القرار', row.from, v.state === 'approved' ? other : now)
     check('النتيجة بعد القرار', row.to, v.state === 'approved' ? now : other)
+    if (d.round === 2 && lostRound1(subs.map((s) => outcomeOf(s, raw.get(s.id), v.settings)), year)) out.push(`${name}: راسب في الدور الأول ولا دور ثانياً له، فلا يشمله قرار الدور الثاني`)
+    // شرط الكتاب يُفحص قبل الاعتماد؛ وبعده قد تتغير النتيجة بمواد أخرى
+    if (d.only_change && v.state === 'proposed' && now === other) out.push(`${name}: يشترط الكتاب تغيّر النتيجة، ولا تتغير نتيجته`)
   }
   for (const [id, hits] of seen) if (!wanted.has(id)) out.push(`${clean(hits[0].row.name)}: ظهر وليست له درجات في هذه القائمة`)
 

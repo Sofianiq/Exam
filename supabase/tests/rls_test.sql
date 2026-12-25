@@ -1212,6 +1212,8 @@ select t.expect_error(format($$select public.save_decision(%L, null, jsonb_build
 select public.save_decision(:'d6', null, jsonb_build_object('adds_to', :'d5'));
 select t.expect_error(format($$select public.save_decision(%L, null, jsonb_build_object('adds_to', %L::uuid))$$, :'d5', :'d6'), '%مع نفسه%');
 select t.expect_error(format($$select public.save_decision(null, %L, jsonb_build_object('marks', 5, 'round', 1, 'adds_to', %L::uuid))$$, :'y', :'d5'), '%مجموع مع قرار آخر%');
+select t.expect_error(format($$select public.save_decision(%L, null, '{"round": 2}')$$, :'d5'), '%فلا يتغير دوره أو طريقة احتسابه%');
+select t.expect_error(format($$select public.save_decision(%L, null, '{"basis": "subject"}')$$, :'d5'), '%فلا يتغير دوره أو طريقة احتسابه%');
 select t.expect_error(format($$select public.save_decision(null, %L, jsonb_build_object('marks', 5, 'round', 2, 'adds_to', %L::uuid))$$, :'y', :'d6'), '%في السنة والدور نفسيهما%');
 select t.ok(public.propose_decision_grants(:'d6', t.items('ق أ|3|42|8')) = 1, 'T50: joined, 8 of 10');
 select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق وزارية|3|48|2', 'ق أ|3|42|8'))$$, :'d5'), '%');
@@ -1225,6 +1227,7 @@ select t.ok((t.mark('ق أ', 3)).decision = 8, '8 marks written to the grade');
 select public.save_decision(null, :'y', '{"marks": 5, "round": 2, "basis": "subject", "letter_no": "3", "letter_date": "2027-09-25"}') as d2 \gset
 select t.ok(public.propose_decision_grants(:'d2', t.items('ق ثانٍ|3|48|2')) = 1 and public.approve_decision_grants(:'d2', t.items('ق ثانٍ|3|48|2')) = 1, 'round two');
 select t.ok((select public.grade_r2_total(s, g) = 50 and public.grade_r2_passed(s, g) and g.decision is null and g.r2_decision = 2 from public.subjects s, lateral (select (t.mark('ق ثانٍ', 3)).*) g where s.id = t.sub('ق ثانٍ')), 'T52: 48 + 2 = 50 without deduction');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ثانٍ|2|48|2'))$$, :'d2'), '%راسب في الدور الأول ولا دور ثانياً له%');
 -- مراحل ومواد بعينها
 select public.save_decision(null, :'y', '{"marks": 5, "round": 1, "stages": [4, 4, 2]}') as d4 \gset
 select t.ok((select stages = array[2, 4]::smallint[] from public.mark_decisions where id = :'d4'), 'stages tidied');

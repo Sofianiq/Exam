@@ -99,6 +99,48 @@ describe('التحقق من قائمة القرار قبل طباعتها', () =
     expect(cases.map(mutate).filter((n) => n === 0)).toEqual([])
   })
 
+  it('ومن لا تتغير نتيجته في قرار يشترط تغيّرها', () => {
+    const strict = { ...decision, only_change: true }
+    const input = { ...waiting, decision: strict, decisions: [...db.decisions, strict] }
+    const rows = buildDecisionBoard(input).proposed
+    const same = rows.filter((r) => r.benefit === 'fewer' || r.benefit === 'open')
+    expect(same.length).toBeGreaterThan(0)
+    const found = verifyDecision({ ...input, ...all, state: 'proposed' }, printed(rows))
+    expect(found.length).toBe(same.length)
+    expect(found.every((x) => /يشترط الكتاب تغيّر النتيجة/.test(x))).toBe(true)
+    // وما يقترحه النظام لقرار كهذا لا اختلاف فيه
+    const fit = grantItems(buildDecisionBoard({ ...input, grants: db.grants }).candidates).map((x) => ({ ...proposal[0], ...x }))
+    const ok = { ...input, grants: [...db.grants, ...fit] }
+    expect(fit.length).toBeGreaterThan(0)
+    expect(verifyDecision({ ...ok, ...all, state: 'proposed' }, printed(buildDecisionBoard(ok).proposed))).toEqual([])
+  })
+
+  it('وقرار الدور الثاني: من لا دور ثانياً له لا يُطبع فيه', () => {
+    const second = { ...decision, round: 2 as const }
+    const subjects = db.subjects.map((s) => (s.department_id === 'd-den' && s.stage === 1 ? { ...s, r2_status: 'approved' as const } : s))
+    const den = new Map(subjects.filter((s) => s.r2_status === 'approved' && s.department_id === 'd-den').map((s) => [s.id, s]))
+    // كل غير المجتاز أدى الدور الثاني وحصل على 48 (بامتحان كافٍ في الوزارية)
+    const grades = db.grades.map((g) => {
+      const s = den.get(g.subject_id)
+      const cw = (g.cw_theory ?? 0) + (g.cw_practical ?? 0)
+      const exam = (g.final_theory ?? 0) + (g.final_practical ?? 0)
+      if (!s || cw + exam >= 50 || g.special) return g
+      const practical = s.practical_max ? Math.min(s.practical_max, 10) : null
+      return { ...g, r2_final_practical: practical, r2_final_theory: 48 - cw - (practical ?? 0) }
+    })
+    const at: BoardInput = { ...base, decision: second, decisions: [...db.decisions, second], subjects, grades }
+    const list = grantItems(buildDecisionBoard(at).candidates).map<DecisionGrant>((x) => ({ ...proposal[0], ...x, round: 2 }))
+    expect(list.length).toBeGreaterThan(3)
+    const input = { ...at, grants: [...db.grants, ...list] }
+    expect(verifyDecision({ ...input, ...all, state: 'proposed' }, printed(buildDecisionBoard(input).proposed))).toEqual([])
+    // راسب في الدور الأول (أكثر من نصف المواد) أُدرج في القائمة
+    const barred = db.students.find((st) => st.department_id === 'd-den' && den.size < 2 * grades.filter((g) => g.student_id === st.id && den.has(g.subject_id) && g.r2_final_theory != null).length)!
+    const g = grades.find((x) => x.student_id === barred.id && den.has(x.subject_id) && x.r2_final_theory != null)!
+    const wrong = { ...input, grants: [...input.grants, { ...proposal[0], subject_id: g.subject_id, student_id: barred.id, marks: 2, before: 48, round: 2 as const }] }
+    const found = verifyDecision({ ...wrong, ...all, state: 'proposed' }, printed(buildDecisionBoard(wrong).proposed))
+    expect(found.some((x) => x.startsWith(barred.full_name) && /راسب في الدور الأول ولا دور ثانياً له/.test(x))).toBe(true)
+  })
+
   it('ويكتشف خطأ في البيانات نفسها: درجة تغيّرت بعد الاعتماد، أو تجاوز الحد', () => {
     const rows = buildDecisionBoard(done).approved
     const target = proposal.find((x) => x.student_id === 'st-den-3')!

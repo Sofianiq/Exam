@@ -60,8 +60,9 @@ export function useNavItems() {
   const newAppeals = appealsQ.data?.filter((a) => a.status === 'pending').length ?? 0
 
   // طلبة في قوائم قرار تنتظر اعتماد الإدارة
-  const decisionsQ = useDecisions(s.yearId, canApproveDecisions(profile))
-  const waitingDecision = new Set(decisionsQ.data?.grants.filter((g) => !g.approved_at).map((g) => g.student_id)).size
+  const approver = canApproveDecisions(profile)
+  const decisionsQ = useDecisions(s.yearId, approver)
+  const waitingDecision = approver ? new Set(decisionsQ.data?.grants.filter((g) => !g.approved_at).map((g) => g.student_id)).size : 0
 
   // القائمة مقسمة إلى مجموعات بعناوين حتى يسهل الوصول إلى الصفحات مع كثرتها
   const staff = canViewAll(profile) || profile.role === 'head'
@@ -91,5 +92,5 @@ export function useNavItems() {
   if (canSeeAudit(profile)) items.push({ section: A, to: '/audit', label: 'سجل العمليات', icon: History })
   if (canEditSettings(profile)) items.push({ section: A, to: '/settings', label: 'الإعدادات', icon: SettingsIcon })
 
-  return { items, unreadAnn, pendingReview, newAppeals }
+  return { items, unreadAnn, pendingReview, newAppeals, waitingDecision }
 }

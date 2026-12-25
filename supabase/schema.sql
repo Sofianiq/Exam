@@ -2992,22 +2992,29 @@ end $$;
 -- المتاح للطالب من حد القرار: الحد مع ما يُجمع معه من قرارات سابقة، ناقصاً ما سُجل للطالب منها (مقترحاً أو معتمداً).
 -- ولا يتجاوز حد قرار لاحق يُجمع مع هذا القرار. مطابق للدالة leftFor في src/lib/decisions.ts
 create or replace function public.decision_left(d public.mark_decisions, p_student_id uuid) returns numeric
-language sql stable security definer set search_path = '' as $$
-  with recursive heads as (
-    select d.id
-    union all
-    select m.id from public.mark_decisions m join heads h on m.adds_to = h.id
-  ), chain as (
-    select h.id as head, h.id from heads h
-    union all
-    select c.head, m.adds_to from chain c join public.mark_decisions m on m.id = c.id where m.adds_to is not null
-  ), sums as (
-    select c.head, sum(m.marks) as cap,
-           coalesce(sum((select sum(g.marks) from public.decision_grants g where g.decision_id = c.id and g.student_id = p_student_id)), 0) as used
-    from chain c join public.mark_decisions m on m.id = c.id group by c.head
-  )
-  select case when d.basis = 'subject' then (select x.cap from sums x where x.head = d.id) else (select min(x.cap - x.used) from sums x) end
-$$;
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  h public.mark_decisions := d; -- هذا القرار، ثم كل قرار لاحق يُجمع معه
+  x public.mark_decisions;
+  v_cap numeric;
+  v_used numeric;
+  v_left numeric;
+begin
+  loop
+    x := h; v_cap := 0; v_used := 0;
+    loop
+      v_cap := v_cap + x.marks;
+      v_used := v_used + coalesce((select sum(g.marks) from public.decision_grants g where g.student_id = p_student_id and g.decision_id = x.id), 0);
+      exit when x.adds_to is null;
+      select * into x from public.mark_decisions where id = x.adds_to;
+    end loop;
+    if d.basis = 'subject' then return v_cap; end if;
+    v_left := least(v_left, v_cap - v_used);
+    select * into h from public.mark_decisions where adds_to = h.id;
+    exit when not found;
+  end loop;
+  return v_left;
+end $$;
 
 -- سبب رفض درجات قرار لطالب في مادة (null = مقبولة). مطابق للدالة grantError في src/lib/decisions.ts.
 -- p_own: درجات هذه المادة إن كانت محسوبة أصلاً ضمن المستخدم (عند الاعتماد)
@@ -3032,6 +3039,8 @@ begin
   if d.stages is not null and not (s.stage = any (d.stages)) then return v_who || 'المرحلة غير مشمولة بالقرار'; end if;
   if (d.scope = 'ministerial' and not v_ministerial) or (d.scope = 'regular' and v_ministerial) then return v_who || 'خارج المواد المشمولة'; end if;
   if s.status <> 'approved' then return v_who || 'القائمة غير معتمدة'; end if;
+  -- لا دور ثانياً للراسب في الدور الأول (القسم 3-ب)
+  if d.round = 2 and public.round1_barred(st.id) is not null then return v_who || 'راسب في الدور الأول ولا دور ثانياً له'; end if;
   if g.final_override is not null then return v_who || 'درجة مثبتة'; end if;
   if d.round = 1 then
     if v_special is null then v_before := public.grade_total(s, g); end if;
@@ -3136,6 +3145,9 @@ begin
     end if;
   end if;
   if old.id is not null then
+    if (old.round, old.basis) is distinct from (d.round, d.basis) and exists (select 1 from public.mark_decisions x where x.adds_to = d.id) then
+      raise exception 'قرار آخر يُجمع مع هذا القرار، فلا يتغير دوره أو طريقة احتسابه' using errcode = '22023';
+    end if;
     if (select jsonb_object_agg(e.key, e.value) from jsonb_each(to_jsonb(old)) e where e.key = any (v_rules))
        is distinct from (select jsonb_object_agg(e.key, e.value) from jsonb_each(to_jsonb(d)) e where e.key = any (v_rules))
        and exists (select 1 from public.decision_grants g join public.mark_decisions m on m.id = g.decision_id where m.id = d.id or m.adds_to = d.id) then

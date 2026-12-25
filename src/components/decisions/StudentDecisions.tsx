@@ -24,8 +24,9 @@ export function StudentDecisions({ student, report }: { student: Student; report
   const q = useDecisions(student.year_id)
   const book = q.data ?? { decisions: [], grants: [] }
   const items = report.sections.flatMap((x) => x.items)
-  const subjectOf = (id: string) => items.find((x) => x.subject.id === id)?.subject
-  const mine = book.grants.filter((g) => g.student_id === student.id && subjectOf(g.subject_id))
+  const at = (id: string) => items.findIndex((x) => x.subject.id === id)
+  // بترتيب المواد في الصفحة
+  const mine = book.grants.filter((g) => g.student_id === student.id && at(g.subject_id) >= 0).sort((a, b) => at(a.subject_id) - at(b.subject_id))
   const byDecision = book.decisions.flatMap((d) => {
     const grants = mine.filter((g) => g.decision_id === d.id)
     return grants.length ? [{ d, grants }] : []
@@ -94,7 +95,7 @@ export function StudentDecisions({ student, report }: { student: Student; report
                   {d.basis === 'student' && <ProgressBar value={used / cap} className="mt-1.5" />}
                 </div>
               </div>
-              {lines(grants.map((g) => ({ subject: subjectOf(g.subject_id)!, before: g.before, marks: g.marks, after: g.after })))}
+              {lines(grants.map((g) => ({ subject: items[at(g.subject_id)].subject, before: g.before, marks: g.marks, after: g.after })))}
             </section>
           )
         })}

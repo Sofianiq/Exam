@@ -40,7 +40,7 @@ export function Layout() {
   const loc = useLocation()
   useEffect(() => setOpen(false), [loc.pathname])
 
-  const { items, pendingReview, newAppeals } = useNavItems()
+  const { items, pendingReview, newAppeals, waitingDecision } = useNavItems()
   const problem = useConnectionProblem()
 
   // صفحات القائمة تُحمَّل في وقت الفراغ ليفتح كل تبويب فوراً
@@ -103,6 +103,7 @@ export function Layout() {
         onSignOut={onSignOut}
         pendingReview={pendingReview}
         newAppeals={newAppeals}
+        waitingDecision={waitingDecision}
       />
       {problem ? <ConnectionStrip problem={problem} /> : <AnnouncementBanner />}
       <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1500px] px-4 py-6 outline-none sm:px-6 lg:px-8">
@@ -328,6 +329,7 @@ function Topbar({
   onSignOut,
   pendingReview,
   newAppeals,
+  waitingDecision,
 }: {
   dark: boolean
   onToggleTheme: () => void
@@ -338,6 +340,7 @@ function Topbar({
   onSignOut: () => void
   pendingReview: number
   newAppeals: number
+  waitingDecision: number
 }) {
   const s = useSession()
   const { profile } = s
@@ -390,7 +393,7 @@ function Topbar({
           <IconButton label={dark ? 'الوضع النهاري' : 'الوضع الليلي'} onClick={onToggleTheme}>
             {dark ? <Sun /> : <Moon />}
           </IconButton>
-          <NotificationCenter pendingReview={pendingReview} newAppeals={newAppeals} />
+          <NotificationCenter pendingReview={pendingReview} newAppeals={newAppeals} waitingDecision={waitingDecision} />
           <Popover
             className="w-60"
             button={({ open, toggle }) => (

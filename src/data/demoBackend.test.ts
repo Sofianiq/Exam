@@ -496,6 +496,7 @@ describe('درجات القرار (كما في قاعدة البيانات)', ()
     await expect(b.proposeGrants(next, small)).rejects.toThrow(/لها درجة قرار مسجلة/)
     await expect(b.deleteDecision(five)).rejects.toThrow(/يُجمع مع هذا القرار/)
     await expect(b.saveDecision({ ...values, id: five, marks: 5, adds_to: next })).rejects.toThrow(/مع نفسه/)
+    await expect(b.saveDecision({ ...values, id: five, marks: 5, round: 2 })).rejects.toThrow(/فلا يتغير دوره/)
     await expect(b.saveDecision({ ...values, marks: 0 })).rejects.toThrow(/بين 1 و50/)
   })
 

@@ -9,7 +9,7 @@ import { LoadError } from '../components/LoadError'
 import { Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, StatusMark, cx } from '../components/ui'
 import { decisionTitle, hasLetter, letterText } from '../lib/decisions'
 import { studentsText, yearLabel } from '../lib/format'
-import { canPrepareDecisions, canViewAll } from '../lib/perm'
+import { canApproveDecisions, canPrepareDecisions, canViewAll } from '../lib/perm'
 import type { DecisionBook, MarkDecision } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
 
@@ -26,7 +26,7 @@ export function DecisionsPage() {
 function Decisions() {
   const s = useSession()
   const invalidate = useInvalidate()
-  const [sp, setSp] = useSearchParams()
+  const [, setSp] = useSearchParams()
   const [dialog, setDialog] = useState<MarkDecision | 'new' | null>(null)
   const prepare = canPrepareDecisions(s.profile)
 
@@ -43,8 +43,6 @@ function Decisions() {
   )
   const outdated = bookQ.data === null
   const book: DecisionBook = bookQ.data ?? { decisions: [], grants: [] }
-  // المختار من الرابط، وإلا أحدث قرار
-  const current = book.decisions.find((d) => d.id === sp.get('d')) ?? book.decisions[book.decisions.length - 1]
   const open = (id: string | null) => setSp(id ? { d: id } : {}, { replace: true })
   const add = prepare && !outdated && (
     <Button variant="primary" icon={<Plus />} disabled={loading} onClick={() => setDialog('new')}>
@@ -58,7 +56,7 @@ function Decisions() {
         <PageHeader
           title="درجات القرار"
           subtitle="تُضاف بكتاب رسمي لإيصال المادة إلى 50. ويُوثَّق لكل طالب كم استخدم من الحد، وفي أي مادة، وكم كانت درجته قبلها."
-          actions={current ? add : undefined}
+          actions={book.decisions.length ? add : undefined}
         />
       </div>
       {failed.length ? (
@@ -69,17 +67,14 @@ function Decisions() {
         <Callout tone="warning" title="درجات القرار تنتظر تحديث قاعدة البيانات">
           يشغّل مدير النظام ملف supabase/schema.sql الأحدث في SQL Editor مرة واحدة، ثم تُفتح الصفحة من جديد. بقية النظام يعمل كما هو.
         </Callout>
-      ) : !current ? (
+      ) : !book.decisions.length ? (
         <Card>
           <EmptyState icon={<Stamp />} title={`لا يوجد قرار مسجل في ${yearLabel(s.year?.label)}`} action={add || undefined}>
             عند صدور كتاب بدرجات القرار سجّل هنا عدد درجاته وشروطه وعدد الكتاب وتاريخه، فتظهر أسماء كل من يمكن أن يستفيد منه والمواد التي تنجح.
           </EmptyState>
         </Card>
       ) : (
-        <div className="space-y-5">
-          {book.decisions.length > 1 && <DecisionPicker book={book} current={current} onPick={open} />}
-          <DecisionWorkspace key={current.id} decision={current} book={book} data={data} onEdit={() => setDialog(current)} onDeleted={() => open(null)} />
-        </div>
+        <OpenDecision book={book} data={data} onPick={open} onEdit={setDialog} />
       )}
       {dialog && (
         <DecisionDialog
@@ -93,6 +88,21 @@ function Decisions() {
           }}
         />
       )}
+    </div>
+  )
+}
+
+/** القرار المعروض: المختار من الرابط، وإلا ما ينتظر الاعتماد لمن يعتمد، وإلا أحدث قرار */
+function OpenDecision({ book, data, onPick, onEdit }: { book: DecisionBook; data: YearData; onPick: (id: string | null) => void; onEdit: (d: MarkDecision) => void }) {
+  const s = useSession()
+  const [sp] = useSearchParams()
+  // يُحدَّد عند فتح الصفحة، فلا ينتقل العرض إلى قرار آخر بعد اعتماد القائمة
+  const [first] = useState(() => (canApproveDecisions(s.profile) ? book.decisions.filter((d) => book.grants.some((g) => g.decision_id === d.id && !g.approved_at)).pop()?.id : undefined))
+  const current = book.decisions.find((d) => d.id === (sp.get('d') ?? first)) ?? book.decisions[book.decisions.length - 1]
+  return (
+    <div className="space-y-5">
+      {book.decisions.length > 1 && <DecisionPicker book={book} current={current} onPick={onPick} />}
+      <DecisionWorkspace key={current.id} decision={current} book={book} data={data} onEdit={() => onEdit(current)} onDeleted={() => onPick(null)} />
     </div>
   )
 }

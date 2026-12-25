@@ -1426,6 +1426,7 @@ export class DemoBackend implements Backend {
       if (chainOf(prev, this.db.decisions).some((x) => x.id === d.id)) fail('لا يُجمع القرار مع نفسه')
     }
     if (old) {
+      if ((old.round !== d.round || old.basis !== d.basis) && this.db.decisions.some((x) => x.adds_to === old.id)) fail('قرار آخر يُجمع مع هذا القرار، فلا يتغير دوره أو طريقة احتسابه')
       const rules = (x: MarkDecision) => JSON.stringify([x.marks, x.basis, x.round, x.scope, x.stages, x.only_change, x.adds_to])
       const linked = new Set([old.id, ...this.db.decisions.filter((x) => x.adds_to === old.id).map((x) => x.id)])
       if (rules(old) !== rules(d) && this.db.grants.some((g) => linked.has(g.decision_id))) fail('سُجلت درجات بهذا القرار فلا تتغير شروطه. أزلها أولاً (الكتاب والملاحظات تُعدَّل في أي وقت)')
@@ -1477,7 +1478,8 @@ export class DemoBackend implements Backend {
     const subject = this.db.subjects.find((s) => s.id === x.subject_id) ?? fail('المادة غير موجودة')
     const student = this.db.students.find((s) => s.id === x.student_id) ?? fail('الطالب غير موجود')
     const grade = this.db.grades.find((g) => g.subject_id === x.subject_id && g.student_id === x.student_id)
-    const error = grantError({ decision: d, all: this.db.decisions, grants, subject, student, grade, item: x, settings: this.db.settings })
+    const barred = d.round === 2 && this.barredIn(subject).has(student.id)
+    const error = grantError({ decision: d, all: this.db.decisions, grants, subject, student, grade, item: x, settings: this.db.settings, barred })
     if (error) fail(error)
     return { grade: grade!, subject, student }
   }

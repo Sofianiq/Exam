@@ -1,4 +1,4 @@
-// قوائم درجات القرار: من يستفيد، والنتيجة قبل القرار وبعده، ومن لا يشمله ولماذا (CLAUDE.md القسم 3-ج، T46–T55)
+// قوائم درجات القرار: من يستفيد، والنتيجة قبل القرار وبعده، ومن لا يشمله ولماذا (CLAUDE.md القسم 3-ج، T46–T57)
 import { describe, expect, it } from 'vitest'
 import { withRound1Rules } from '../lib/calc'
 import type { DecisionGrant, Grade, MarkDecision, Settings, Student, Subject } from '../lib/types'
@@ -145,6 +145,25 @@ describe('المقترح والمعتمد', () => {
     expect(brief(b.candidates)).toEqual([['أ', 's1:48+2']])
     expect([b.candidates[0].from.statusText, b.candidates[0].to.statusText]).toEqual(['ناجح بالتحميل (مادة 1، مادة 2)', 'ناجح بالتحميل (مادة 2)'])
     expect(b.candidates[0].benefit).toBe('fewer')
+  })
+
+  it('T57: قرار الدور الثاني لا يشمل الراسب في الدور الأول، إلا باستثناء وزاري للسنة', () => {
+    const d = decision({ round: 2 })
+    const subs = subjects.map((x) => ({ ...x, r2_status: 'approved' as const }))
+    // لم يجتز 4 من 6 في الدور الأول، وله درجة دور ثانٍ 20 + 28 = 48
+    const g = marks('أ', [40, 40, 40, 40, 70, 80], (i) => (i === 0 ? { r2_final_theory: 28 } : {}))
+    const at: BoardInput = { ...input, decision: d, decisions: [d], subjects: subs, grades: g }
+    const b = buildDecisionBoard(at)
+    expect(b.candidates).toEqual([])
+    expect(b.excluded[0].rest.map((x) => x.text)).toEqual(Array(4).fill('راسب في الدور الأول ولا دور ثانياً له'))
+    expect(impactByMarks(at, 10)[9].students).toBe(0)
+    // ومقترح أو معتمد من قبل يُعلَّم
+    const old = { ...grant('s1', 48, 2), round: 2 as const }
+    expect(buildDecisionBoard({ ...at, grants: [old] }).proposed[0].lines[0].problem).toBe('راسب في الدور الأول ولا دور ثانياً له')
+    const allowed = withRound1Rules(settings, [{ id: 'y', label: '2026-2027', allow_r2_over_half: true }])
+    expect(brief(buildDecisionBoard({ ...at, settings: allowed }).candidates)).toEqual([['أ', 's1:48+2']])
+    // وقرار الدور الأول يشمله: قد يحق له به الدور الثاني
+    expect(brief(buildDecisionBoard({ ...at, decision: decision(), decisions: [decision()], grades: marks('أ', [47, 40, 40, 40, 70, 80]) }).candidates)).toEqual([['أ', 's1:47+3']])
   })
 
   it('العبور: راسب في ثلاث مواد يصبح ناجحاً بالتحميل', () => {
