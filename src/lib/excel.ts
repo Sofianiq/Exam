@@ -58,7 +58,7 @@ function titleRow(ws: ExcelJS.Worksheet, row: number, cols: number, text: string
   const c = ws.getCell(row, 1)
   c.value = text
   c.font = { bold: true, size, color: { argb: color } }
-  c.alignment = { horizontal: 'center', vertical: 'middle' }
+  c.alignment = { readingOrder: 'rtl', horizontal: 'center', vertical: 'middle' }
   c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fill } }
   ws.getRow(row).height = size + 9
 }
@@ -72,7 +72,7 @@ function infoRow(ws: ExcelJS.Worksheet, row: number, cols: number, pairs: [strin
     const c = ws.getCell(row, start)
     c.value = `${k}: ${v}`
     c.font = { bold: true, size: 11 }
-    c.alignment = { horizontal: 'center', vertical: 'middle' }
+    c.alignment = { readingOrder: 'rtl', horizontal: 'center', vertical: 'middle' }
     c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GOLD } }
   })
   ws.getRow(row).height = 20
@@ -81,7 +81,7 @@ function infoRow(ws: ExcelJS.Worksheet, row: number, cols: number, pairs: [strin
 function headerCell(c: ExcelJS.Cell, text: string) {
   c.value = text
   c.font = { bold: true, size: 10.5, color: { argb: 'FFFFFFFF' } }
-  c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }
+  c.alignment = { readingOrder: 'rtl', horizontal: 'center', vertical: 'middle', wrapText: true }
   c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GREEN } }
   c.border = box
 }
@@ -89,7 +89,7 @@ function headerCell(c: ExcelJS.Cell, text: string) {
 function bodyCell(c: ExcelJS.Cell, v: ExcelJS.CellValue, opts: { bold?: boolean; red?: boolean; left?: boolean; zebra?: boolean } = {}) {
   c.value = v
   c.font = { bold: opts.bold, size: 11, color: opts.red ? { argb: 'FFB42318' } : undefined }
-  c.alignment = { horizontal: opts.left ? 'right' : 'center', vertical: 'middle' }
+  c.alignment = { readingOrder: 'rtl', horizontal: opts.left ? 'right' : 'center', vertical: 'middle' }
   c.border = box
   if (opts.zebra) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF7F7F4' } }
 }
@@ -103,11 +103,11 @@ function signatures(ws: ExcelJS.Worksheet, row: number, cols: number, labels: st
     const c = ws.getCell(row, start)
     c.value = l
     c.font = { bold: true, size: 11 }
-    c.alignment = { horizontal: 'center' }
+    c.alignment = { readingOrder: 'rtl', horizontal: 'center' }
     ws.mergeCells(row + 2, start, row + 2, end)
     const s = ws.getCell(row + 2, start)
     s.value = '..............................'
-    s.alignment = { horizontal: 'center' }
+    s.alignment = { readingOrder: 'rtl', horizontal: 'center' }
   })
 }
 
@@ -320,160 +320,217 @@ export interface MasterExport {
   subjectSheets?: SubjectExport[]
 }
 
+// ألوان الورقة المطبوعة نفسها (src/components/master-print.css)
 const MS_FILL = {
-  navy: 'FF1F3864',
-  subjA: 'FFD9E2F3',
-  subjB: 'FFE2EFDA',
-  r1: 'FFF2F2F2',
-  r2: 'FFDDEBF7',
-  finalHead: 'FFFFF2CC',
-  final: 'FFFFFBEA',
-  decision: 'FFFFD966',
-  carried: 'FFF8CBAD',
-  updated: 'FFC6E0B4',
-  fail: 'FFFCE4E1',
-  zebra: 'FFFAFAFA',
-  sum: 'FFF0EFEA',
-  avg: 'FFF6EBCB',
+  green: 'FF0C4A34',
+  subjA: 'FFE2EDE6',
+  subjB: 'FFF1EADB',
+  head: 'FFEEF1EE',
+  r1: 'FFF4F6F4',
+  r2Head: 'FFDCE9F5',
+  r2: 'FFEAF2FA',
+  finalHead: 'FFF8EDC9',
+  final: 'FFFDF8E6',
+  carried: 'FFF9D8BD',
+  updated: 'FFD9EBCF',
+  fail: 'FFFBE3E0',
+  zebra: 'FFF7F9F7',
+  sum: 'FFEFF2EF',
+  avg: 'FFF5EBCD',
 }
+const MS_RED = 'FFB3201C'
+const MS_STRIKE = 'FFD0102B'
+const MS_UNDERLINE = 'FFEE9A9F'
 const solid = (argb: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb } })
 
 function msHead(c: ExcelJS.Cell, text: string, fill: string, opts: { rotate?: boolean; size?: number } = {}) {
   c.value = text
   c.font = { bold: true, size: opts.size ?? 10, color: { argb: 'FF000000' } }
-  c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true, textRotation: opts.rotate ? 90 : undefined }
+  c.alignment = { readingOrder: 'rtl', horizontal: 'center', vertical: 'middle', wrapText: true, textRotation: opts.rotate ? 90 : undefined }
   c.fill = solid(fill)
   c.border = box
 }
 
-/** الماستر شيت في Excel بترتيب سجل درجات برنامج اللجنة (A3 أفقي بحواف ضيقة، وتتكرر العناوين في كل صفحة) */
+/**
+ * الماستر شيت في Excel بترتيب سجل درجات برنامج اللجنة، وبقياسات الورقة المطبوعة نفسها (masterPages.ts):
+ * A3 أفقي، وفاصل صفحة بعد كل عشرة طلبة، وتتكرر العناوين في كل صفحة. كل الدرجات أرقام تُجمع:
+ * الدرجة قبل القرار في عمود ملاصق بمربع يقطعه خط أحمر مائل، والعلامات (د2، ت) بتنسيق الرقم لا نصاً، والتفسير ملاحظة على الخلية.
+ */
 export async function exportMasterXlsx(e: MasterExport) {
+  const wb = await buildMasterWorkbook(e)
+  await downloadWorkbook(wb, `الماستر شيت - ${e.deptName} - المرحلة ${stageShort(e.stage)} - ${SHIFT_LONG[e.shift]} - ${e.termLabel} - ${e.yearLabel}.xlsx`)
+}
+
+const MM_PT = 72 / 25.4
+/** عرض العمود في Excel من المليمتر: وحدته عرض رقم من الخط الافتراضي (7 بكسل)، والحشو داخل فيه */
+const colWidth = (mm: number) => Math.round(((mm * 96) / 25.4 / 7) * 100) / 100
+/** السنة داخل نص عربي: علامتا اتجاه تبقيانها «2026-2027» في كل إصدارات Excel */
+const ltrYear = (label: string) => `\u200e${label.replace(/[\u2066-\u2069\s]/g, '')}\u200e`
+
+export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Workbook> {
   const { masterCell, masterGroups, masterTotals, groupUnits, TOTALS_CAPTION } = await import('../app/masterLayout')
+  const { MS_HEIGHT, MS_PAGE_ROWS, msLayout } = await import('../app/masterPages')
   const wb = await newWorkbook()
   const used = new Set<string>()
+  const HEAD = 5
+  const FIRST_ROW = HEAD + 3
   const ws = wb.addWorksheet(safeSheetName('الماستر شيت', used), {
-    views: [{ rightToLeft: true, state: 'frozen', xSplit: 2, ySplit: 7 }],
+    views: [{ rightToLeft: true, state: 'frozen', xSplit: 2, ySplit: FIRST_ROW - 1 }],
     pageSetup: {
       paperSize: 8 as unknown as ExcelJS.PaperSize, // A3 (غير معرّف في أنواع المكتبة)
       orientation: 'landscape',
-      fitToPage: true,
-      fitToWidth: 1,
-      fitToHeight: 0,
+      // نسبة ثابتة لا «ملاءمة»: مع الملاءمة يتجاهل Excel فواصل الصفحات اليدوية. ودون 100 لاختلاف قياس الأعمدة بين البرامج والطابعات
+      scale: 90,
       horizontalCentered: true,
-      printTitlesRow: '5:7',
-      margins: { left: 0.2, right: 0.2, top: 0.25, bottom: 0.3, header: 0.1, footer: 0.12 },
+      printTitlesRow: `1:${FIRST_ROW - 1}`,
+      margins: { left: 0.2, right: 0.2, top: 0.3, bottom: 0.4, header: 0.1, footer: 0.15 },
     },
-    headerFooter: { oddFooter: '&Cصفحة &P من &N' },
+    headerFooter: { oddFooter: '&C&P / &N' },
   })
   const { subjects, rows, subjectStats } = e.data
   const groups = masterGroups(subjects, rows, e.compact)
-  const caption = TOTALS_CAPTION
+  const layout = msLayout(groups, e.compact, e.compact && new Set(subjects.map((x) => x.term)).size > 1)
+  const digits = Math.floor(layout.digits * 2) / 2
   const first = 3
+  // خانة تأشير المدقق في الورقة المطبوعة تصبح هنا عمود الملاحظات
+  const NOTES_MM = 20
+  // مواضع أعمدة كل مادة: يُزاد عمود «قبل القرار» قبل الدرجة النهائية حيث وُجد قرار
   const starts: number[] = []
-  let c0 = first
-  for (const g of groups) {
-    starts.push(c0)
-    c0 += g.cols.length
+  const spans = groups.map((g) => g.cols.length + (g.decided ? 1 : 0))
+  let after = first
+  for (const n of spans) {
+    starts.push(after)
+    after += n
   }
-  const after = c0
   const lastCol = after + 4 // مجموع الدرجات، المعدل، الترتيب، النتيجة، الملاحظات
   ws.columns = [
-    { width: 5 },
-    { width: 30 },
-    ...groups.flatMap((g) => g.cols.map((c) => ({ width: e.compact ? 9 : c.kind === 'final' ? 8 : 6.5 }))),
-    { width: 10 },
-    { width: 9 },
-    { width: 6 },
-    { width: 24 },
-    { width: 20 },
-  ]
+    layout.seq,
+    layout.name,
+    ...groups.flatMap((g, i) => layout.cols[i].flatMap((w, k) => (g.decided && k === g.cols.length - 1 ? [w * 0.48, w * 0.52] : [w]))),
+    layout.sum,
+    layout.average,
+    layout.rank,
+    layout.result - (NOTES_MM - layout.check),
+    NOTES_MM,
+  ].map((w) => ({ width: colWidth(w) }))
 
-  titleRow(ws, 1, lastCol, `${e.settings.university_name} — ${e.settings.college_name}`, 15, MS_FILL.navy)
-  titleRow(ws, 2, lastCol, `قسم ${e.deptName}  |  المرحلة ${stageShort(e.stage)}  |  ${SHIFT_LONG[e.shift]}  |  ${e.termLabel}  |  العام الدراسي ${e.yearLabel}`, 12, LIGHT, 'FF000000')
-  titleRow(ws, 3, lastCol, 'الماستر شيت لدرجات الطلبة', 13, 'FFFFFFFF', MS_FILL.navy)
+  const active = rows.filter((r) => r.student.status === 'active').length
+  titleRow(ws, 1, lastCol, 'سجل درجات الطلبة — الماستر شيت', 17, MS_FILL.green)
+  titleRow(ws, 2, lastCol, `قسم ${e.deptName}  |  المرحلة ${stageShort(e.stage)}  |  ${SHIFT_LONG[e.shift]}  |  ${e.termLabel}  |  العام الدراسي ${ltrYear(e.yearLabel)}`, 13, LIGHT, 'FF000000')
+  titleRow(ws, 3, lastCol, `${e.settings.university_name} — ${e.settings.college_name} — اللجنة الامتحانية`, 11, 'FFFFFFFF', MS_FILL.green)
+  titleRow(
+    ws,
+    4,
+    lastCol,
+    `عدد الطلبة: ${rows.length}${active < rows.length ? ` (المستمرون ${active})` : ''}   |   عدد المواد: ${subjects.length}   |   مجموع الوحدات: ${subjects.reduce((a, x) => a + (x.units ?? 0), 0)}   |   درجة النجاح: ${e.settings.pass_mark}   |   المواد المعتمدة: ${subjects.filter((x) => x.status === 'approved').length} من ${subjects.length}`,
+    10,
+    'FFFFFFFF',
+    'FF333333',
+  )
 
   // العناوين: المادة ← الدور الأول / الثاني / الدرجة النهائية ← السعي / العملي النهائي / النظري
-  ws.mergeCells(5, 1, 7, 1)
-  msHead(ws.getCell(5, 1), 'ت', MS_FILL.r1)
-  ws.mergeCells(5, 2, 7, 2)
-  msHead(ws.getCell(5, 2), 'اسم الطالب', MS_FILL.r1)
+  const [h1, h2, h3] = [HEAD, HEAD + 1, HEAD + 2]
+  const tall = (col: number, text: string, fill: string, opts: { rotate?: boolean; size?: number } = {}) => {
+    ws.mergeCells(h1, col, h3, col)
+    msHead(ws.getCell(h1, col), text, fill, opts)
+  }
+  tall(1, 'ت', MS_FILL.head, { size: 11 })
+  tall(2, 'اسم الطالب', MS_FILL.head, { size: 12 })
   groups.forEach((g, i) => {
     const c = starts[i]
     const fill = i % 2 ? MS_FILL.subjB : MS_FILL.subjA
+    const title = `${g.subject.name}\n(${groupUnits(g.subject)})${g.subject.status === 'approved' ? '' : '\nغير معتمدة'}`
     if (e.compact) {
-      ws.mergeCells(5, c, 7, c)
-      msHead(ws.getCell(5, c), `${g.subject.name}\n(${groupUnits(g.subject)})`, fill, { rotate: true, size: 9 })
+      ws.mergeCells(h1, c, h3, c + spans[i] - 1)
+      msHead(ws.getCell(h1, c), title, fill, { size: 9 })
       return
     }
-    if (g.cols.length > 1) ws.mergeCells(5, c, 5, c + g.cols.length - 1)
-    msHead(ws.getCell(5, c), `${g.subject.name}\n(${groupUnits(g.subject)})`, fill)
+    if (spans[i] > 1) ws.mergeCells(h1, c, h1, c + spans[i] - 1)
+    msHead(ws.getCell(h1, c), title, fill)
     let k = c
-    if (g.r1.length) {
-      if (g.r1.length > 1) ws.mergeCells(6, k, 6, k + g.r1.length - 1)
-      msHead(ws.getCell(6, k), 'الدور الأول', MS_FILL.r1, { size: 9 })
-      g.r1.forEach((col, x) => msHead(ws.getCell(7, k + x), `${col.label}\n(${col.max})`, MS_FILL.r1, { rotate: true, size: 9 }))
-      k += g.r1.length
+    const round = (cols: typeof g.r1, name: string, headFill: string) => {
+      if (!cols.length) return
+      if (cols.length === 1) {
+        // عمود واحد لا يتسع لاسم الدور أفقياً: يُكتب مع اسم العمود
+        ws.mergeCells(h2, k, h3, k)
+        msHead(ws.getCell(h2, k), `${cols[0].label === 'النظري' && g.r1.length < 3 ? 'امتحان' : cols[0].label} ${name} (${cols[0].max})`, headFill, { rotate: true, size: 9 })
+      } else {
+        ws.mergeCells(h2, k, h2, k + cols.length - 1)
+        msHead(ws.getCell(h2, k), name, headFill, { size: 9 })
+        cols.forEach((col, x) => msHead(ws.getCell(h3, k + x), `${col.label} (${col.max})`, headFill, { rotate: true, size: 9 }))
+      }
+      k += cols.length
     }
-    if (g.r2.length) {
-      if (g.r2.length > 1) ws.mergeCells(6, k, 6, k + g.r2.length - 1)
-      msHead(ws.getCell(6, k), 'الدور الثاني', MS_FILL.r2, { size: 9 })
-      g.r2.forEach((col, x) => msHead(ws.getCell(7, k + x), `${col.label}\n(${col.max})`, MS_FILL.r2, { rotate: true, size: 9 }))
-      k += g.r2.length
+    round(g.r1, 'الدور الأول', MS_FILL.r1)
+    round(g.r2, 'الدور الثاني', MS_FILL.r2Head)
+    if (g.decided) {
+      ws.mergeCells(h2, k, h3, k)
+      msHead(ws.getCell(h2, k), 'قبل القرار', MS_FILL.finalHead, { rotate: true, size: 9 })
+      k++
     }
-    ws.mergeCells(6, k, 7, k)
-    msHead(ws.getCell(6, k), 'الدرجة النهائية\n(100)', MS_FILL.finalHead, { rotate: true, size: 9 })
+    ws.mergeCells(h2, k, h3, k)
+    msHead(ws.getCell(h2, k), 'الدرجة النهائية (100)', MS_FILL.finalHead, { rotate: true, size: 9 })
   })
-  const endHeads: [string, string][] = [
-    [`مجموع الدرجات\n(${caption.total})`, MS_FILL.sum],
-    [`المعدل\n(${caption.average})`, MS_FILL.avg],
-    ['الترتيب', MS_FILL.r1],
-    ['النتيجة', MS_FILL.r1],
-    ['الملاحظات', MS_FILL.r1],
-  ]
-  endHeads.forEach(([t, fill], i) => {
-    ws.mergeCells(5, after + i, 7, after + i)
-    msHead(ws.getCell(5, after + i), t, fill, { rotate: i < 3 })
-  })
-  ws.getRow(5).height = e.compact ? 110 : 44
-  ws.getRow(6).height = e.compact ? 14 : 18
-  ws.getRow(7).height = e.compact ? 14 : 78
+  tall(after, `مجموع الدرجات\n(${TOTALS_CAPTION.total})`, MS_FILL.sum, { rotate: true })
+  tall(after + 1, `المعدل\n(${TOTALS_CAPTION.average})`, MS_FILL.avg, { rotate: true })
+  tall(after + 2, 'الترتيب', MS_FILL.head, { rotate: true })
+  tall(after + 3, 'النتيجة', MS_FILL.head, { size: 11 })
+  tall(after + 4, 'الملاحظات', MS_FILL.head, { size: 11 })
+  ws.getRow(h1).height = (e.compact ? 12 : MS_HEIGHT.subject) * MM_PT
+  ws.getRow(h2).height = (e.compact ? 10 : MS_HEIGHT.round) * MM_PT
+  ws.getRow(h3).height = (e.compact ? 12 : MS_HEIGHT.label) * MM_PT
 
-  const TONE_FILL: Record<string, string> = { r2: MS_FILL.r2, decision: MS_FILL.decision, carried: MS_FILL.carried, updated: MS_FILL.updated, fail: MS_FILL.fail }
-  let r = 8
+  const TONE_FILL: Record<string, string> = { r2: MS_FILL.r2, carried: MS_FILL.carried, updated: MS_FILL.updated, fail: MS_FILL.fail }
+  let r = FIRST_ROW
   rows.forEach((row, i) => {
-    const zebra = i % 2 === 1
-    const base = zebra ? MS_FILL.zebra : undefined
+    const base = i % 2 === 1 ? MS_FILL.zebra : undefined
     const put = (col: number, v: ExcelJS.CellValue, o: { bold?: boolean; fill?: string; color?: string; left?: boolean; size?: number } = {}) => {
       const cell = ws.getCell(r, col)
       cell.value = v
-      cell.font = { bold: o.bold, size: o.size ?? 10.5, color: o.color ? { argb: o.color } : undefined }
-      cell.alignment = { horizontal: o.left ? 'right' : 'center', vertical: 'middle', wrapText: o.left }
+      cell.font = { bold: o.bold, size: o.size ?? digits, color: o.color ? { argb: o.color } : undefined }
+      cell.alignment = { readingOrder: 'rtl', horizontal: o.left ? 'right' : 'center', vertical: 'middle', wrapText: o.left }
       cell.border = box
       const f = o.fill ?? base
       if (f) cell.fill = solid(f)
+      return cell
     }
-    put(1, i + 1)
-    put(2, row.student.full_name, { bold: true, left: true })
+    put(1, i + 1, { size: 11 })
+    put(2, row.student.student_no ? `${row.student.full_name}\n${row.student.student_no}` : row.student.full_name, { bold: true, left: true, size: 12 })
     groups.forEach((g, gi) => {
       g.cols.forEach((col, x) => {
         const cell = masterCell(g, col, row, e.compact)
         const isFinal = col.kind === 'final'
         const fill = cell.tone && TONE_FILL[cell.tone] ? TONE_FILL[cell.tone] : isFinal ? MS_FILL.final : undefined
-        const color = cell.tone === 'fail' || cell.tone === 'carried' ? 'FFB42318' : cell.tone === 'special' ? 'FF8A5200' : undefined
-        const v = cell.mark && cell.value != null ? `${cell.text} ${cell.mark}` : cell.value
-        put(starts[gi] + x, v, { bold: isFinal, fill, color })
+        const color = cell.tone === 'fail' || cell.tone === 'carried' ? MS_RED : cell.tone === 'special' ? 'FF8A5200' : undefined
+        let at = starts[gi] + x
+        const line = { style: 'medium' as const, color: { argb: MS_UNDERLINE } }
+        if (isFinal && g.decided) {
+          // الدرجة السابقة: مربع يقطعه خط أحمر مائل، وتحت الدرجتين خط أحمر خفيف
+          const old = put(at++, cell.before ?? null, { fill: MS_FILL.final, size: Math.max(9, digits - 1) })
+          if (cell.before != null) {
+            const frame = { style: 'thin' as const, color: { argb: 'FF333333' } }
+            old.border = { top: frame, left: frame, right: frame, bottom: line, diagonal: { up: true, down: false, style: 'medium', color: { argb: MS_STRIKE } } }
+          }
+        }
+        const c = put(at, cell.value, { bold: isFinal, fill, color })
+        if (cell.before != null) c.border = { ...box, bottom: line }
+        if (cell.mark && typeof cell.value === 'number') c.numFmt = `0.##" ${cell.mark}"`
+        if (cell.hint) c.note = cell.hint
       })
     })
     const st = row.student
     const totals = masterTotals(row.summary)
     const resultText = st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : row.summary.statusText
-    const statusColor = row.summary.status === 'fail' ? 'FFB42318' : row.summary.status === 'carry' ? 'FF8A5200' : st.status === 'active' ? 'FF0B6B3A' : 'FF555555'
-    put(after, totals.total, { bold: true, fill: MS_FILL.sum })
-    put(after + 1, totals.average, { bold: true, fill: MS_FILL.avg })
-    put(after + 2, row.rank ?? '')
-    put(after + 3, resultText, { left: true, bold: true, color: statusColor, size: 9.5 })
-    put(after + 4, st.notes ?? '', { left: true, size: 9.5 })
-    ws.getRow(r).height = 18
+    const status = st.status === 'active' ? row.summary.status : 'none'
+    const statusColor = status === 'fail' ? MS_RED : status === 'carry' ? 'FF8A5200' : status === 'incomplete' || status === 'none' ? 'FF555555' : 'FF0B6B3A'
+    put(after, totals.total, { bold: true, fill: MS_FILL.sum, size: 11 })
+    put(after + 1, totals.average, { bold: true, fill: MS_FILL.avg, size: 12 }).numFmt = '0.00'
+    put(after + 2, row.rank ?? '', { size: 11 })
+    put(after + 3, resultText, { left: true, bold: true, color: statusColor, size: 9 })
+    put(after + 4, st.notes ?? '', { left: true, size: 9 })
+    ws.getRow(r).height = layout.row * MM_PT
+    // عشرة طلبة في كل ورقة A3
+    if ((i + 1) % MS_PAGE_ROWS === 0 || i === rows.length - 1) ws.getRow(r).addPageBreak()
     r++
   })
 
@@ -484,9 +541,10 @@ export async function exportMasterXlsx(e: MasterExport) {
     bodyCell(ws.getCell(r, 1), label, { bold: true })
     groups.forEach((g, gi) => {
       const c = starts[gi]
-      if (g.cols.length > 1) ws.mergeCells(r, c, r, c + g.cols.length - 1)
+      if (spans[gi] > 1) ws.mergeCells(r, c, r, c + spans[gi] - 1)
       bodyCell(ws.getCell(r, c), f(subjectStats[g.index]))
     })
+    ws.getRow(r).height = 22
     r++
   }
   statRow('المعدل العام', (x) => x.avg)
@@ -494,33 +552,36 @@ export async function exportMasterXlsx(e: MasterExport) {
   statRow('أدنى درجة', (x) => x.min)
   statRow('عدد الناجحين', (x) => x.pass)
   statRow('عدد الراسبين', (x) => x.fail)
+  if (subjectStats.some((x) => x.special)) statRow('غائب أو محروم أو مؤجل', (x) => x.special)
   statRow('نسبة النجاح', (x) => fmtPct(x.passRate))
 
   // مفتاح القراءة
   r += 1
-  const legend: [string, string | null][] = [
-    [MS_FILL.decision, 'درجة نهائية معدلة بقرار (درجات القرار) — ق'],
+  const legend: [string, string][] = [
+    ...(groups.some((g) => g.decided) ? [['decision', 'درجة القرار: السابقة مشطوبة بخط أحمر مائل في عمود «قبل القرار»، وبجانبها الدرجة بعد القرار'] as [string, string]] : []),
     [MS_FILL.carried, 'مادة محمل بها الطالب'],
     ...(rows.some((x) => x.before) ? [[MS_FILL.updated, CARRIED_LEGEND] as [string, string]] : []),
     [MS_FILL.r2, 'درجات الدور الثاني'],
     [MS_FILL.fail, 'درجة راسبة'],
     ['', 'غ = غائب · ح = محروم · م = مؤجل' + (e.compact ? ' · د2 = حُسمت في الدور الثاني' : '')],
-    [
-      '',
-      'مجموع الدرجات = Σ (الدرجة النهائية × وحدات المادة) — المعدل = مجموع الدرجات ÷ مجموع الوحدات',
-    ],
+    ['', 'مجموع الدرجات = Σ (الدرجة النهائية × وحدات المادة) — المعدل = مجموع الدرجات ÷ مجموع الوحدات'],
   ]
   for (const [fill, text] of legend) {
     const chip = ws.getCell(r, 2)
-    if (fill) {
+    if (fill === 'decision') {
+      chip.value = 48
+      chip.alignment = { readingOrder: 'rtl', horizontal: 'center', vertical: 'middle' }
+      chip.border = { ...box, diagonal: { up: true, down: false, style: 'medium', color: { argb: MS_STRIKE } } }
+    } else if (fill) {
       chip.fill = solid(fill)
       chip.border = box
     }
-    ws.mergeCells(r, 3, r, Math.min(lastCol, 3 + 14))
+    ws.mergeCells(r, 3, r, Math.min(lastCol, 3 + 18))
     const t = ws.getCell(r, 3)
     t.value = text
     t.font = { size: 10, bold: !fill }
-    t.alignment = { horizontal: 'right', vertical: 'middle' }
+    t.alignment = { readingOrder: 'rtl', horizontal: 'right', vertical: 'middle' }
+    ws.getRow(r).height = 18
     r++
   }
   signatures(ws, r + 1, lastCol, ['مقرر القسم', 'المدقق', 'رئيس القسم', 'رئيس اللجنة الامتحانية', 'عميد الكلية'])
@@ -528,7 +589,7 @@ export async function exportMasterXlsx(e: MasterExport) {
   for (const sub of e.subjectSheets ?? []) {
     writeSubjectSheet(newSheet(wb, safeSheetName(sub.subject.name, used)), sub)
   }
-  await downloadWorkbook(wb, `الماستر شيت - ${e.deptName} - المرحلة ${stageShort(e.stage)} - ${SHIFT_LONG[e.shift]} - ${e.termLabel} - ${e.yearLabel}.xlsx`)
+  return wb
 }
 
 export async function exportTableXlsx(opts: { title: string; subtitle?: string; sheet: string; headers: string[]; rows: ExcelJS.CellValue[][]; widths?: number[]; filename: string; settings: Settings }) {

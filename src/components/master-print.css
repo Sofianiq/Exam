@@ -1,0 +1,619 @@
+/* أوراق الماستر شيت: A3 أفقية وعشرة طلبة في الورقة (src/components/MasterPrint.tsx).
+   ألوان وقياسات ثابتة للمطبوعات: لا تتبع رموز الشاشة ولا الوضع الداكن. عرض الأعمدة وارتفاع الصفوف ومقاس الأرقام من masterPages.ts */
+.mp-sheet {
+  --mp-green: #0c4a34;
+  --mp-gold: #a9823a;
+  --mp-ink: #111a16;
+  --mp-soft: #55615a;
+  --mp-line: #9aa59e;
+  --mp-strong: #1f3029;
+  --mp-pass: #0b6b3a;
+  --mp-carry: #8a5200;
+  --mp-danger: #b3201c;
+  --ms-strike: #d0102b;
+  --ms-underline: #ee9a9f;
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #fff;
+  color: var(--mp-ink);
+  font-family: 'IBM Plex Sans Arabic', 'Segoe UI', Tahoma, sans-serif;
+  font-size: 9pt;
+  line-height: 1.3;
+  text-align: start;
+  font-variant-numeric: tabular-nums;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.mp-sheet b {
+  font-weight: 700;
+}
+
+/* ===== الترويسة ===== */
+.mp-head {
+  position: relative;
+  display: grid;
+  flex: none;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8mm;
+  padding-bottom: 1.6mm;
+  border-bottom: 0.7mm solid var(--mp-green);
+}
+.mp-head::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1.35mm;
+  height: 0.25mm;
+  background: var(--mp-gold);
+}
+.mp-org {
+  display: flex;
+  flex-direction: column;
+  font-size: 8.4pt;
+  line-height: 1.42;
+}
+.mp-org b {
+  font-size: 9.6pt;
+}
+.mp-title {
+  display: flex;
+  align-items: center;
+  gap: 5mm;
+}
+.mp-title img {
+  width: 19mm;
+  height: 19mm;
+}
+.mp-title h1 {
+  margin: 0;
+  font-family: 'Markazi Text', 'IBM Plex Sans Arabic', serif;
+  font-size: 27pt;
+  font-weight: 600;
+  line-height: 0.95;
+  color: var(--mp-green);
+}
+.mp-title h1 small {
+  margin-inline-start: 2mm;
+  font-size: 16pt;
+  font-weight: 500;
+  color: var(--mp-gold);
+}
+.mp-title p {
+  margin: 0;
+  font-size: 10pt;
+  line-height: 1.35;
+}
+.mp-title .mp-title-class {
+  margin-top: 1mm;
+  font-size: 11.5pt;
+  font-weight: 700;
+}
+.mp-title i {
+  display: inline-block;
+  width: 1.1mm;
+  height: 1.1mm;
+  margin-inline: 1.6mm;
+  background: var(--mp-gold);
+  vertical-align: middle;
+  transform: rotate(45deg);
+}
+.mp-ref {
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: 5mm;
+}
+.mp-fill {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  font-size: 9.5pt;
+}
+.mp-fill span {
+  display: flex;
+  align-items: baseline;
+  gap: 1mm;
+  width: 42mm;
+}
+.mp-fill span::after {
+  content: '';
+  flex: 1;
+  border-bottom: 0.25mm dotted #555;
+}
+.mp-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 34mm;
+  padding: 1.6mm 3.5mm;
+  border: 0.35mm solid var(--mp-green);
+  border-radius: 1mm;
+  line-height: 1.4;
+}
+.mp-page b {
+  font-size: 13pt;
+  color: var(--mp-green);
+}
+.mp-page span {
+  font-size: 8.6pt;
+}
+.mp-strip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 9mm;
+  padding-top: 1.4mm;
+  font-size: 9pt;
+  color: #26332c;
+}
+.mp-strip b {
+  color: #000;
+}
+.mp-strip .mp-draft {
+  padding: 0.3mm 2.5mm;
+  border: 0.3mm solid var(--mp-danger);
+  border-radius: 0.8mm;
+  font-weight: 700;
+  color: var(--mp-danger);
+}
+
+/* ===== جدول الدرجات ===== */
+.mp-body {
+  flex: none;
+}
+.mp-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-inline-end: 0.55mm solid var(--mp-strong);
+  border-top: 0.55mm solid var(--mp-strong);
+  text-align: center;
+  line-height: 1.1;
+}
+.mp-table th,
+.mp-table td {
+  box-sizing: border-box;
+  padding: 0;
+  overflow: hidden;
+  border-bottom: 0.2mm solid var(--mp-line);
+  border-inline-start: 0.2mm solid var(--mp-line);
+  vertical-align: middle;
+}
+.mp-table th {
+  font-size: 9pt;
+  font-weight: 700;
+}
+.mp-table thead tr:last-child th,
+.mp-table thead th[rowspan] {
+  border-bottom: 0.55mm solid var(--mp-strong);
+}
+.mp-table .mp-g,
+.mp-table .mp-seq {
+  border-inline-start: 0.55mm solid var(--mp-strong);
+}
+/* السنوية: فاصل أوضح بين مادة وأخرى (لبعضها عمودان) */
+.mp-table .mp-s:not(.mp-g) {
+  border-inline-start: 0.3mm solid #6d7a73;
+}
+.mp-table thead .mp-seq,
+.mp-table thead .mp-name,
+.mp-table thead .mp-rank,
+.mp-table thead .mp-result,
+.mp-table thead .mp-check {
+  background: #eef1ee;
+}
+.mp-table thead .mp-name,
+.mp-table thead .mp-result {
+  font-size: 11pt;
+}
+.mp-table .mp-term {
+  background: var(--mp-green);
+  font-size: 11.5pt;
+  color: #fff;
+}
+.mp-table .mp-subject {
+  padding-inline: 0.5mm;
+  line-height: 1.18;
+}
+.mp-table .mp-subject b {
+  display: block;
+}
+.mp-table .mp-subject small {
+  display: block;
+  margin-top: 0.4mm;
+  font-weight: 500;
+  color: var(--mp-soft);
+}
+.mp-table .mp-subject em {
+  display: block;
+  font-size: 6.6pt;
+  font-style: normal;
+  color: var(--mp-danger);
+}
+.mp-table .mp-a {
+  background: #e2ede6;
+}
+.mp-table .mp-b {
+  background: #f1eadb;
+}
+.mp-table .mp-round {
+  white-space: nowrap;
+}
+.mp-table .mp-h1 {
+  background: #f4f6f4;
+}
+.mp-table .mp-h2 {
+  background: #dce9f5;
+}
+.mp-table .mp-hf {
+  background: #f8edc9;
+}
+.mp-table .mp-label {
+  vertical-align: bottom;
+}
+/* النص العمودي بارتفاع معلوم: المتصفح لا يحسب طول النص العربي العمودي بثبات عند الطباعة */
+/* عرض معلوم أيضاً ليتوسط السطر عموده */
+.mp-v {
+  display: block;
+  width: 1.2em;
+  /* المحور المنطقي هنا عمودي، فالتوسيط بالاتجاهات الفيزيائية */
+  margin: 0 auto;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+  /* بعد التدوير يبدأ النص من أسفل الخلية، ملاصقاً للدرجة العظمى */
+  text-align: end;
+  line-height: 1.2em;
+  font-weight: 600;
+}
+.mp-v small {
+  font-size: 0.82em;
+  font-weight: 500;
+  color: var(--mp-soft);
+}
+.mp-table .mp-label b {
+  display: block;
+  height: 4.6mm;
+  padding-top: 0.5mm;
+  font-size: 9pt;
+  line-height: 1;
+}
+/* صفوف الطلبة */
+.mp-table td {
+  font-weight: 500;
+}
+.mp-table td > span,
+.mp-table td > small,
+.mp-table td > b {
+  display: block;
+}
+.mp-table td > small {
+  margin-top: 0.5mm;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--mp-soft);
+}
+.mp-table .mp-alt > td {
+  background: #f7f9f7;
+}
+.mp-table .mp-five > td {
+  border-bottom: 0.45mm solid var(--mp-strong);
+}
+.mp-table td.mp-seq {
+  font-size: 11pt;
+}
+.mp-table td.mp-name {
+  padding-inline: 2mm 1mm;
+  text-align: start;
+  line-height: 1.2;
+}
+.mp-table td.mp-name small {
+  margin-top: 0.8mm;
+  font-size: 7.6pt;
+  font-weight: 500;
+}
+.mp-table tr > td.mp-r2 {
+  background: #eaf2fa;
+}
+.mp-table tr > td.mp-final,
+.mp-table tr > td.mp-before {
+  background: #fdf8e6;
+}
+.mp-table td.mp-final {
+  font-weight: 700;
+}
+.mp-table tr > td.mp-fail {
+  background: #fbe3e0;
+  color: var(--mp-danger);
+}
+.mp-table tr > td.mp-carried {
+  background: #f9d8bd;
+  color: var(--mp-danger);
+}
+.mp-table tr > td.mp-updated {
+  background: #d9ebcf;
+}
+.mp-table td.mp-special {
+  font-weight: 700;
+  color: var(--mp-carry);
+}
+/* درجة القرار: السابقة في مربعها المشطوب وبجانبها الجديدة، وتحتهما خط أحمر خفيف */
+.mp-sheet .mp-decided {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3em;
+  width: max-content;
+  margin-inline: auto;
+  padding: 0 0.12em 0.16em;
+  border-bottom: 0.32mm solid var(--ms-underline);
+  font-weight: 700;
+  color: var(--mp-ink);
+}
+.mp-sheet .mp-decided .ms-old {
+  font-size: 0.92em;
+}
+.mp-table .mp-fail .mp-decided {
+  color: var(--mp-danger);
+}
+/* الخلاصة */
+.mp-table .mp-sum,
+.mp-table tr > td.mp-sum {
+  background: #eff2ef;
+  font-size: 11.5pt;
+}
+.mp-table td.mp-sum {
+  font-weight: 600;
+}
+.mp-table .mp-average,
+.mp-table tr > td.mp-average {
+  background: #f5ebcd;
+}
+.mp-table td.mp-average b {
+  font-size: 13pt;
+}
+.mp-table td.mp-average small {
+  margin-top: 1mm;
+  font-size: 8.4pt;
+  color: #5a4a1d;
+}
+.mp-table td.mp-rank {
+  font-size: 12pt;
+  font-weight: 600;
+}
+.mp-table td.mp-result {
+  padding-inline: 1.6mm 1mm;
+  text-align: start;
+  line-height: 1.2;
+}
+.mp-table td.mp-result span {
+  margin-top: 0.5mm;
+  font-weight: 500;
+  color: #26332c;
+}
+.mp-result-in {
+  overflow: hidden;
+}
+.mp-result-in > * {
+  display: block;
+}
+.mp-table td.mp-result .mp-note {
+  color: var(--mp-soft);
+}
+.mp-is-pass b {
+  color: var(--mp-pass);
+}
+.mp-is-carry b {
+  color: var(--mp-carry);
+}
+.mp-is-fail b {
+  color: var(--mp-danger);
+}
+.mp-is-muted b,
+.mp-table .mp-inactive > td {
+  color: #6a756f;
+}
+.mp-table tr.mp-control > th,
+.mp-table tr.mp-control > td {
+  border-top: 0.35mm solid var(--mp-strong);
+  border-bottom: 0.55mm solid var(--mp-strong);
+  background: #e9eeea;
+  font-weight: 700;
+}
+.mp-table tr.mp-control > th {
+  border-inline-start: 0.55mm solid var(--mp-strong);
+  font-size: 10pt;
+}
+.mp-table tr.mp-control > th small {
+  font-size: 7.6pt;
+  font-weight: 500;
+  color: var(--mp-soft);
+}
+.mp-table tr.mp-control > td.mp-sum {
+  font-size: 9.5pt;
+}
+.mp-end {
+  display: flex;
+  align-items: center;
+  gap: 4mm;
+  margin: 5mm 0 0;
+  font-size: 10pt;
+  color: var(--mp-soft);
+}
+.mp-end i {
+  flex: 1;
+  border-top: 0.25mm solid var(--mp-line);
+}
+
+/* ===== مفتاح القراءة والتواقيع والتذييل ===== */
+.mp-legend {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  gap: 1mm 7mm;
+  font-size: 8.6pt;
+  color: #26332c;
+}
+.mp-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.4mm;
+}
+.mp-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 7mm;
+  height: 4.4mm;
+  border: 0.2mm solid var(--mp-line);
+  font-style: normal;
+  font-weight: 700;
+}
+.mp-chip.mp-r2 {
+  background: #eaf2fa;
+}
+.mp-chip.mp-fail {
+  background: #fbe3e0;
+  color: var(--mp-danger);
+}
+.mp-chip.mp-carried {
+  background: #f9d8bd;
+  color: var(--mp-danger);
+}
+.mp-signs {
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12mm;
+  margin-top: auto;
+  text-align: center;
+}
+.mp-signs > div {
+  display: flex;
+  flex-direction: column;
+}
+.mp-signs b {
+  font-size: 10.5pt;
+}
+.mp-signs i {
+  flex: 1;
+  border-bottom: 0.25mm dotted #555;
+}
+.mp-signs span {
+  padding-top: 0.6mm;
+  font-size: 8.8pt;
+}
+.mp-foot {
+  display: grid;
+  flex: none;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: end;
+  font-size: 7.2pt;
+  line-height: 1;
+  color: #6a756f;
+}
+.mp-foot span:last-child {
+  text-align: end;
+}
+
+/* ===== ورقة الخلاصة ===== */
+.mp-summary {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 1.62fr 1fr;
+  gap: 9mm;
+  min-height: 0;
+}
+.mp-summary h2 {
+  margin: 0 0 1.6mm;
+  font-family: 'Markazi Text', 'IBM Plex Sans Arabic', serif;
+  font-size: 19pt;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--mp-green);
+}
+.mp-summary table + h2,
+.mp-summary p + h2 {
+  margin-top: 6mm;
+}
+.mp-list {
+  width: 100%;
+  border-collapse: collapse;
+  border: 0.45mm solid var(--mp-strong);
+  font-size: 11pt;
+  text-align: center;
+}
+.mp-list th,
+.mp-list td {
+  height: var(--row, 8.8mm);
+  padding: 0 1.4mm;
+  border: 0.2mm solid var(--mp-line);
+}
+.mp-list th {
+  height: 10mm;
+  border-bottom: 0.45mm solid var(--mp-strong);
+  background: #e2ede6;
+  font-size: 9.6pt;
+  font-weight: 700;
+  line-height: 1.15;
+}
+.mp-list .mp-start {
+  text-align: start;
+  font-weight: 600;
+}
+.mp-list .mp-split td {
+  border-top: 0.45mm solid var(--mp-strong);
+}
+.mp-list .mp-total td {
+  background: #f5ebcd;
+  font-weight: 700;
+}
+.mp-list.mp-audit td {
+  height: 15mm;
+}
+.mp-audit th:nth-child(1) {
+  width: 14mm;
+}
+.mp-audit th:nth-child(2) {
+  width: 62mm;
+}
+.mp-statement,
+.mp-aside {
+  margin: 2.4mm 0 0;
+  font-size: 9.5pt;
+}
+.mp-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6mm 5mm;
+  margin-top: 2mm;
+  font-size: 8pt;
+}
+.mp-pair {
+  display: grid;
+  grid-template-columns: 1fr 1.7fr;
+  gap: 5mm;
+  margin-top: 6mm;
+}
+
+@media print {
+  .mp-sheet {
+    /* تتوسط الورقة الصفحة مهما كان عرض الحاوية التي رُسمت فيها */
+    margin-inline: calc((100% - 420mm) / 2);
+    page: ms-a3;
+    break-after: page;
+    break-inside: avoid;
+  }
+  .mp-sheet:last-child {
+    break-after: auto;
+  }
+}

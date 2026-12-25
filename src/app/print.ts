@@ -1,6 +1,6 @@
 // محتوى الطباعة (النتائج الرسمية، الماستر شيت، سجل الدرجات) ثقيل، فلا يُرسم إلا عند الطباعة فعلاً.
 // يُرسم بشكل متزامن في حدث beforeprint (زر الطباعة أو Ctrl+P) ويُزال بعد انتهاء الطباعة.
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 
 let printing = false
@@ -27,8 +27,23 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l)
 }
 
-/** true أثناء الطباعة فقط */
+/** أوزان لا تستعملها الشاشة وتحتاجها المطبوعات: إن لم تُحمَّل مسبقاً خرجت أول ورقة بخط بديل */
+const PRINT_FONTS = ['700 12pt "IBM Plex Sans Arabic"', '500 12pt "Markazi Text"', '600 12pt "Markazi Text"']
+let fontsReady = false
+let fonts: Promise<void> | null = null
+function loadPrintFonts(): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts) return Promise.resolve()
+  // النص يحدد الملفات المطلوبة: العربية والأرقام في ملفين
+  fonts ??= Promise.all(PRINT_FONTS.map((f) => document.fonts.load(f, 'نتيجة 123'))).then(
+    () => void (fontsReady = true),
+    () => void (fonts = null),
+  )
+  return fonts
+}
+
+/** true أثناء الطباعة فقط. وتُحمَّل خطوط المطبوعات عند فتح أي صفحة تُطبع */
 export function usePrinting(): boolean {
+  useEffect(() => void loadPrintFonts(), [])
   return useSyncExternalStore(subscribe, () => printing, () => false)
 }
 
@@ -36,5 +51,7 @@ export function usePrinting(): boolean {
 export function printPage() {
   install()
   flushSync(() => set(true))
-  window.print()
+  if (fontsReady || typeof document === 'undefined' || !document.fonts) return window.print()
+  // اتصال بطيء ولم يصل خط المطبوعات بعد: يُنتظر ثانيتين على الأكثر
+  void Promise.race([loadPrintFonts(), new Promise((r) => setTimeout(r, 2000))]).then(() => window.print())
 }

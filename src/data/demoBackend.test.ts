@@ -333,7 +333,7 @@ describe('DemoBackend', () => {
 describe('المادة 8 من تعليمات 11 لسنة 2026 (كما في قاعدة البيانات)', () => {
   it('الغائب بلا عذر لا يدخل الدور الثاني ولا يُعدّ فيه، إلا باستثناء وزاري للسنة', async () => {
     await login('committee')
-    const subs = await b.listSubjects({ year_id: 'y-2026', department_id: 'd-cht', stage: 2, term: 1 })
+    const subs = await b.listSubjects({ year_id: 'y-2026', department_id: 'd-rad', stage: 2, term: 1 })
     const grades = await b.getGrades(subs.map((x) => x.id))
     const away = grades.find((g) => g.special === 'absent' && subs.some((x) => x.id === g.subject_id && x.r2_status === 'draft'))!
     const needed = async () => (await b.listProgress('y-2026')).find((p) => p.subject_id === away.subject_id)!.n_r2_needed

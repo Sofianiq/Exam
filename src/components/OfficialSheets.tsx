@@ -16,6 +16,7 @@ import {
 } from '../app/official'
 import { round1RuleText } from '../lib/labels'
 import type { Round1Rules, Settings } from '../lib/types'
+import { ScaledSheets } from './ScaledSheets'
 import { cx } from './ui'
 
 /** ما يُطبع: خلاصة الأعداد، ثم القوائم الثلاث (كل منها كتاب مستقل بترقيم صفحاته) */
@@ -259,32 +260,6 @@ function SummaryTable({ groups, from, to, meta }: { groups: OfficialGroup[]; fro
   )
 }
 
-/** يصغّر صفحات A4 لعرض الشاشة، وتُطبع بقياسها الحقيقي (index.css: .of-scale) */
-function Scaled({ children }: { children: ReactNode }) {
-  const box = useRef<HTMLDivElement>(null)
-  const inner = useRef<HTMLDivElement>(null)
-  const [s, setS] = useState({ scale: 1, height: 0 })
-  useLayoutEffect(() => {
-    const update = () => {
-      if (!box.current || !inner.current) return
-      const scale = Math.min(1, box.current.clientWidth / SHEET_W)
-      setS({ scale, height: Math.ceil(inner.current.offsetHeight * scale) })
-    }
-    update()
-    const ro = new ResizeObserver(update)
-    if (box.current) ro.observe(box.current)
-    if (inner.current) ro.observe(inner.current)
-    return () => ro.disconnect()
-  }, [])
-  return (
-    <div ref={box} className="of-scale-box" style={{ height: s.height || undefined }}>
-      <div ref={inner} className="of-scale" style={{ transform: `scale(${s.scale})` }}>
-        {children}
-      </div>
-    </div>
-  )
-}
-
 interface Props {
   groups: OfficialGroup[]
   meta: OfficialMeta
@@ -312,7 +287,7 @@ export function OfficialSheets({ groups, meta, show, departments, onReady }: Pro
 
   if (!pages) return <Measure groups={groups} meta={meta} colorOf={colorOf} onDone={(p) => setLaid({ groups, pages: p })} />
   return (
-    <Scaled>
+    <ScaledSheets width={SHEET_W}>
       <div ref={root}>
         {pages.map((p) => (
           <Sheet key={`${p.section}-${p.no}`} page={p} meta={meta} hidden={show !== 'all' && show !== p.section}>
@@ -329,7 +304,7 @@ export function OfficialSheets({ groups, meta, show, departments, onReady }: Pro
           </Sheet>
         ))}
       </div>
-    </Scaled>
+    </ScaledSheets>
   )
 }
 

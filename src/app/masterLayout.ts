@@ -8,6 +8,8 @@ import type { Grade, SpecialCode, Subject } from '../lib/types'
  * لكل مادة: الدور الأول (السعي، العملي النهائي، النظري) ← الدور الثاني (العملي النهائي، النظري)
  * لمن امتحن فيه ← الدرجة النهائية. الأعمدة غير المستخدمة في المادة لا تظهر، ولا تظهر أعمدة الدور الثاني
  * إلا إذا امتحن فيه طالب واحد على الأقل. في النتيجة السنوية تظهر الدرجة النهائية لكل مادة فقط.
+ * درجة القرار: في خانة الدرجة النهائية الدرجة السابقة في مربع مشطوب بخط أحمر مائل، وبجانبها الدرجة بعد القرار،
+ * وتحتهما خط أحمر خفيف. (في Excel لها عمود «قبل القرار» ملاصق، لتبقى الدرجة رقماً يُجمع.)
  * دالة نقية تستخدمها الشاشة والطباعة وتصدير Excel.
  */
 
@@ -28,21 +30,27 @@ export interface MsGroup {
   r1: MsCol[]
   r2: MsCol[]
   final: MsCol
+  /** غيّر قرار درجة طالب واحد على الأقل في المادة: خانة الدرجة النهائية أوسع لتتسع للدرجتين */
+  decided: boolean
   /** كل أعمدة المادة بالترتيب: الدور الأول ثم الثاني ثم الدرجة النهائية */
   cols: MsCol[]
 }
 
-export type MsTone = 'r2' | 'decision' | 'carried' | 'updated' | 'fail' | 'special'
+export type MsTone = 'r2' | 'carried' | 'updated' | 'fail' | 'special'
 
 export interface MsCell {
   text: string
   /** القيمة الرقمية (لتصدير Excel) */
   value: number | string | null
   tone?: MsTone
-  /** علامة صغيرة بجانب الدرجة: ق = ناجح بقرار، ت = حُدّثت بامتحان التحميل، د2 = حُسمت في الدور الثاني (في النتيجة السنوية) */
-  mark?: 'ق' | 'ت' | 'د2'
+  /** الدرجة السابقة إن غيّرها قرار: تُرسم بجانب الجديدة في مربع مشطوب بخط أحمر مائل، وتحتهما خط أحمر خفيف */
+  before?: number
+  /** علامة صغيرة بجانب الدرجة على الشاشة: ت = حُدّثت بامتحان التحميل، د2 = حُسمت في الدور الثاني (في النتيجة السنوية) */
+  mark?: 'ت' | 'د2'
   /** تفصيل العلامة (تلميح على الشاشة) */
   hint?: string
+  /** سطر صغير تحت الدرجة في الورقة المطبوعة يفسّر اختلافها عن مجموع أجزائها عند التدقيق اليدوي */
+  note?: string
 }
 
 /** الحالات الخاصة برمز مختصر داخل الأعمدة الضيقة */
@@ -55,7 +63,8 @@ const hasR2Data = (g: Grade | undefined) => g != null && (g.r2_final_practical !
 export function masterGroups(subjects: Subject[], rows: MasterRow[], compact: boolean): MsGroup[] {
   return subjects.map((subject, index) => {
     const final: MsCol = { kind: 'final', label: 'الدرجة النهائية', max: 100 }
-    if (compact) return { subject, index, r1: [], r2: [], final, cols: [final] }
+    const decided = rows.some((row) => row.results[index]?.beforeDecision != null)
+    if (compact) return { subject, index, r1: [], r2: [], final, decided, cols: [final] }
     const prac = subject.practical_max > 0
     const theory = subject.final_max > 0
     // المواد المرحّلة من النظام السابق تخزّن الامتحان النهائي (عملي + نظري) في عمود واحد
@@ -69,7 +78,7 @@ export function masterGroups(subjects: Subject[], rows: MasterRow[], compact: bo
       if (prac) r2.push({ kind: 'r2prac', label: 'العملي النهائي', max: subject.practical_max })
       if (theory) r2.push({ kind: 'r2theory', label: theoryLabel, max: subject.final_max })
     }
-    return { subject, index, r1, r2, final, cols: [...r1, ...r2, final] }
+    return { subject, index, r1, r2, final, decided, cols: [...r1, ...r2, final] }
   })
 }
 
@@ -78,6 +87,8 @@ export const groupTitle = (s: Subject) => `${s.name}`
 export const groupUnits = (s: Subject) => `${s.units ? unitsLabel(s.units) : 'الوحدات غير محددة'}${s.ministerial ? ' · وزارية' : ''}`
 
 const num = (v: number | null | undefined): MsCell => ({ text: fmtNum(v ?? null), value: v ?? null })
+/** درجة المادة كما تُكتب: رقمها أو رمز حالتها */
+const gradeText = (r: RowResult) => (r.finalSpecial ? SPECIAL_SHORT[r.finalSpecial] : fmtNum(r.finalTotal))
 const special = (code: SpecialCode): MsCell => ({ text: SPECIAL_SHORT[code], value: SPECIAL_SHORT[code], tone: 'special' })
 
 export function masterCell(group: MsGroup, col: MsCol, row: MasterRow, compact: boolean): MsCell {
@@ -103,13 +114,15 @@ export function masterCell(group: MsGroup, col: MsCol, row: MasterRow, compact: 
       return { ...num(v), tone: 'r2' }
     }
     case 'final': {
-      if (r.finalSpecial) return r.carried ? { ...special(r.finalSpecial), mark: CARRIED_MARK, hint: carriedNote(r) } : special(r.finalSpecial)
+      const was = r.carried ? `${CARRIED_MARK} ${gradeText(r.carried.before)}` : undefined
+      if (r.finalSpecial) return r.carried ? { ...special(r.finalSpecial), mark: CARRIED_MARK, hint: carriedNote(r), note: was } : special(r.finalSpecial)
       if (r.finalTotal == null) return { text: '', value: null }
       const cell: MsCell = num(r.finalTotal)
-      if (r.byDecision) {
-        cell.tone = 'decision'
-        cell.mark = 'ق'
-      } else if (r.finalPassed === false) {
+      if (r.beforeDecision != null) {
+        cell.before = r.beforeDecision
+        cell.hint = `الدرجة قبل القرار ${fmtNum(r.beforeDecision)}، وبعده ${fmtNum(r.finalTotal)}`
+      }
+      if (r.finalPassed === false) {
         // المادة الراسبة لطالب «ناجح بالتحميل» = مادة محمل بها
         cell.tone = row.summary.status === 'pass_carry' ? 'carried' : 'fail'
       } else if (r.carried) {
@@ -119,8 +132,22 @@ export function masterCell(group: MsGroup, col: MsCol, row: MasterRow, compact: 
       if (r.carried) {
         cell.mark = CARRIED_MARK
         cell.hint = carriedNote(r)
+        cell.note = was
+      } else if (r.finalBelowMin) {
+        // مجموعها 50 فأكثر ولم تُجتز: امتحان المادة الوزارية دون حده الأدنى
+        const exam = r.finalRound === 2 ? r.r2FinalSum : r.finalSum
+        cell.note = `دون ${fmtNum(group.subject.final_min)}`
+        cell.hint = `الامتحان التقويمي ${fmtNum(exam)} أقل من ${fmtNum(group.subject.final_min)}`
+        if (compact && r.finalRound === 2) cell.mark = 'د2'
+      } else if (compact) {
+        if (r.finalRound === 2) cell.note = cell.mark = 'د2'
+      } else if (r.overridden) {
+        // درجة مثبتة كما وردت من النظام السابق وتخالف مجموع أجزائها
+        if ((r.r2Total ?? r.total) !== r.finalTotal) cell.note = 'مثبتة'
+      } else if (r.finalRound === 2 && r.r2Raw != null && r.r2Raw !== r.finalTotal) {
+        cell.note = `(${fmtNum(r.r2Raw)})`
+        cell.hint = [cell.hint, `المجموع قبل خصم الدور الثاني ${fmtNum(r.r2Raw)}`].filter(Boolean).join('؛ ')
       }
-      if (compact && r.finalRound === 2 && !cell.mark) cell.mark = 'د2'
       return cell
     }
   }

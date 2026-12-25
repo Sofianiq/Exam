@@ -623,7 +623,6 @@
   --ms-r2: color-mix(in srgb, var(--info) 12%, var(--surface));
   --ms-final-head: color-mix(in srgb, var(--gold) 24%, var(--surface));
   --ms-final: color-mix(in srgb, var(--gold) 7%, var(--surface));
-  --ms-dec: color-mix(in srgb, var(--gold) 42%, var(--surface));
   --ms-carrybg: color-mix(in srgb, var(--warning) 28%, var(--surface));
   --ms-updbg: color-mix(in srgb, var(--success) 22%, var(--surface));
   --ms-failbg: color-mix(in srgb, var(--danger) 13%, var(--surface));
@@ -759,9 +758,6 @@
 .ms tr > td.ms-t-r2 {
   background: var(--ms-r2);
 }
-.ms tr > td.ms-t-dec {
-  background: var(--ms-dec);
-}
 .ms tr > td.ms-t-carry {
   background: var(--ms-carrybg);
   color: var(--ms-failtext);
@@ -778,7 +774,7 @@
   font-weight: 700;
 }
 .ms sup.ms-mark-r2,
-.ms sup.ms-mark-dec {
+.ms sup.ms-mark-upd {
   font-size: 0.68em;
   margin-inline-start: 1px;
   font-weight: 700;
@@ -786,8 +782,47 @@
 .ms sup.ms-mark-r2 {
   color: var(--ms-carry);
 }
-.ms sup.ms-mark-dec {
+.ms sup.ms-mark-upd {
   color: var(--ms-info);
+}
+/* درجة القرار: السابقة في مربع يقطعه خط أحمر مائل، وبجانبها الجديدة، وتحتهما خط أحمر خفيف متصل */
+.ms-old {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border: 0.06em solid currentColor;
+  font-weight: 500;
+  line-height: 1;
+}
+.ms-old svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.ms-old path {
+  fill: none;
+  stroke: var(--ms-strike, var(--danger));
+  stroke-width: 11;
+  stroke-linecap: round;
+}
+.ms-decided {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0 0.15em 0.12em;
+  border-bottom: 0.1em solid color-mix(in srgb, var(--danger) 45%, transparent);
+  font-weight: 700;
+  color: var(--text);
+}
+.ms .ms-t-fail .ms-decided {
+  color: inherit;
+}
+.ms-decided .ms-old {
+  font-size: 0.92em;
 }
 .ms tr > td.ms-sum {
   background: var(--ms-sumbg);
@@ -926,7 +961,7 @@
 .ms-legend b {
   color: var(--text);
 }
-.ms-legend span {
+.ms-legend > span {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -951,9 +986,6 @@
 .ms-chip-final {
   background: color-mix(in srgb, var(--gold) 24%, var(--surface));
 }
-.ms-chip-dec {
-  background: color-mix(in srgb, var(--gold) 48%, var(--surface));
-}
 .ms-chip-carry {
   background: color-mix(in srgb, var(--warning) 34%, var(--surface));
 }
@@ -962,165 +994,6 @@
 }
 .ms-chip-fail {
   background: color-mix(in srgb, var(--danger) 22%, var(--surface));
-}
-
-/* --- الطباعة (ألوان سجل برنامج اللجنة، ثابتة فاتحة مهما كان مظهر التطبيق) --- */
-.ms-print {
-  --ms-base: #fff;
-  --ms-zebra: #fafafa;
-  --ms-line: #9a9a9a;
-  --ms-strong: #1c1c1c;
-  --ms-head: #ededed;
-  --ms-subj-a: #d9e2f3;
-  --ms-subj-b: #e2efda;
-  --ms-r1-head: #f2f2f2;
-  --ms-r2-head: #ddebf7;
-  --ms-r2: #ddebf7;
-  --ms-final-head: #fff2cc;
-  --ms-final: #fffbea;
-  --ms-dec: #ffd966;
-  --ms-carrybg: #f8cbad;
-  --ms-updbg: #c6e0b4;
-  --ms-failbg: #fce4e1;
-  --ms-sumbg: #f0efea;
-  --ms-avgbg: #f6ebcb;
-  --ms-pass: #0b6b3a;
-  --ms-carry: #8a5200;
-  --ms-failtext: #b42318;
-  --ms-info: #1f4fae;
-  color: #000;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-.ms-print th,
-.ms-print td {
-  padding: 1.1pt 1.4pt;
-}
-.ms-print thead th {
-  padding: 2.4pt 1.1pt;
-}
-.ms-print td.ms-name {
-  padding-inline: 3pt;
-}
-.ms-print td.ms-seq {
-  color: #333;
-}
-.ms-print .ms-result,
-.ms-print .ms-notes {
-  font-size: 0.86em;
-  white-space: normal;
-  padding-inline: 2.2pt;
-}
-.ms-print .ms-st-muted,
-.ms-print tr.ms-inactive > td {
-  color: #555;
-  opacity: 1;
-}
-.ms-print tr {
-  break-inside: avoid;
-}
-/* عرض ثابت لأعمدة الخلاصة حتى تذهب المساحة الباقية لأعمدة الدرجات */
-.print-ms-a3 .ms-print .ms-result {
-  width: 30mm;
-}
-.print-ms-a3 .ms-print .ms-notes {
-  width: 26mm;
-}
-.print-ms-a4 .ms-print .ms-result {
-  width: 22mm;
-}
-.print-ms-a4 .ms-print .ms-notes {
-  width: 16mm;
-}
-/* ترويسة الطباعة المضغوطة */
-.ms-print-head {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  gap: 8mm;
-  padding-bottom: 1.6mm;
-  border-bottom: 0.6mm solid #1f3864;
-  color: #000;
-}
-.ms-print-side {
-  display: flex;
-  flex-direction: column;
-  font-size: 9pt;
-  line-height: 1.45;
-}
-.ms-print-side b {
-  font-size: 10pt;
-}
-.ms-print-end {
-  text-align: left;
-}
-.ms-print-title {
-  display: flex;
-  align-items: center;
-  gap: 4mm;
-  text-align: center;
-}
-.ms-print-title img {
-  width: 14mm;
-  height: 14mm;
-}
-.ms-print-title h1 {
-  margin: 0;
-  font-size: 14.5pt;
-  font-weight: 700;
-  line-height: 1.35;
-  color: #1f3864;
-}
-.ms-print-title p {
-  margin: 0;
-  font-size: 10pt;
-  font-weight: 600;
-  color: #0b5a3a;
-}
-.ms-print-meta {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 1mm 6mm;
-  margin: 1.4mm 0 1.8mm;
-  font-size: 8pt;
-  color: #222;
-}
-.ms-legend-print {
-  margin-top: 4pt;
-  font-size: 7.6pt;
-  color: #222;
-  gap: 2pt 10pt;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-.ms-legend-print b,
-.ms-legend-print .ms-legend-formula {
-  color: #000;
-}
-.ms-legend-print .ms-chip {
-  border-color: #555;
-}
-.ms-legend-print .ms-chip-r1 {
-  background: #f2f2f2;
-}
-.ms-legend-print .ms-chip-r2 {
-  background: #ddebf7;
-}
-.ms-legend-print .ms-chip-final {
-  background: #fff2cc;
-}
-.ms-legend-print .ms-chip-dec {
-  background: #ffd966;
-}
-.ms-legend-print .ms-chip-carry {
-  background: #f8cbad;
-}
-.ms-legend-print .ms-chip-upd {
-  background: #c6e0b4;
-}
-.ms-legend-print .ms-chip-fail {
-  background: #fce4e1;
 }
 
 /* ===== نتيجة الامتحانات النهائية: ورقة A4 أفقية فيها نتيجتان ===== */
@@ -1745,12 +1618,6 @@
   .print-landscape {
     page: landscape;
   }
-  .print-ms-a3 {
-    page: ms-a3;
-  }
-  .print-ms-a4 {
-    page: ms-a4;
-  }
   .print-table {
     width: 100%;
     border-collapse: collapse;
@@ -1818,24 +1685,10 @@
   size: A4 landscape;
 }
 
-/* الماستر شيت: A3 أفقية (الأوضح) أو A4 أفقية، مع ترقيم الصفحات حيث يدعمه المتصفح */
+/* الماستر شيت: A3 أفقية دائماً، وهوامشها داخل الورقة نفسها (src/components/master-print.css) */
 @page ms-a3 {
   size: A3 landscape;
-  margin: 5mm 5mm 7mm;
-  @bottom-center {
-    content: 'صفحة ' counter(page) ' من ' counter(pages);
-    font-size: 7pt;
-    color: #555;
-  }
-}
-@page ms-a4 {
-  size: A4 landscape;
-  margin: 5mm 5mm 7mm;
-  @bottom-center {
-    content: 'صفحة ' counter(page) ' من ' counter(pages);
-    font-size: 7.5pt;
-    color: #555;
-  }
+  margin: 0;
 }
 
 @page official {

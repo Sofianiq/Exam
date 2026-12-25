@@ -199,6 +199,7 @@ function verifiedRow(x: VerifiedSubject, settings: VerifiedResult['settings']): 
     finalPassed,
     finalBelowMin: finalTotal != null && finalTotal >= pass && finalPassed === false,
     decision: null,
+    beforeDecision: null,
     byDecision,
     r2Raw: x.r2_total,
     overridden: override != null,

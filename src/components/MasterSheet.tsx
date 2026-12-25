@@ -9,12 +9,15 @@ import { useSession } from '../app/session'
 import { backend } from '../data'
 import { bandCounts } from '../lib/calc'
 import { CARRIED_LEGEND } from '../lib/carried'
-import { displayName, fmtDate, fmtNum, fmtPct, unitsLabel, yearLabel } from '../lib/format'
-import { SHIFT_LONG, STATUS_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
+import { displayName, fmtNum, fmtPct, unitsLabel, yearLabel } from '../lib/format'
+import { STATUS_LABEL, TERM_LABEL } from '../lib/labels'
 import { canManageDepartment } from '../lib/perm'
 import type { ClassKey, Subject, Term } from '../lib/types'
+import { msPages } from '../app/masterPages'
 import { useConfirm, useToast } from './feedback'
-import { PrintSignatures } from './PrintParts'
+import { MasterSheets, type MasterPrintProps } from './MasterPrint'
+import { ScaledSheets } from './ScaledSheets'
+import { StruckGrade } from './StruckGrade'
 import { LoadError } from './LoadError'
 import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, Segmented, cx, buttonClass } from './ui'
 
@@ -29,32 +32,13 @@ const STATUS_CLASS: Record<string, string> = {
   none: 'ms-st-muted',
 }
 
-/** ورقة الطباعة: A3 أفقية (الأوضح) أو A4 أفقية */
-type Paper = 'a3' | 'a4'
-const PAPER_KEY = 'exam.master.paper'
-const readPaper = (): Paper => {
-  try {
-    return localStorage.getItem(PAPER_KEY) === 'a4' ? 'a4' : 'a3'
-  } catch {
-    return 'a3'
-  }
-}
-
 export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term | 0 }) {
   const printing = usePrinting()
   const s = useSession()
   const toast = useToast()
   const confirm = useConfirm()
   const invalidate = useInvalidate()
-  const [paper, setPaperState] = useState<Paper>(readPaper)
-  const setPaper = (p: Paper) => {
-    setPaperState(p)
-    try {
-      localStorage.setItem(PAPER_KEY, p)
-    } catch {
-      /* التخزين معطل: يبقى الاختيار للجلسة الحالية */
-    }
-  }
+  const [view, setView] = useState<'table' | 'sheets'>('table')
   const [order, setOrder] = useState<MsOrder>('seq')
   const [show, setShow] = useState<MsShow>('all')
   const data = useClassResults(classKey, term, s.settings)
@@ -92,6 +76,21 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
   const top = [...active].filter((r) => r.rank != null).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)).slice(0, 5)
   const totalUnits = subjects.reduce((a, x) => a + (x.units ?? 0), 0)
   const missingUnits = subjects.some((x) => !x.units)
+  const decided = rows.some((r) => r.results.some((x) => x.beforeDecision != null))
+  const sheets = msPages(viewRows).length + (show === 'all' ? 1 : 0)
+  const print: MasterPrintProps = {
+    data,
+    rows: viewRows,
+    annual: compact,
+    show,
+    order,
+    settings: s.settings,
+    dept,
+    stage: classKey.stage,
+    shift: classKey.shift,
+    termLabel: term === 0 ? 'النتيجة السنوية' : `الفصل الدراسي ${term === 1 ? 'الأول' : 'الثاني'}`,
+    year: yearLabel(s.years.find((y) => y.id === classKey.year_id)?.label),
+  }
 
   const editNote = async (r: StudentResultRow) => {
     const v = await confirm({
@@ -170,24 +169,17 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
                 <Link to={resultsLink} className={buttonClass('secondary', 'sm')}>
                   <IdCard /> نتائج الطلبة (طباعة)
                 </Link>
-                <Segmented<Paper>
-                  size="sm"
-                  value={paper}
-                  onChange={setPaper}
-                  options={[
-                    { value: 'a3', label: 'ورق A3' },
-                    { value: 'a4', label: 'ورق A4' },
-                  ]}
-                />
                 <Button
                   size="sm"
                   icon={<Printer className="size-4" />}
+                  disabled={viewRows.length === 0}
+                  data-master-print-button
                   onClick={() => {
-                    void backend.logEvent('report.print', `طباعة الماستر شيت (${paper.toUpperCase()}) — ${dept?.name} — المرحلة ${classKey.stage}`)
+                    void backend.logEvent('report.print', `طباعة الماستر شيت (A3، ${sheets} ورقة) — ${dept?.name} — المرحلة ${classKey.stage}`)
                     printPage()
                   }}
                 >
-                  طباعة / PDF
+                  طباعة A3 ({sheets === 1 ? 'ورقة واحدة' : sheets === 2 ? 'ورقتان' : `${sheets} ${sheets < 11 ? 'أوراق' : 'ورقة'}`})
                 </Button>
                 <Button size="sm" variant="primary" icon={<FileSpreadsheet className="size-4" />} onClick={() => void exportExcel()}>
                   تصدير Excel (كامل)
@@ -195,8 +187,17 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
               </>
             }
           />
-          <MasterLegend compact={compact} updated={updated} />
+          <MasterLegend compact={compact} updated={updated} decided={decided} />
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-5 py-2.5 text-xs text-muted">
+            <Segmented<'table' | 'sheets'>
+              size="sm"
+              value={view}
+              onChange={setView}
+              options={[
+                { value: 'table', label: 'الجدول' },
+                { value: 'sheets', label: 'معاينة أوراق الطباعة' },
+              ]}
+            />
             <span className="flex items-center gap-2">
               ترتيب الطلبة:
               <Segmented<MsOrder>
@@ -223,13 +224,19 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
             </span>
             {filtered && <span className="text-gold-text">الطباعة وExcel بالترتيب والعرض المختارين</span>}
           </div>
-          <div className="max-h-[74vh] overflow-auto scrollbar-thin">
-            {viewRows.length === 0 ? (
-              <EmptyState icon={<Sheet className="size-5" />} title={`لا يوجد طلبة: ${MS_SHOW_LABEL[show]}`} />
-            ) : (
+          {viewRows.length === 0 ? (
+            <EmptyState icon={<Sheet className="size-5" />} title={`لا يوجد طلبة: ${MS_SHOW_LABEL[show]}`} />
+          ) : view === 'sheets' ? (
+            <div className="max-h-[80vh] overflow-auto bg-surface-3 p-4 scrollbar-thin" data-master-preview>
+              <ScaledSheets width={A3_PX}>
+                <MasterSheets {...print} />
+              </ScaledSheets>
+            </div>
+          ) : (
+            <div className="max-h-[74vh] overflow-auto scrollbar-thin">
               <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} onNote={manage ? editNote : undefined} />
-            )}
-          </div>
+            </div>
+          )}
         </Card>
 
         <div className="grid gap-4 lg:grid-cols-3">
@@ -282,54 +289,18 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
         </div>
       </div>
 
-      {/* نسخة الطباعة (أفقي) — تُرسم عند الطباعة فقط */}
+      {/* أوراق الطباعة A3 — تُرسم عند الطباعة فقط */}
       {printing && (
-        <div className={cx('print-only', paper === 'a3' ? 'print-ms-a3' : 'print-ms-a4')} data-master-print={paper}>
-          {/* ترويسة مضغوطة: تترك أكبر مساحة ممكنة للجدول */}
-          <header className="ms-print-head">
-            <div className="ms-print-side">
-              <b>{s.settings.university_name}</b>
-              <span>{s.settings.college_name}</span>
-              <span>قسم {dept?.name}</span>
-            </div>
-            <div className="ms-print-title">
-              <img src="./logo.png" alt="" />
-              <div>
-                <h1>الماستر شيت لدرجات الطلبة</h1>
-                <p>
-                  المرحلة {stageShort(classKey.stage)} — {SHIFT_LONG[classKey.shift]} — {termLabel}
-                </p>
-              </div>
-            </div>
-            <div className="ms-print-side ms-print-end">
-              <b>اللجنة الامتحانية</b>
-              <span>العام الدراسي: {yearLabel(s.years.find((y) => y.id === classKey.year_id)?.label)}</span>
-              <span>تاريخ الطباعة: {fmtDate(new Date())}</span>
-            </div>
-          </header>
-          <div className="ms-print-meta">
-            <span>عدد الطلبة: {show === 'all' ? rows.length : `${viewRows.length} (${MS_SHOW_LABEL[show]}) من ${rows.length}`}</span>
-            {order !== 'seq' && <span>الترتيب: {order === 'name' ? 'أبجدي' : 'حسب المعدل'}</span>}
-            <span>عدد المواد: {n}</span>
-            <span>مجموع الوحدات: {totalUnits}</span>
-            <span>درجة النجاح: {s.settings.pass_mark}</span>
-            <span>
-              المواد المعتمدة: {approved} من {n}
-            </span>
-            <span>المعدل: موزون بالوحدات</span>
-          </div>
-          <MasterTable subjects={subjects} rows={viewRows} compact={compact} subjectStats={subjectStats} print paper={paper} />
-          <MasterLegend compact={compact} updated={updated} print />
-          <PrintSignatures
-            compact
-            labels={['مقرر القسم', 'المدقق', 'رئيس القسم', 'رئيس اللجنة الامتحانية', 'عميد الكلية']}
-            names={[null, null, dept?.head_name, s.settings.committee_head_name, s.settings.dean_name]}
-          />
+        <div className="print-only" data-master-print>
+          <MasterSheets {...print} />
         </div>
       )}
     </>
   )
 }
+
+/** عرض ورقة A3 الأفقية بالبكسل (96 نقطة للبوصة) */
+const A3_PX = (420 / 25.4) * 96
 
 const EMPTY_VALUES = {
   cw_theory: null,
@@ -343,10 +314,10 @@ const EMPTY_VALUES = {
   r2_special: null,
 }
 
-/** مفتاح قراءة ألوان ورموز الماستر شيت (على الشاشة وفي الطباعة) */
-function MasterLegend({ compact, updated, print }: { compact: boolean; updated: boolean; print?: boolean }) {
+/** مفتاح قراءة ألوان ورموز الماستر شيت على الشاشة (وللورقة المطبوعة مفتاحها في MasterPrint) */
+function MasterLegend({ compact, updated, decided }: { compact: boolean; updated: boolean; decided: boolean }) {
   return (
-    <div className={cx('ms-legend', print ? 'ms-legend-print' : 'border-b border-line px-5 py-2.5')}>
+    <div className="ms-legend border-b border-line px-5 py-2.5">
       <b>مفتاح القراءة:</b>
       {!compact && (
         <>
@@ -361,9 +332,15 @@ function MasterLegend({ compact, updated, print }: { compact: boolean; updated: 
       <span>
         <i className="ms-chip ms-chip-final" /> الدرجة النهائية
       </span>
-      <span>
-        <i className="ms-chip ms-chip-dec" /> درجة نهائية معدلة بقرار (ق)
-      </span>
+      {decided && (
+        <span data-legend-decision>
+          <span className="ms-decided">
+            <StruckGrade text="48" />
+            50
+          </span>
+          درجة القرار: السابقة مشطوبة، وبجانبها الدرجة بعد القرار
+        </span>
+      )}
       <span>
         <i className="ms-chip ms-chip-carry" /> مادة محمل بها الطالب
       </span>
@@ -377,26 +354,17 @@ function MasterLegend({ compact, updated, print }: { compact: boolean; updated: 
       </span>
       {compact && <span>د2 = حُسمت في الدور الثاني</span>}
       <span>غ = غائب · ح = محروم · م = مؤجل</span>
-      <span className="ms-legend-formula">
-        مجموع الدرجات = Σ (الدرجة النهائية × وحدات المادة) · المعدل = مجموع الدرجات ÷ مجموع الوحدات
-      </span>
+      <span className="ms-legend-formula">مجموع الدرجات = Σ (الدرجة النهائية × وحدات المادة) · المعدل = مجموع الدرجات ÷ مجموع الوحدات</span>
     </div>
   )
 }
 
 const TONE_CLASS: Record<MsTone, string> = {
   r2: 'ms-t-r2',
-  decision: 'ms-t-dec',
   carried: 'ms-t-carry',
   updated: 'ms-t-upd',
   fail: 'ms-t-fail',
   special: 'ms-t-special',
-}
-
-/** حجم خط الطباعة حسب الورقة وعدد أعمدة الدرجات حتى يتسع الجدول لعرض الصفحة */
-function printFont(paper: Paper, cols: number) {
-  if (paper === 'a3') return cols > 54 ? '6pt' : cols > 44 ? '6.6pt' : cols > 34 ? '7.3pt' : cols > 24 ? '8pt' : '8.8pt'
-  return cols > 40 ? '4.8pt' : cols > 30 ? '5.4pt' : cols > 20 ? '6.2pt' : '7.2pt'
 }
 
 /**
@@ -409,20 +377,15 @@ function MasterTable({
   rows,
   compact,
   subjectStats,
-  print,
-  paper = 'a3',
   onNote,
 }: {
   subjects: Subject[]
   rows: StudentResultRow[]
   compact: boolean
   subjectStats: ReturnType<typeof useClassResults>['subjectStats']
-  print?: boolean
-  paper?: Paper
   onNote?: (r: StudentResultRow) => void
 }) {
   const groups = masterGroups(subjects, rows, compact)
-  const cols = groups.reduce((a, g) => a + g.cols.length, 0)
   const caption = TOTALS_CAPTION
   // في النتيجة السنوية تُجمع المواد تحت عنوان فصلها
   const termGroups = compact ? [1, 2].map((t) => ({ term: t as Term, count: subjects.filter((x) => x.term === t).length })).filter((g) => g.count > 0) : []
@@ -437,22 +400,18 @@ function MasterTable({
           <span className="ms-subject-name">{groupTitle(g.subject)}</span>
           <span className="ms-subject-units">{groupUnits(g.subject)}</span>
         </span>
-        {!print && (
-          <span className="mt-1 flex justify-center">
-            <StatusDot status={g.subject.status} />
-          </span>
-        )}
+        <span className="mt-1 flex justify-center">
+          <StatusDot status={g.subject.status} />
+        </span>
       </th>
     ) : (
       <th key={g.subject.id} colSpan={g.cols.length} className={cx('ms-subject ms-g0', g.index % 2 ? 'ms-subj-b' : 'ms-subj-a')}>
         <span className="ms-subject-name">{groupTitle(g.subject)}</span>
         <span className="ms-subject-units">
           ({groupUnits(g.subject)})
-          {!print && (
-            <span className="ms-dot">
-              <StatusDot status={g.subject.status} />
-            </span>
-          )}
+          <span className="ms-dot">
+            <StatusDot status={g.subject.status} />
+          </span>
         </span>
       </th>
     )
@@ -467,7 +426,7 @@ function MasterTable({
   )
 
   return (
-    <table className={cx('ms', print ? 'ms-print' : 'ms-screen', compact && 'ms-compact')} style={print ? { fontSize: printFont(paper, cols) } : undefined}>
+    <table className={cx('ms ms-screen', compact && 'ms-compact')}>
       <thead>
         <tr>
           <th rowSpan={headRows} className="ms-seq">
@@ -540,22 +499,25 @@ function MasterTable({
             <tr key={row.student.id} className={cx(inactive && 'ms-inactive', (i + 1) % 5 === 0 && 'ms-five', i % 2 === 1 && 'ms-zebra')}>
               <td className="ms-seq">{i + 1}</td>
               <td className="ms-name">
-                {print ? (
-                  row.student.full_name
-                ) : (
-                  <Link to={`/student/${row.student.id}`} className="hover:text-primary-text hover:underline">
-                    {row.student.full_name}
-                  </Link>
-                )}
+                <Link to={`/student/${row.student.id}`} className="hover:text-primary-text hover:underline">
+                  {row.student.full_name}
+                </Link>
               </td>
               {groups.map((g) =>
                 g.cols.map((c, k) => {
                   const cell = masterCell(g, c, row, compact)
                   const g0 = compact ? !grouped || startsTerm(g.index) : k === 0
                   return (
-                    <td key={`${g.subject.id}-${k}`} title={print ? undefined : cell.hint} className={cx(`ms-c-${c.kind}`, g0 && 'ms-g0', cell.tone && TONE_CLASS[cell.tone], cell.tone === 'fail' && 'print-fail')}>
-                      {cell.text}
-                      {cell.mark && <sup className={cell.mark === 'د2' ? 'ms-mark-r2' : 'ms-mark-dec'}>{cell.mark}</sup>}
+                    <td key={`${g.subject.id}-${k}`} title={cell.hint} className={cx(`ms-c-${c.kind}`, g0 && 'ms-g0', cell.tone && TONE_CLASS[cell.tone])}>
+                      {cell.before != null ? (
+                        <span className="ms-decided">
+                          <StruckGrade text={fmtNum(cell.before)} />
+                          {cell.text}
+                        </span>
+                      ) : (
+                        cell.text
+                      )}
+                      {cell.mark && <sup className={cell.mark === 'د2' ? 'ms-mark-r2' : 'ms-mark-upd'}>{cell.mark}</sup>}
                     </td>
                   )
                 }),
@@ -586,6 +548,7 @@ function MasterTable({
           { label: 'أدنى درجة', f: (j: number) => fmtNum(subjectStats[j].min) },
           { label: 'عدد الناجحين', f: (j: number) => String(subjectStats[j].pass) },
           { label: 'عدد الراسبين', f: (j: number) => String(subjectStats[j].fail) },
+          ...(subjectStats.some((x) => x.special) ? [{ label: 'غائب أو محروم أو مؤجل', f: (j: number) => String(subjectStats[j].special) }] : []),
           { label: 'نسبة النجاح', f: (j: number) => fmtPct(subjectStats[j].passRate) },
         ].map((r) => (
           <tr key={r.label}>

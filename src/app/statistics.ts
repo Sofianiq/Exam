@@ -223,7 +223,8 @@ function subjectStat(subject: Subject, rows: StudentResultRow[], j: number, sett
   const second = rows.filter((r) => !r.summary.bar).map((r) => r.results[j]).filter((r) => r.complete && r.needsR2)
   const totals = results.map((r) => r.finalTotal).filter((t): t is number => t != null)
   const pass = results.filter((r) => r.finalPassed === true).length
-  const fail = results.filter((r) => r.finalPassed === false).length
+  // المؤجل لم يؤدِّ امتحانه بعد، فلا يُعدّ راسباً في المادة
+  const fail = results.filter((r) => r.finalPassed === false && r.finalSpecial !== 'postponed').length
   const special = (code: string) => results.filter((r) => r.special === code).length
   return {
     subject,

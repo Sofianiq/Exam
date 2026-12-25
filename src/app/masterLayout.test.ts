@@ -132,6 +132,8 @@ describe('master sheet layout (order of the committee program)', () => {
   it('shows only the final grade per subject in the annual result', () => {
     const groups = masterGroups(data.subjects, data.rows, true)
     expect(groups.map((g) => g.cols.map((c) => c.kind))).toEqual([['final'], ['final'], ['final']])
+    // المادة التي فيها درجة قرار تتسع خانتها للدرجتين
+    expect(groups.map((g) => g.decided)).toEqual([false, true, false])
   })
 
   it('fills each cell and marks decision, round 2, carried and failed grades', () => {
@@ -141,8 +143,10 @@ describe('master sheet layout (order of the committee program)', () => {
     const cells = (g: (typeof groups)[number], row: (typeof data.rows)[number]) => g.cols.map((c) => masterCell(g, c, row, false))
     // الأول: 30 | 15 | 30 | — | — | 75
     expect(cells(g1, r1).map((c) => c.text)).toEqual(['30', '15', '30', '', '', '75'])
-    // درجة القرار: الدرجة النهائية 50 مظللة بلون القرار مع «ق»
-    expect(cells(g2, r1).at(-1)).toMatchObject({ text: '50', tone: 'decision', mark: 'ق' })
+    // درجة القرار: 48 مشطوبة وبجانبها 50 في خانة واحدة، دون حرف «ق»
+    expect(cells(g2, r1).at(-1)).toMatchObject({ text: '50', value: 50, before: 48 })
+    expect(cells(g2, r1).at(-1)!.mark).toBeUndefined()
+    expect(cells(g2, r2).at(-1)!.before).toBeUndefined()
     // الثاني: درجات الدور الثاني مظللة، والنهائية 57 (20 + 12 + 25)
     const c2 = cells(g1, r2)
     expect(c2.map((c) => c.text)).toEqual(['20', '5', '10', '12', '25', '57'])
@@ -158,6 +162,25 @@ describe('master sheet layout (order of the committee program)', () => {
     // النتيجة السنوية: علامة «د2» لما حُسم في الدور الثاني
     const compact = masterGroups(data.subjects, data.rows, true)
     expect(masterCell(compact[0], compact[0].final, r2, true)).toMatchObject({ text: '57', mark: 'د2' })
+  })
+
+  it('سطر التفسير تحت الدرجة المطبوعة: المجموع قبل خصم الدور الثاني، والدرجة المثبتة، والمحدّثة بامتحان التحميل', () => {
+    const one = (sub: Subject, v: Partial<Grade>, over: Partial<Settings> = {}, compact = false) => {
+      const res = buildClassResults([sub], [students[0]], [grade(sub.id, 's1', v)], { ...settings, ...over })
+      const g = masterGroups(res.subjects, res.rows, compact)[0]
+      return masterCell(g, g.final, res.rows[0], compact)
+    }
+    const r2 = { cw_theory: 20, final_theory: 10, r2_final_theory: 44 }
+    // 20 + 44 = 64، وبعد خصم 10 درجات 54
+    expect(one(terms, r2, { second_round_deduction: 10 })).toMatchObject({ text: '54', note: '(64)' })
+    expect(one(terms, r2).note).toBeUndefined()
+    // في السنوية لا تظهر أجزاء الدرجة، فيكفي «د2»
+    expect(one(terms, r2, { second_round_deduction: 10 }, true)).toMatchObject({ text: '54', note: 'د2', mark: 'د2' })
+    expect(one(terms, { cw_theory: 20, final_theory: 28, final_override: 50 })).toMatchObject({ text: '50', note: 'مثبتة' })
+    expect(one(terms, { cw_theory: 20, final_theory: 40, final_override: 60 }).note).toBeUndefined()
+    // وزارية مجموعها 55 ولم تُجتز: يُذكر السبب تحتها (CLAUDE.md القسم 2 البند 6)
+    const min = subject('m', 'وزارية', 2, { practical_max: 0, final_max: 60, ministerial: true, final_min: 30 })
+    expect(one(min, { cw_theory: 30, final_theory: 25 })).toMatchObject({ text: '55', tone: 'fail', note: 'دون 30', hint: 'الامتحان التقويمي 25 أقل من 30' })
   })
 
   it('totals = Σ(final × units) and average = total ÷ units (weighted system)', () => {

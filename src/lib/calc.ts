@@ -107,6 +107,8 @@ export interface RowResult {
   finalBelowMin: boolean
   /** درجات القرار المستخدمة في الدور الذي حُسمت به المادة */
   decision: number | null
+  /** الدرجة النهائية لولا درجات القرار (48 في 48 + 2 = 50)؛ null إن لم يغيّرها قرار */
+  beforeDecision: number | null
   /** نجح بقرار: لولا درجات القرار لما بلغ درجة النجاح */
   byDecision: boolean
   /** مجموع الدور الثاني قبل الخصم */
@@ -154,16 +156,20 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
   const hasR2Values = comps.some((c) => c.group === 'final' && val(R2_OF[c.key] as R2Component) != null)
   let r2Total: number | null = null
   let r2Raw: number | null = null
+  let r2Undecided: number | null = null
   if (r2Special == null && coursework != null && r2FinalSum != null && hasR2Values) {
     // المؤجل بعذر: دوره الثاني يُعد دوراً أول فلا خصم ولا سقف
     const postponed = special === 'postponed'
     const cap = postponed ? 100 : (settings.second_round_cap ?? 100)
     const deduction = postponed ? 0 : (subject.r2_deduction ?? settings.second_round_deduction ?? 0)
-    r2Raw = roundGrade(coursework + r2FinalSum + dec2)
     // يُخصم من الناجح في الدور الثاني فقط، على ألا تقل درجته عن درجة النجاح
-    const passes = r2Raw >= settings.pass_mark && minOk(r2FinalSum)
-    const afterDeduction = passes && deduction > 0 ? Math.max(settings.pass_mark, roundGrade(r2Raw - deduction)) : r2Raw
-    r2Total = Math.min(afterDeduction, cap)
+    const settle = (raw: number) => {
+      const passes = raw >= settings.pass_mark && minOk(r2FinalSum)
+      return Math.min(passes && deduction > 0 ? Math.max(settings.pass_mark, roundGrade(raw - deduction)) : raw, cap)
+    }
+    r2Raw = roundGrade(coursework + r2FinalSum + dec2)
+    r2Total = settle(r2Raw)
+    r2Undecided = settle(roundGrade(coursework + r2FinalSum))
   }
   const r2Complete = r2Special != null || r2Total != null
   const useR2 = needsR2 && r2Complete
@@ -174,6 +180,7 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
   const finalBelowMin = override != null ? false : useR2 ? r2BelowMin : belowFinalMin
   const finalPassed = finalTotal != null ? finalTotal >= settings.pass_mark && !finalBelowMin : finalSpecial != null ? false : null
   const usedDecision = useR2 ? dec2 : dec1
+  const undecided = useR2 ? r2Undecided : total != null ? roundGrade(coursework! + finalSum!) : null
   return {
     coursework: comps.some((c) => c.group === 'coursework') ? coursework : null,
     finalSum: comps.some((c) => c.group === 'final') ? finalSum : null,
@@ -196,6 +203,7 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
     finalPassed,
     finalBelowMin,
     decision: usedDecision || null,
+    beforeDecision: override == null && usedDecision && finalTotal != null && undecided !== finalTotal ? undecided : null,
     byDecision: finalPassed === true && usedDecision > 0,
     r2Raw,
     overridden: override != null,
@@ -218,6 +226,8 @@ export interface SheetStats {
 export function sheetStats(results: RowResult[]): SheetStats {
   const totals = results.map((r) => r.total).filter((t): t is number => t != null)
   const pass = results.filter((r) => r.total != null && r.passed).length
+  // الغائب والمحروم غير مجتازين (CLAUDE.md القسم 1)؛ والمؤجل لم يؤدِّ امتحانه بعد
+  const judged = totals.length + results.filter((r) => r.special === 'absent' || r.special === 'banned').length
   return {
     count: results.length,
     complete: results.filter((r) => r.complete).length,
@@ -228,7 +238,7 @@ export function sheetStats(results: RowResult[]): SheetStats {
     max: totals.length ? Math.max(...totals) : null,
     min: totals.length ? Math.min(...totals) : null,
     avg: totals.length ? round2(totals.reduce((a, b) => a + b, 0) / totals.length) : null,
-    passRate: totals.length ? pass / totals.length : null,
+    passRate: judged ? pass / judged : null,
   }
 }
 

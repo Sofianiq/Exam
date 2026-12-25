@@ -200,31 +200,31 @@ const PRINTS = [
   },
   {
     id: '04',
-    name: 'الماستر شيت A3 — الفصل الأول',
+    name: 'الماستر شيت A3 — الفصل الأول (10 طلبة في الورقة، وورقة الخلاصة)',
     file: '04-master-a3-term1',
     path: () => '/class/d-cht/2/morning?tab=master&term=1',
-    trigger: (page) => printButton(page, 'طباعة / PDF'),
-    ready: '.print-only table.ms',
+    trigger: (page) => page.click('[data-master-print-button]'),
+    ready: '.print-only .mp-sheet',
   },
   {
     id: '05',
-    name: 'الماستر شيت A4 — الفصل الأول',
-    file: '05-master-a4-term1',
+    name: 'الماستر شيت A3 — المكملون وحدهم',
+    file: '05-master-a3-filtered',
     path: () => '/class/d-cht/2/morning?tab=master&term=1',
     before: async (page) => {
-      await page.getByRole('tab', { name: 'ورق A4' }).click()
+      await page.click('button:has-text("المكملون (")')
       await page.waitForTimeout(200)
     },
-    trigger: (page) => printButton(page, 'طباعة / PDF'),
-    ready: '.print-only table.ms',
+    trigger: (page) => page.click('[data-master-print-button]'),
+    ready: '.print-only .mp-sheet',
   },
   {
     id: '06',
     name: 'الماستر شيت A3 — النتيجة السنوية',
     file: '06-master-a3-annual',
     path: () => '/class/d-cht/2/morning?tab=master&term=0',
-    trigger: (page) => printButton(page, 'طباعة / PDF'),
-    ready: '.print-only table.ms',
+    trigger: (page) => page.click('[data-master-print-button]'),
+    ready: '.print-only .mp-sheet',
   },
   {
     id: '07',
