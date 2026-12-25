@@ -257,8 +257,8 @@ function AttendanceDialog({ rows, onClose, onPrint }: { rows: Round2Row[]; onClo
   const classes = new Set(chosen.map((r) => classOf(r.subject)))
   const needed = rules ? (subjectsQ.data ?? []).filter((x) => classes.has(classOf(x))) : chosen.map((r) => r.subject)
   const gradesQ = useGrades(needed.map((x) => x.id))
-  const loading = studentsQ.isLoading || (chosen.length > 0 && gradesQ.isLoading)
-  const error = studentsQ.error ?? gradesQ.error
+  const loading = studentsQ.isLoading || (rules && subjectsQ.isLoading) || (chosen.length > 0 && gradesQ.isLoading)
+  const error = studentsQ.error ?? (rules ? subjectsQ.error : null) ?? gradesQ.error
   const toggle = (id: string, on: boolean) =>
     setPicked((prev) => {
       const next = new Set(prev)

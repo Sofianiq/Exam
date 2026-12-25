@@ -59,7 +59,7 @@ export function SessionProvider({
   // تُحدَّث دورياً ليظهر فتح الإدخال وغلقه (وحجب الدرجات) لدى المستخدمين دون إعادة تحميل الصفحة
   const settingsQ = useQuery({ queryKey: ['settings'], queryFn: () => backend.getSettings(), refetchInterval: 60_000 })
   const deptsQ = useQuery({ queryKey: ['departments'], queryFn: () => backend.listDepartments(), refetchInterval: 60_000 })
-  const yearsQ = useQuery({ queryKey: ['years'], queryFn: () => backend.listYears() })
+  const yearsQ = useQuery({ queryKey: ['years'], queryFn: () => backend.listYears(), refetchInterval: 60_000 })
   const profilesQ = useQuery({ queryKey: ['profiles'], queryFn: () => backend.listProfiles() })
 
   const [yearPref, setYearPref] = useState<string | null>(() => {

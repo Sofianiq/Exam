@@ -1,7 +1,8 @@
 import { Fragment, type CSSProperties } from 'react'
 import { MS_SHOW_LABEL, TOTALS_CAPTION, groupTitle, groupUnits, masterCell, masterGroups, masterTotals, type MsCell, type MsGroup, type MsOrder, type MsShow } from '../app/masterLayout'
-import { MS_HEIGHT, MS_PAGE_ROWS, MS_SHEET, RESULT_PT, fitDigits, fitText, msLayout, msPageTotals, msPages, statusBrief, type MsLayout, type MsPage } from '../app/masterPages'
+import { MS_HEIGHT, MS_PAGE_ROWS, MS_SHEET, RESULT_PT, fitDigits, msLayout, msPageTotals, msPages, statusBrief, type MsLayout, type MsPage } from '../app/masterPages'
 import { atYearEnd, overallGrade, type ClassResults, type StudentResultRow } from '../app/results'
+import { FONT, fitText } from '../app/textFit'
 import { bandCounts } from '../lib/calc'
 import { fmtDate, fmtNum, fmtPct } from '../lib/format'
 import { SHIFT_LONG, TERM_LABEL, stageShort } from '../lib/labels'
@@ -149,7 +150,7 @@ function Strip({ data, rows, show, order, settings }: MasterPrintProps) {
 /** نص عمودي يُقرأ من الأسفل إلى الأعلى كما في السجل، بارتفاع معلوم يتسع له */
 function Vertical({ text, sub, height, max = 8.8 }: { text: string; sub?: string; height: number; max?: number }) {
   return (
-    <span className="mp-v" style={{ height: mm(height), fontSize: pt(fitText(sub ? `${text}  ${sub}` : text, height, 1, max, 6, sub ? 0.46 : 0.41)) }}>
+    <span className="mp-v" style={{ height: mm(height), fontSize: pt(fitText(sub ? `${text}  ${sub}` : text, height, 1, max, FONT.plexSemi)) }}>
       {text} {sub && <small>{sub}</small>}
     </span>
   )
@@ -169,8 +170,8 @@ function PageTable({ page, groups, layout: l, annual, twoTerms, last, total }: {
     const lines = annual ? 4 : 2
     return (
       <th key={g.subject.id} colSpan={g.cols.length} className={cx('mp-subject', i % 2 ? 'mp-b' : 'mp-a', starts(i) && 'mp-g')}>
-        <b style={{ fontSize: pt(fitText(groupTitle(g.subject), w - 1.6, lines, annual ? 9.5 : 11)) }}>{keepNumber(groupTitle(g.subject))}</b>
-        <small style={{ fontSize: pt(fitText(groupUnits(g.subject), w - 1.6, annual ? 2 : 1, 7.6, 5.5)) }}>{groupUnits(g.subject)}</small>
+        <b style={{ fontSize: pt(fitText(keepNumber(groupTitle(g.subject)), w - 1.4, lines, annual ? 9.5 : 11)) }}>{keepNumber(groupTitle(g.subject))}</b>
+        <small style={{ fontSize: pt(fitText(groupUnits(g.subject), w - 1.4, annual ? 2 : 1, 7.6, FONT.plex)) }}>{groupUnits(g.subject)}</small>
         {g.subject.status !== 'approved' && <em>غير معتمدة</em>}
       </th>
     )
@@ -191,7 +192,7 @@ function PageTable({ page, groups, layout: l, annual, twoTerms, last, total }: {
         {label(`${cols[0].label === 'النظري' && g.r1.length < 3 ? 'امتحان' : cols[0].label} ${name}`, cols[0].max, tall)}
       </th>
     ) : cols.length > 1 ? (
-      <th colSpan={cols.length} className={cx('mp-round', cls, first && 'mp-g')} style={{ fontSize: pt(fitText(name, cols.length * l.cols[g.index][0] - 1, 1, 9.4, 6, 0.41)) }}>
+      <th colSpan={cols.length} className={cx('mp-round', cls, first && 'mp-g')} style={{ fontSize: pt(fitText(name, cols.length * l.cols[g.index][0] - 1, 1, 9.4)) }}>
         {name}
       </th>
     ) : null

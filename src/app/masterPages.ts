@@ -88,18 +88,6 @@ export function msLayout(groups: MsGroup[], annual: boolean, twoTerms: boolean):
   }
 }
 
-/**
- * مقاس خط نص عربي (اسم مادة أو طالب) ليتسع في عرض وعدد أسطر: لا تُكسر كلمة ولا يتجاوز الخلية.
- * متوسط عرض الحرف مقاس من الخط نفسه: 0.35–0.47 من مقاسه (والمستعمل أعلاه، ليبقى هامش أمان).
- */
-export function fitText(text: string, width: number, lines: number, max: number, min = 6, char = 0.47): number {
-  const longest = Math.max(1, ...text.split(/\s+/).map((w) => w.length))
-  const byWord = width / (longest * char * PT)
-  // الالتفاف لا يملأ السطر كاملاً
-  const byLines = (width * lines * (lines > 1 ? 0.84 : 1)) / (Math.max(1, text.length) * char * PT)
-  return Math.max(min, Math.floor(Math.min(max, byWord, byLines) * 10) / 10)
-}
-
 type Row = Parameters<typeof masterCell>[2]
 
 /** مجموع كل عمود في الورقة: يقارنه المدقق بجمعه اليدوي. null = لا أرقام في العمود */

@@ -167,6 +167,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
   const classSubjectsQ = useSubjects(subject ? classKeyOf(subject) : { year_id: '' }, checkBar)
   const classGradesQ = useGrades(checkBar ? (classSubjectsQ.data ?? []).map((x) => x.id) : [])
   const barLoading = checkBar && (!classSubjectsQ.data || !classGradesQ.data)
+  const barFailed = checkBar ? failedQueries(classSubjectsQ, classGradesQ) : []
   const barred = useMemo(
     () => (checkBar && classSubjectsQ.data && classGradesQ.data ? barredFromRound2(classSubjectsQ.data, students, classGradesQ.data, s.settings) : new Map<string, never>()),
     [checkBar, classSubjectsQ.data, classGradesQ.data, students, s.settings],
@@ -539,6 +540,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
                     className="ms-auto"
                     icon={<ClipboardPen className="size-4" />}
                     data-attendance-print
+                    disabled={barLoading}
                     onClick={() => {
                       void backend.logEvent('report.print', `قائمة حضور الدور الثاني — ${subject.name}`)
                       setPrintWhat('attendance')
@@ -743,7 +745,9 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
             يجب على مقرر القسم إضافة أسماء الطلبة أولاً من صفحة «قائمة الطلبة».
           </Callout>
         ) : round === 2 ? (
-          barLoading ? (
+          barFailed.length > 0 ? (
+            <LoadError queries={barFailed} title="تعذر التحقق ممن يحق لهم الدور الثاني" />
+          ) : barLoading ? (
             <LoadingBlock label="جارٍ التحقق ممن يحق لهم الدور الثاني…" />
           ) : r2Students.length === 0 ? (
             <Callout tone="success" icon={<CheckCircle2 className="size-4" />} title="لا يوجد طلبة للدور الثاني">

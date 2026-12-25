@@ -1,6 +1,6 @@
 import qrcode from 'qrcode-generator'
 import { useMemo, type CSSProperties } from 'react'
-import { fitText } from '../app/masterPages'
+import { FONT, fitText, textWidth } from '../app/textFit'
 import { overallGrade, type ReportSection, type StudentReport } from '../app/results'
 import { gradeRanges, type ResultStatus, type Round1Bar, type RowResult, type StudentSummary } from '../lib/calc'
 import { fmtDate, yearLabel as isolatedYear } from '../lib/format'
@@ -224,7 +224,9 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
   const rowsCount = m.sections.reduce((a, s) => a + s.rows.length + (groups ? 1 : 0), 0)
   const notes = slipNotes(m, scope)
   const names = m.failed.join('، ')
-  const lines = (names ? Math.ceil((names.length + m.failedTitle.length) / 88) : 0) + (m.cleared ? 1 : 0) + notes.length
+  // أسطر قائمة المواد بعرض الوثيقة (122 مم) ومقاس خطها
+  const listLines = (text: string) => Math.ceil((textWidth(text, FONT.amiri) * (rowsCount > 12 ? 7.8 : 8.8) * (25.4 / 72) * 1.05) / 122)
+  const lines = (names ? listLines(`${m.failedTitle}: ${names}`) : 0) + (m.cleared ? listLines(`${CLEARED_TITLE}: ${m.cleared.names.join('، ')} — امتحان 2026 - 2027`) : 0) + notes.length
   const { compact, row, font } = slipMetrics(rowsCount, lines)
   // الأسماء الإنكليزية تظهر حين تُعرف لكل المواد ويتسع لها الصف: لا صف بلغتين وآخر بلغة
   const en = (term: Term, name: string) => english?.get(planKey(term, name))
@@ -272,26 +274,28 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
         </div>
 
         <dl className="slip-info">
-          <div className="name">
-            <dt>
-              <Bi ar="اسم الطالب" en="Student" />
-            </dt>
-            <dd style={{ fontSize: `${fitText(student.full_name, student.student_no ? 74 : 100, 1, compact ? 13.5 : 15.5, 8, 0.46)}pt` }}>{student.full_name}</dd>
-          </div>
-          {student.student_no && (
-            <div className="no">
+          <div className="who">
+            <div className="name">
               <dt>
-                <Bi ar="الرقم الجامعي" en="ID" />
+                <Bi ar="اسم الطالب" en="Student" />
               </dt>
-              <dd dir="ltr">{student.student_no}</dd>
+              <dd style={{ fontSize: `${fitText(student.full_name, student.student_no ? 52 : 97, 1, compact ? 13.5 : 15.5, FONT.amiriBold)}pt` }}>{student.full_name}</dd>
             </div>
-          )}
+            {student.student_no && (
+              <div className="no">
+                <dt>
+                  <Bi ar="الرقم الجامعي" en="ID" />
+                </dt>
+                <dd dir="ltr">{student.student_no}</dd>
+              </div>
+            )}
+          </div>
           <div className="cells">
             <div>
               <dt>
                 <Bi ar="القسم" en="Department" />
               </dt>
-              <dd style={{ fontSize: `${fitText(dept?.name ?? '', 40, 1, 9.6, 6.5, 0.46)}pt` }}>{dept?.name}</dd>
+              <dd style={{ fontSize: `${fitText(dept?.name ?? '', 42, 1, 9.6, FONT.amiriBold)}pt` }}>{dept?.name}</dd>
             </div>
             <div>
               <dt>
@@ -348,7 +352,7 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
                 <tr key={`${sec.term}-${r.name}`}>
                   <td className="c-n">{++n}</td>
                   <td className="c-name">
-                    <span style={{ fontSize: `${fitText(r.name, 53, 1, bilingual ? Math.min(font, row * 1.32) : font, 5.6, 0.41)}pt` }}>{r.name}</span>
+                    <span style={{ fontSize: `${fitText(r.name, 49.5, 1, bilingual ? Math.min(font, Math.floor(row * 13.2) / 10) : font, FONT.amiri)}pt` }}>{r.name}</span>
                     {bilingual && <i dir="ltr">{en(sec.term, r.name)}</i>}
                   </td>
                   <td className="c-u">{r.units ?? '—'}</td>
@@ -452,7 +456,7 @@ function Sign({ title, name }: { title: string; name: string | null | undefined 
     <div className="slip-sign">
       <b>{title}</b>
       <i />
-      <span style={{ fontSize: `${fitText(name || ' ', 25, 1, 7.8, 5.6, 0.41)}pt` }}>{name || '\u00a0'}</span>
+      <span style={{ fontSize: `${fitText(name || ' ', 24.5, 1, 7.8, FONT.amiri)}pt` }}>{name || '\u00a0'}</span>
     </div>
   )
 }

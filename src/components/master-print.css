@@ -304,7 +304,7 @@
   background: #f7f9f7;
 }
 .mp-table .mp-five > td {
-  border-bottom: 0.45mm solid var(--mp-strong);
+  border-bottom: 0.55mm solid var(--mp-strong);
 }
 .mp-table td.mp-seq {
   font-size: 11pt;

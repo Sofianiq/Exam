@@ -240,9 +240,6 @@
 
 /* ===== بيانات الطالب ===== */
 .slip-info {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   margin-top: 2mm !important;
   border-block: 0.2mm solid var(--s-gold-line);
 }
@@ -267,8 +264,9 @@
   gap: 2.4mm;
   height: 8.4mm;
 }
-.slip-info .name {
-  flex: 1;
+.slip-info .who {
+  display: flex;
+  justify-content: space-between;
 }
 .slip-info .name dd {
   white-space: nowrap;
@@ -285,9 +283,7 @@
 }
 .slip-info .cells {
   display: grid;
-  flex: none;
   grid-template-columns: 1.75fr 0.9fr 0.9fr 1.15fr;
-  width: 100%;
   border-top: 0.15mm solid var(--s-hair);
 }
 .slip-info .cells > div {

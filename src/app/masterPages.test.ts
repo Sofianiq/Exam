@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { StudentSummary } from '../lib/calc'
 import type { Grade, Settings, Student, Subject } from '../lib/types'
 import { masterGroups } from './masterLayout'
-import { MS_PAGE_ROWS, MS_SHEET, clipNames, fitDigits, fitText, msLayout, msPageTotals, msPages, statusBrief } from './masterPages'
+import { MS_PAGE_ROWS, MS_SHEET, clipNames, fitDigits, msLayout, msPageTotals, msPages, statusBrief } from './masterPages'
 import { buildClassResults } from './results'
 
 const settings = {
@@ -81,12 +81,8 @@ describe('الماستر شيت المطبوع: A3 وعشرة طلبة في ال
     ])
   })
 
-  it('مقاسات الخط: الرقم الثلاثي أصغر من الثنائي، والاسم الطويل يصغر ولا يُكسر', () => {
+  it('الرقم الثلاثي بخط أصغر من الثنائي في العمود نفسه', () => {
     expect(fitDigits(3, 8, 15)).toBeLessThan(fitDigits(2, 8, 15))
-    expect(fitText('فيزياء', 30, 2, 11)).toBe(11)
-    const long = fitText('حقوق الإنسان والديمقراطية وجرائم نظام البعث في العراق', 24, 2, 11)
-    expect(long).toBeLessThan(9)
-    expect(long).toBeGreaterThanOrEqual(6)
   })
 
   it('خانة النتيجة: كلمة وتحتها المواد أو السبب', () => {

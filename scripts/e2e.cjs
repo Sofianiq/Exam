@@ -450,6 +450,21 @@ async function main() {
   assert((await page.locator('.slip-preview [data-result-slip] svg[aria-label="رمز التحقق من النتيجة"]').count()) === 2, 'two copies with a QR code each')
   // لا يتجاوز محتوى النتيجة إطارها، والخط الأكاديمي محمّل
   assert(await page.locator('.slip-preview .slip-frame').evaluateAll((all) => all.every((f) => f.scrollHeight <= f.clientHeight + 1 && f.scrollWidth <= f.clientWidth + 1)), 'the result fits its frame')
+  // ولا يتراكب نصان في الوثيقة
+  const overlap = await page.locator('.slip-preview .slip-frame').first().evaluate((f) => {
+    const scale = f.getBoundingClientRect().width / f.offsetWidth
+    const leaf = 'span, b, dd, dt, h1, p, td, th, img, i'
+    const boxes = [...f.querySelectorAll(leaf)].filter((x) => !x.closest('.slip-ground') && !x.querySelector(leaf) && (x.textContent.trim() || x.tagName === 'IMG')).map((x) => [x, x.getBoundingClientRect()])
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const [r, q] = [boxes[i][1], boxes[j][1]]
+        const w = (Math.min(r.right, q.right) - Math.max(r.left, q.left)) / scale
+        const h = (Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top)) / scale
+        if (w > 2 && h > 5) return `${boxes[i][0].textContent} / ${boxes[j][0].textContent}`
+      }
+    return ''
+  })
+  assert(!overlap, `no overlapping text in the result (${overlap})`)
   assert(await page.evaluate(() => document.fonts.check('700 12pt "Amiri"', 'نتيجة 123')), 'result typeface loaded before printing')
   // ورقة A4 كاملة بدل نصفها
   await page.click('button:has-text("ورقة A4 كاملة")')
