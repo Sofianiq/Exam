@@ -61,7 +61,7 @@ export interface DemoDB {
   sessionUserId: string | null
 }
 
-export const DEMO_VERSION = 11
+export const DEMO_VERSION = 12
 export const DEMO_PASSWORD = '123456'
 
 function mulberry32(seed: number) {
@@ -109,6 +109,8 @@ interface SubjectSeed {
   /** حالة قائمة الدور الثاني ونسبة من أُدخلت درجاتهم من المكملين */
   r2Status?: SubjectStatus
   r2Fill?: number
+  /** درجات القرار: تسلسل الطالب (من الصفر) ← عددها */
+  decided?: Record<number, number>
   /** حالة السعي (افتراضياً: معتمد للقوائم المرسلة والمعتمدة، ومرفوع للمكتملة، وقيد الإدخال لغيرها) */
   cwStatus?: SubjectStatus
   cwNote?: string
@@ -286,7 +288,8 @@ export function createDemoDB(): DemoDB {
         const a = (ability.get(st.id) ?? 70) / 100
         const v = (max: number) => (max > 0 ? Math.max(0, Math.min(max, Math.round(max * (a + (rand() - 0.5) * 0.25)))) : null)
         let special: SpecialCode | null = null
-        if (seed.fill === 1 && i === 7 && idx % 2 === 0) special = 'absent'
+        // من له دور ثانٍ غاب بعذر (مؤجل)؛ والغائب بلا عذر راسب في الدور الأول ولا دور ثانياً له (تعليمات 11 لسنة 2026)
+        if (seed.fill === 1 && i === 7 && idx % 2 === 0) special = seed.r2Fill == null ? 'absent' : 'postponed'
         if (seed.fill === 1 && i === 15 && idx === 1) special = 'banned'
         const g: Grade = {
           subject_id: subj.id,
@@ -303,6 +306,11 @@ export function createDemoDB(): DemoDB {
           updated_at: iso(60 * 24 + i),
           updated_by: seed.teachers[0] ?? null,
           cw_updated_at: iso(60 * 24 + i),
+        }
+        // درجات القرار: طالب دون درجة النجاح بدرجات قليلة أكملها القرار إلى 50
+        const decision = seed.decided?.[i]
+        if (decision) {
+          Object.assign(g, seed.theoryOnly ? { cw_theory: 15, final_theory: 35 - decision } : { cw_theory: 13, cw_practical: 8, final_practical: 11, final_theory: 18 - decision }, { decision })
         }
         // السعي ما زال بيد التدريسي: لم يُدخل أعضاء اللجنة الامتحان النهائي بعد (تُسحب القيم بعد توليدها ليبقى تسلسل البيانات ثابتاً)
         if (cwStatus === 'draft' || cwStatus === 'returned') {
@@ -374,6 +382,8 @@ export function createDemoDB(): DemoDB {
       fill: term === 1 ? 1 : 0,
       r2Status: term === 1 ? (i < 4 ? 'approved' : 'draft') : undefined,
       r2Fill: term === 1 ? (i < 4 ? 1 : 0) : undefined,
+      // رقم المادة ← تسلسل الطالب من الصفر: درجات القرار
+      decided: term === 1 ? ({ 1: { 6: 2 }, 4: { 4: 5 }, 6: { 19: 1 } } as Record<number, Record<number, number>>)[i] : undefined,
     })),
   )
 

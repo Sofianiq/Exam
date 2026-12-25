@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bandCounts, componentsOf, computeRow, rankDescending, finalStats, sheetStats, summarizeStudent, type RowResult } from './calc'
-import type { Settings } from './types'
+import type { Grade, Settings } from './types'
 
 const settings: Settings = {
   university_name: '',
@@ -141,6 +141,14 @@ describe('statistics', () => {
     expect(sheetStats(rows)).toMatchObject({ pass: 1, fail: 1, special: 1 })
     expect(finalStats(rows)).toMatchObject({ count: 3, pass: 3, fail: 0, special: 0, min: 60, max: 80 })
   })
+  it('نسبة نجاح المادة: الغائب والمحروم غير مجتازين فيدخلان في المقام، والمؤجل ينتظر دوره فلا يدخل', () => {
+    const of = (...special: (Grade['special'] | null)[]) => finalStats(special.map((s) => computeRow(theory, s ? { ...g(20, null, null, null), special: s } : g(20, null, null, 60), settings)))
+    expect(of(null, null, null, 'absent')).toMatchObject({ pass: 3, fail: 0, special: 1, passRate: 0.75 })
+    expect(of(null, 'banned')).toMatchObject({ passRate: 0.5 })
+    expect(of(null, 'postponed')).toMatchObject({ passRate: 1 })
+    expect(of('absent')).toMatchObject({ passRate: 0 })
+    expect(of('postponed').passRate).toBeNull()
+  })
   it('ranks with ties like Excel RANK', () => {
     expect(rankDescending([80, 90, 80, null, 70])).toEqual([2, 1, 2, null, 4])
   })
@@ -204,6 +212,27 @@ describe('decision marks, round-2 deduction and overrides (legacy rules)', () =>
   it('applies round-2 decision marks and the deduction to absent/banned students', () => {
     const r = computeRow(legacy, { cw_theory: 20, special: 'banned', r2_final_theory: 28, r2_decision: 2 }, ded)
     expect(r).toMatchObject({ r2Raw: 50, r2Total: 50, finalPassed: true, byDecision: true, decision: 2 })
+  })
+  it('الدرجة قبل القرار: ما كانت ستكون عليه النهائية لولا درجات القرار، بدورها نفسه', () => {
+    const before = (v: Parameters<typeof computeRow>[1], s = settings) => {
+      const r = computeRow(legacy, v, s)
+      return [r.beforeDecision, r.finalTotal]
+    }
+    // 48 + 2 = 50
+    expect(before({ cw_theory: 20, final_theory: 28, decision: 2 })).toEqual([48, 50])
+    // قرار لم يبلغ به درجة النجاح يُعرض أيضاً: تغيّرت به الدرجة
+    expect(before({ cw_theory: 20, final_theory: 20, decision: 5 })).toEqual([40, 45])
+    // الدور الثاني: 20 + 28 = 48 راسب، ومع القرار 50. و58 بعد الخصم تصبح 60 (68 و70 قبل الخصم)
+    const bad = { cw_theory: 20, final_theory: 10 }
+    expect(before({ ...bad, r2_final_theory: 28, r2_decision: 2 }, ded)).toEqual([48, 50])
+    expect(before({ ...bad, r2_final_theory: 48, r2_decision: 2 }, ded)).toEqual([58, 60])
+    // قرار الدور الأول لا يُنسب إلى درجة حُسمت في الدور الثاني
+    expect(before({ ...bad, decision: 3, r2_final_theory: 40 }, ded)).toEqual([null, 50])
+    // بلا قرار، أو بقرار لم يغيّر الدرجة (الخصم أنزلها إلى 50 في الحالين)، أو بدرجة مثبتة، أو حالة خاصة
+    expect(before({ cw_theory: 30, final_theory: 30 })).toEqual([null, 60])
+    expect(before({ ...bad, r2_final_theory: 35, r2_decision: 2 }, ded)).toEqual([null, 50])
+    expect(before({ cw_theory: 20, final_theory: 28, decision: 2, final_override: 55 })).toEqual([null, 55])
+    expect(before({ cw_theory: 20, special: 'absent', decision: 2 })).toEqual([null, null])
   })
   it('uses a fixed final mark (settlement) over the computed one', () => {
     const r = computeRow(legacy, { cw_theory: 20, final_theory: 10, final_override: 64 }, ded)

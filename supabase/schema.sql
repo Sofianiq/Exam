@@ -371,7 +371,12 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 13 $$;
+language sql immutable set search_path = '' as $$ select 14 $$;
+
+-- الإصدار 14: المادة 8 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026 (من 2026-2027). من غاب بلا عذر عن الدور الأول، ومن لم يجتز
+-- أكثر من نصف المواد، لا يدخل الدور الثاني؛ إلا إذا صدر استثناء وزاري لتلك السنة. ولا يجوز تأجيل الدور الثاني (المادة 9).
+alter table public.academic_years add column if not exists allow_r2_over_half boolean not null default false;
+alter table public.academic_years add column if not exists allow_r2_absent boolean not null default false;
 
 -- الإصدار 13: امتحان المواد المحمل بها. الطالب «ناجح بالتحميل» يؤدي المادة في سنة لاحقة بسعي وامتحان جديدين (دور أول ثم ثانٍ)،
 -- والدرجة المعتمدة تحل محل القديمة في سجله، والقديمة تبقى في public.grades كما هي. وكل درجة عدد صحيح (49.5 ← 50، 49.4 ← 49).
@@ -689,6 +694,72 @@ language sql stable set search_path = '' as $$
   end
 $$;
 
+-- الراسبون في الدور الأول (المادة 8 من تعليمات 11 لسنة 2026، من 2026-2027) لكل طالب مع السبب:
+-- absence غاب بلا عذر عن الدور الأول في مادة، half لم يجتز أكثر من نصف مواد الفصلين، null يحق له الدور الثاني (أو للسنة استثناء وزاري).
+-- مطابق للدالة round1Bar في src/lib/calc.ts. داخلي: يُقرأ عبر الدالتين أدناه فقط.
+create or replace view public.round1_bars with (security_invoker = true) as
+select r.student_id, r.year_id, r.department_id,
+       case when r.absent > 0 and not r.allow_r2_absent then 'absence'
+            when r.terms = 2 and r.failed > ceil(r.n / 2.0) and not r.allow_r2_over_half then 'half' end as reason
+from (
+  select st.id as student_id, st.year_id, st.department_id, y.allow_r2_absent, y.allow_r2_over_half,
+         count(*) as n, count(distinct s.term) as terms,
+         count(*) filter (where g.special = 'absent') as absent,
+         -- المؤجل بعذر لا يُعدّ، والمحروم يُعدّ، والدرجة الناقصة (total فارغ) لا يُحكم عليها
+         count(*) filter (where g.special in ('absent', 'banned')
+                            or (g.special is null and (t.total < cfg.pass_mark or (t.total is not null and t.exam < s.final_min)))) as failed
+  from public.students st
+  join public.academic_years y on y.id = st.year_id and y.label >= '2026-2027'
+  join public.subjects s on s.year_id = st.year_id and s.department_id = st.department_id and s.stage = st.stage and s.shift = st.shift
+  cross join (select pass_mark from public.settings where id = 1) cfg
+  -- من القوائم المعتمدة وحدها (ما لم يُعتمد قد يتغير)؛ والدرجة المثبتة بقرار محسومة، فلا تُعدّ
+  left join public.grades g on g.subject_id = s.id and g.student_id = st.id and g.final_override is null and s.status = 'approved'
+  cross join lateral (
+    select case when s.practical_max > 0 then g.final_practical else 0 end + case when s.final_max > 0 then g.final_theory else 0 end as exam,
+           round(case when s.coursework_max - s.cw_practical_max > 0 then g.cw_theory else 0 end
+               + case when s.cw_practical_max > 0 then g.cw_practical else 0 end
+               + case when s.practical_max > 0 then g.final_practical else 0 end
+               + case when s.final_max > 0 then g.final_theory else 0 end
+               + coalesce(g.decision, 0)) as total
+  ) t
+  group by st.id, st.year_id, st.department_id, y.allow_r2_absent, y.allow_r2_over_half
+) r;
+revoke all on public.round1_bars from public, anon, authenticated;
+
+create or replace function public.round1_barred(p_student_id uuid) returns text
+language sql stable security definer set search_path = '' as $$
+  select b.reason from public.round1_bars b
+  where b.student_id = p_student_id
+    -- بلا مستخدم = محرر SQL؛ وحساب معطّل أو تدريسي لا يصله شيء
+    and (auth.uid() is null or public.can_view_all() or (public.my_role() = 'head' and b.department_id = public.my_department()))
+$$;
+
+-- الراسبون في الدور الأول لسنة كاملة دفعة واحدة (لصفحة المتابعة).
+-- معلنة volatile عمداً: لتُحسب مرة واحدة للسنة، لا مرة لكل مادة، عند استعمالها داخل subject_progress
+create or replace function public.round1_barred_in(p_year_id uuid) returns uuid[]
+language plpgsql volatile security definer set search_path = '' as $$
+declare v_all boolean := auth.uid() is null or public.can_view_all(); v_dept uuid := case when public.my_role() = 'head' then public.my_department() end;
+begin
+  if not v_all and v_dept is null then return '{}'; end if;
+  return coalesce((select array_agg(b.student_id) from public.round1_bars b
+                   where b.year_id = p_year_id and b.reason is not null and (v_all or b.department_id = v_dept)), '{}');
+end $$;
+
+-- الاستثناء الوزاري يُفعَّل من صفحة الإعدادات (set_year_exceptions) ليُسجَّل في سجل العمليات، لا بتعديل الجدول مباشرة
+create or replace function public.years_guard() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if current_user in ('authenticated', 'anon') then
+    if tg_op = 'INSERT' and (new.allow_r2_over_half or new.allow_r2_absent)
+       or tg_op = 'UPDATE' and (new.allow_r2_over_half, new.allow_r2_absent) is distinct from (old.allow_r2_over_half, old.allow_r2_absent) then
+      raise exception 'الاستثناء الوزاري يُفعَّل من صفحة الإعدادات فقط' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists years_guard on public.academic_years;
+create trigger years_guard before insert or update on public.academic_years for each row execute function public.years_guard();
+
 -- ---------------------------------------------------------------------
 -- 4) سجل العمليات
 -- ---------------------------------------------------------------------
@@ -894,6 +965,17 @@ begin
     end if;
     if new.special is null and public.grade_passed(s, new) then
       raise exception 'الطالب ناجح في الدور الأول ولا يحتاج إلى دور ثانٍ' using errcode = '22023';
+    end if;
+    if exists (select 1 from public.academic_years y where y.id = s.year_id and y.label >= '2026-2027') then
+      if new.r2_special = 'postponed' then
+        raise exception 'لا يجوز تأجيل امتحان الدور الثاني (المادة 9 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026)' using errcode = '22023';
+      end if;
+      v_reason := case when v_r2 then public.round1_barred(new.student_id) end;
+      if v_reason = 'absence' then
+        raise exception 'الغائب بلا عذر عن الدور الأول راسب ولا يحق له الدور الثاني (المادة 8 من تعليمات 11 لسنة 2026). إن كان غيابه بعذر مشروع فسجّله «مؤجلاً» في الدور الأول' using errcode = '22023';
+      elsif v_reason = 'half' then
+        raise exception 'الطالب لم يجتز أكثر من نصف المواد في الدور الأول، فهو راسب ولا يحق له الدور الثاني (المادة 8 من تعليمات 11 لسنة 2026)' using errcode = '22023';
+      end if;
     end if;
   end if;
 
@@ -2611,6 +2693,24 @@ begin
       'role', p_role, 'department_id', v_dept, 'active', p_active)));
 end $$;
 
+-- الاستثناء الوزاري لسنة دراسية من أحكام المادة 8 (يدخل الدور الثاني من لم يجتز أكثر من النصف، أو من غاب بلا عذر)
+create or replace function public.set_year_exceptions(p_year_id uuid, p_over_half boolean, p_absent boolean) returns void
+language plpgsql security definer set search_path = '' as $$
+declare y public.academic_years;
+begin
+  if coalesce(public.my_role(), '') not in ('admin', 'dean') then
+    raise exception 'الاستثناء الوزاري يفعّله مدير النظام أو العميد فقط' using errcode = '42501';
+  end if;
+  select * into y from public.academic_years where id = p_year_id for update;
+  if not found then raise exception 'السنة الدراسية غير موجودة' using errcode = '22023'; end if;
+  if y.label < '2026-2027' then raise exception 'تسري المادة 8 من السنة الدراسية 2026-2027' using errcode = '22023'; end if;
+  if (y.allow_r2_over_half, y.allow_r2_absent) is not distinct from (p_over_half, p_absent) then return; end if;
+  update public.academic_years set allow_r2_over_half = p_over_half, allow_r2_absent = p_absent where id = p_year_id;
+  perform public.write_audit('settings.year', 'academic_year', p_year_id::text, null, 'أحكام الدور الأول — ' || y.label,
+    jsonb_build_object('old', jsonb_build_object('allow_r2_over_half', y.allow_r2_over_half, 'allow_r2_absent', y.allow_r2_absent),
+                       'new', jsonb_build_object('allow_r2_over_half', p_over_half, 'allow_r2_absent', p_absent)));
+end $$;
+
 -- 6.5 امتحان المواد المحمل بها ----------------------------------------------------------------
 
 -- هل اجتاز الطالب المادة في سنتها بعد الدور الثاني؟ (null = لم تُحسم بعد)
@@ -2696,7 +2796,7 @@ begin
   from (select s2.term, public.grade_final_passed(s2, g2) as p
         from public.subjects s2 left join public.grades g2 on g2.subject_id = s2.id and g2.student_id = st.id
         where s2.year_id = s.year_id and s2.department_id = s.department_id and s2.stage = s.stage and s2.shift = s.shift) x;
-  if st.status <> 'active' or not v_settled or v_terms < 2
+  if st.status <> 'active' or not v_settled or v_terms < 2 or public.round1_barred(st.id) is not null
      or v_failed > coalesce((select max_failed_subjects from public.settings where id = 1), 2) then
     raise exception '% ليس «ناجحاً بالتحميل» في نتيجة سنته المعتمدة، فلا امتحان تحميل له', st.full_name using errcode = '22023';
   end if;
@@ -2851,6 +2951,7 @@ begin
     'department', (select jsonb_build_object('name', d.name, 'head_name', d.head_name)
                    from public.departments d where d.id = v_st.department_id),
     'year', (select y.label from public.academic_years y where y.id = v_st.year_id),
+    'year_exceptions', (select jsonb_build_object('allow_r2_over_half', y.allow_r2_over_half, 'allow_r2_absent', y.allow_r2_absent) from public.academic_years y where y.id = v_st.year_id),
     'settings', (select jsonb_build_object('university_name', x.university_name, 'college_name', x.college_name,
                                            'pass_mark', x.pass_mark, 'grade_scale', x.grade_scale,
                                            'average_mode', x.average_mode, 'max_failed_subjects', x.max_failed_subjects)
@@ -3033,6 +3134,8 @@ select s.id as subject_id, s.year_id, s.department_id, s.stage, s.shift, s.term,
        coalesce(c.n_cw_complete, 0)::int as n_cw_complete
 from public.subjects s
 cross join (select pass_mark from public.settings where id = 1) cfg
+join (select id, case when label >= '2026-2027' then public.round1_barred_in(id) else '{}'::uuid[] end as barred
+      from public.academic_years) yr on yr.id = s.year_id
 left join lateral (
   select count(*) as n_students,
          count(*) filter (where x.special is not null or x.total is not null) as n_complete,
@@ -3040,8 +3143,8 @@ left join lateral (
          count(*) filter (where not x.passed) as n_fail,
          count(*) filter (where x.special is not null) as n_special,
          round(avg(x.total), 2) as avg_total,
-         count(*) filter (where x.special is not null or not x.passed) as n_r2_needed,
-         count(*) filter (where (x.special is not null or not x.passed) and x.r2_done) as n_r2_done,
+         count(*) filter (where b.r2) as n_r2_needed,
+         count(*) filter (where b.r2 and x.r2_done) as n_r2_done,
          count(*) filter (where x.cw_done) as n_cw_complete
   from public.students st
   left join public.grades g on g.subject_id = s.id and g.student_id = st.id
@@ -3071,6 +3174,8 @@ left join lateral (
                              + coalesce(g.final_theory, 0) + coalesce(g.decision, 0) as v) q)
           end as total) t
   ) x
+  -- له الدور الثاني: لم يجتز الأول، وليس راسباً فيه بحكم المادة 8
+  cross join lateral (select (x.special is not null or not x.passed) and not (st.id = any (yr.barred)) as r2) b
   where st.year_id = s.year_id and st.department_id = s.department_id
     and st.stage = s.stage and st.shift = s.shift and st.status = 'active'
 ) c on true;
@@ -3247,6 +3352,7 @@ grant execute on function
   public.save_grades(uuid, jsonb, text),
   public.add_students(uuid, uuid, smallint, text, text[]),
   public.set_student_details(jsonb), public.schema_version(),
+  public.round1_barred(uuid), public.round1_barred_in(uuid), public.set_year_exceptions(uuid, boolean, boolean),
   public.grade_final_passed(public.subjects, public.grades), public.carried_as_grade(public.carried_grades), public.carried_subject(public.subjects),
   public.carried_block_reason(uuid, boolean), public.save_carried_grade(uuid, uuid, uuid, jsonb, boolean),
   public.approve_carried_grades(jsonb), public.reopen_carried_grade(uuid, uuid, uuid, text), public.delete_carried_grade(uuid, uuid, uuid),

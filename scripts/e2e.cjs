@@ -321,8 +321,11 @@ async function main() {
     await page.keyboard.type('20')
   }
   await page.keyboard.press('Enter')
-  const expected = String(Math.min(100, Math.round(cw + 20 * nIn)))
-  assert((await r2row.locator('td').nth(4 + nIn + (nIn > 1 ? 1 : 0)).innerText()).trim() === expected, `round-2 total = coursework ${cw} + finals → ${expected}`)
+  // الناجح في الدور الثاني تُخصم منه 10 درجات على ألا يقل عن 50، ويُذكر المجموع قبل الخصم تحته
+  const raw = Math.round(cw + 20 * nIn)
+  const expected = String(raw >= 50 ? Math.max(50, raw - 10) : raw)
+  const r2total = (await r2row.locator('td').nth(4 + nIn + (nIn > 1 ? 1 : 0)).innerText()).trim().split(/\s+/)
+  assert(r2total[0] === expected && (expected === String(raw) || r2total.at(-1) === String(raw)), `round-2 total = coursework ${cw} + finals = ${raw}, after the deduction ${expected}`)
   await page.waitForSelector('[data-save-state="saved"]', { timeout: 8000 })
   await shot('09-round2')
   log(`second round: coursework kept (${cw}) + new final exam → ${expected}`)
@@ -374,23 +377,61 @@ async function main() {
   assert((await msTable.locator('thead th.ms-sum').innerText()).includes('الوحدات'), 'total = grade × units')
   const legendText = await page.locator('.ms-legend').first().innerText()
   assert(legendText.includes('مفتاح القراءة') && legendText.includes('مجموع الوحدات'), 'reading key with the average formula')
-  // الطباعة: A3 أفقية افتراضياً، ويمكن اختيار A4
-  const pdfSize = async () => {
-    await page.emulateMedia({ media: 'print' })
-    await page.waitForSelector('.print-only table.ms', { state: 'attached' })
-    const buf = await page.pdf({ preferCSSPageSize: true, printBackground: true })
-    await page.emulateMedia({ media: 'screen' })
-    const m = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/.exec(buf.toString('latin1'))
-    return m ? [Math.round(Number(m[1])), Math.round(Number(m[2]))] : []
-  }
-  const a3 = await pdfSize()
-  assert(Math.abs(a3[0] - 1191) <= 2 && Math.abs(a3[1] - 842) <= 2, `master sheet prints on A3 landscape (${a3})`)
-  await page.click('button:has-text("ورق A4")')
-  const a4 = await pdfSize()
-  assert(Math.abs(a4[0] - 842) <= 2 && Math.abs(a4[1] - 595) <= 2, `master sheet prints on A4 landscape when chosen (${a4})`)
-  await page.click('button:has-text("ورق A3")')
+  // درجة القرار: السابقة في مربع مشطوب بخط مائل، وبجانبها الجديدة، دون حرف «ق»
+  const decided = msTable.locator('tbody .ms-decided').first()
+  const [was, now] = (await decided.innerText()).trim().split(/\s+/).map(Number)
+  assert(was < 50 && now === 50 && (await decided.locator('.ms-old svg path').count()) === 1, `decision grade: ${was} struck, ${now} beside it`)
+  assert((await msTable.locator('tbody sup:has-text("ق")').count()) === 0, 'no small «ق» mark any more')
+
+  // الطباعة: A3 أفقية دائماً، 10 طلبة في الورقة، ثم ورقة الخلاصة
+  const msNames = await msTable.locator('tbody:not(.ms-foot) td.ms-name').allInnerTexts()
+  await stubPrint()
+  await page.click('[data-master-print-button]')
+  const sheets3 = page.locator('.print-only .mp-sheet')
+  await sheets3.first().waitFor({ state: 'attached' })
+  const paper = await sheets3.evaluateAll((all) => all.map((el) => [...el.querySelectorAll('tr[data-student]')].map((tr) => tr.querySelector('.mp-name b').textContent)))
+  assert(paper.length === Math.ceil(msNames.length / 10) + 1 && paper.at(-1).length === 0, `${paper.length} sheets for ${msNames.length} students, the last one is the summary`)
+  assert(paper.slice(0, -2).every((x) => x.length === 10) && JSON.stringify(paper.flat()) === JSON.stringify(msNames.map((x) => x.trim())), 'ten students per sheet, everyone printed once and in order')
+  // لكل مادة: السعي + الامتحان النهائي (عملي ونظري معاً) = الدرجة النهائية لمن حُسمت في الدور الأول
+  const sheetCheck = await sheets3.first().evaluate((el) => {
+    const heads = [...el.querySelectorAll('.mp-table thead .mp-label')].map((th) => `${th.querySelector('.mp-v').textContent.trim()} ${th.querySelector('b').textContent}`)
+    const num = (td) => Number((td.querySelector('.mp-decided') ? td.querySelector('.ms-old').textContent : (td.querySelector('span')?.textContent ?? '')).trim() || NaN)
+    let checked = 0
+    const wrong = []
+    for (const tr of el.querySelectorAll('tr[data-student]')) {
+      const cells = [...tr.querySelectorAll('td')].filter((td) => !td.className.match(/mp-(seq|name|average|rank|result|check|sum)/))
+      let part = []
+      for (const td of cells) {
+        if (!td.classList.contains('mp-final')) { part.push(td); continue }
+        const [cw, exam, r2] = part.map(num)
+        part = []
+        if (Number.isNaN(cw + exam + num(td)) || (r2 && !Number.isNaN(r2))) continue
+        checked++
+        if (cw + exam !== num(td)) wrong.push(`${cw}+${exam}≠${num(td)}`)
+      }
+    }
+    return { heads: [...new Set(heads)].sort(), checked, wrong, pageTotal: el.textContent.includes('مجموع الورقة') }
+  })
+  const wanted = ['السعي 30%', 'الامتحان النهائي 70%', 'السعي 40%', 'الامتحان النهائي 60%', 'الدرجة النهائية 100%']
+  assert(wanted.slice(2).every((x) => sheetCheck.heads.includes(x)) && sheetCheck.heads.every((x) => wanted.includes(x)), `one exam column per round, with its weight (${sheetCheck.heads})`)
+  assert(sheetCheck.checked > 60 && sheetCheck.wrong.length === 0, `coursework + exam = final grade in ${sheetCheck.checked} cells (${sheetCheck.wrong})`)
+  assert(!sheetCheck.pageTotal, 'no page total')
+  await page.emulateMedia({ media: 'print' })
+  const msPdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1')
+  const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/.exec(msPdf)
+  assert(Math.abs(Number(box[1]) - 1191) <= 2 && Math.abs(Number(box[2]) - 842) <= 2, `master sheet prints on A3 landscape (${box[1]}×${box[2]})`)
+  assert((msPdf.match(/\/Type\s*\/Page[^s]/g) || []).length === paper.length, 'one PDF page per sheet')
+  const over = await sheets3.evaluateAll((all) => all.filter((el) => el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1).length)
+  assert(over === 0, 'nothing overflows a sheet')
+  await page.emulateMedia({ media: 'screen' })
+  await afterPrint()
+  await page.click('button:has-text("معاينة أوراق الطباعة")')
+  await page.waitForSelector('[data-master-preview] .mp-sheet')
+  assert((await page.locator('[data-master-preview] .mp-sheet').count()) === paper.length, 'the preview shows the same sheets')
   await shot('10-master-sheet')
-  log('master sheet: committee-program order (round 1 → round 2 → final), weighted total and average, reading key, A3 / A4 print')
+  await page.click('button:has-text("الجدول")')
+  await page.waitForSelector('table.ms')
+  log(`master sheet: committee-program order, struck decision grades, ${paper.length} A3 sheets of ten students, one exam column per round, preview`)
 
   // ترتيب الطلبة وتصفيتهم حسب النتيجة (للشاشة والطباعة وExcel)
   const msRows = () => page.locator('.ms-screen tbody:not(.ms-foot) tr').count()
@@ -415,17 +456,47 @@ async function main() {
   const slips = page.locator('.slip-preview [data-result-slip]')
   for (let i = 0; i < (await slips.count()); i++) {
     const one = slips.nth(i)
-    const settled = /حالة الطالب\s*(ناجح|مكمل|راسب)/.test(await one.innerText())
+    const settled = /^(ناجح|مكمل|راسب)/.test((await one.locator('.slip-summary .status .v').innerText()).trim())
     assert((await one.locator('img.slip-seal').count()) === (settled ? 1 : 0), 'committee seal printed on settled results only')
     assert((await one.locator('.slip-stamp').count()) === (settled ? 0 : 1), 'empty stamp place kept for unsettled results')
   }
   assert(await page.locator('.slip-preview img.slip-seal').first().evaluate((el) => el.complete && el.naturalWidth > 0), 'seal image loads')
   assert((await page.locator('.slip-preview [data-result-slip] svg[aria-label="رمز التحقق من النتيجة"]').count()) === 2, 'two copies with a QR code each')
+  // لا يتجاوز محتوى النتيجة إطارها، والخط الأكاديمي محمّل
+  assert(await page.locator('.slip-preview .slip-frame').evaluateAll((all) => all.every((f) => f.scrollHeight <= f.clientHeight + 1 && f.scrollWidth <= f.clientWidth + 1)), 'the result fits its frame')
+  // ولا يتراكب نصان في الوثيقة
+  const overlap = await page.locator('.slip-preview .slip-frame').first().evaluate((f) => {
+    const scale = f.getBoundingClientRect().width / f.offsetWidth
+    const leaf = 'span, b, dd, dt, h1, p, td, th, img, i'
+    const boxes = [...f.querySelectorAll(leaf)].filter((x) => !x.closest('.slip-ground') && !x.querySelector(leaf) && (x.textContent.trim() || x.tagName === 'IMG')).map((x) => [x, x.getBoundingClientRect()])
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const [r, q] = [boxes[i][1], boxes[j][1]]
+        const w = (Math.min(r.right, q.right) - Math.max(r.left, q.left)) / scale
+        const h = (Math.min(r.bottom, q.bottom) - Math.max(r.top, q.top)) / scale
+        if (w > 2 && h > 5) return `${boxes[i][0].textContent} / ${boxes[j][0].textContent}`
+      }
+    return ''
+  })
+  assert(!overlap, `no overlapping text in the result (${overlap})`)
+  assert(await page.evaluate(() => document.fonts.check('700 12pt "Amiri"', 'نتيجة 123')), 'result typeface loaded before printing')
+  // ورقة A4 كاملة بدل نصفها
+  await page.click('button:has-text("ورقة A4 كاملة")')
+  await stubPrint()
+  await page.click('button:has-text("طباعة النتيجة")')
+  await page.locator('.print-only .slip-sheet.is-full').first().waitFor({ state: 'attached' })
+  await page.emulateMedia({ media: 'print' })
+  const fullPdf = (await page.pdf({ preferCSSPageSize: true })).toString('latin1')
+  await page.emulateMedia({ media: 'screen' })
+  await afterPrint()
+  const fullBox = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/.exec(fullPdf)
+  assert(Number(fullBox[1]) < Number(fullBox[2]) && (fullPdf.match(/\/Type\s*\/Page[^s]/g) || []).length === 1, `one full A4 portrait page (${fullBox[1]}×${fullBox[2]})`)
+  await page.click('button:has-text("نسختان")')
   await shot('11-student')
-  log('student page: all subjects + official result (A4 landscape, two copies, signatures, committee seal, QR)')
+  log('student page: all subjects + official result (two copies on A4, or one full page; signatures, committee seal, QR)')
 
   // ===== حجب نتيجة طالب مؤقتاً =====
-  const heldName = (await page.locator('.slip-preview [data-result-slip] dd.name').first().innerText()).trim()
+  const heldName = (await page.locator('.slip-preview [data-result-slip] .slip-info .name dd').first().innerText()).trim()
   const heldCode = (await page.locator('.slip-preview [data-result-slip] .slip-meta b').first().innerText()).trim()
   await page.click('button:has-text("حجب النتيجة")')
   await page.fill('[role="dialog"] textarea', 'يرجى مراجعة اللجنة الامتحانية.')
@@ -469,7 +540,7 @@ async function main() {
   assert(carry > 0 && carry < 24, `carry filter prints a subset (${carry})`)
   assert((await page.locator('.print-only [data-result-slip]').first().innerText()).includes('المواد المكمل فيها'), 'carry result names the subject(s)')
   const code = (await page.locator('.print-only [data-result-slip] .slip-meta b').first().innerText()).trim()
-  const carriedName = (await page.locator('.print-only [data-result-slip] dd.name').first().innerText()).trim()
+  const carriedName = (await page.locator('.print-only [data-result-slip] .slip-info .name dd').first().innerText()).trim()
   await page.emulateMedia({ media: 'screen' })
   await shot('11b-results')
   log(`results page: department/stage/term filters, ${carry} مكمل, 2 results per page`)

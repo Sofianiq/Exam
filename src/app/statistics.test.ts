@@ -166,12 +166,28 @@ describe('committee statistics', () => {
         expect(c.pass + c.carry + c.fail + c.incomplete).toBe(c.students)
         expect(c.passR1 + c.passR2 + c.passCarry).toBe(c.pass)
         // ناجح من الدور الأول + مكمل (محال إلى الدور الثاني) = كل من عُرفت نتيجة دوره الأول
-        expect(c.passR1 + c.referred).toBe(c.students - (c.incomplete - c.undecided))
+        expect(c.passR1 + c.referred + c.failedR1).toBe(c.students - c.incomplete)
       }
       // مجموع صفوف الجنس = عدد الطلبة (من لم يُسجَّل جنسه في صف مستقل)
       expect(st.byGender.reduce((a, g) => a + g.counts.students, 0)).toBe(st.counts.students)
       expect(st.excluded).toEqual({ postponed: 0, withdrawn: 1 })
     }
+  })
+
+  it('المادة 8 (من 2026-2027): الراسب في الدور الأول يُعدّ وحده، ولا يدخل في أعداد الدور الثاني', () => {
+    const rules = { ...settings, round1_rules: { y: { half: true, absence: true } } }
+    // x2: غائبة بلا عذر عن مادة؛ x3: لم تجتز مادة واحدة ثم اجتازتها
+    const list = [...grades.filter((x) => !(x.student_id === 'x2' && x.subject_id === 's3')), { ...g('s3', 'x2', 10, 0), final_theory: null, special: 'absent' as const }]
+    for (const scope of [0, 1, 2] as const) {
+      const c = buildStatistics({ subjects, students, grades: list, settings: rules, departments, scope, official: false }).departments[0]
+      expect(c.counts.passR1 + c.counts.referred + c.counts.failedR1).toBe(3)
+      expect(c.counts).toMatchObject({ failedR1: 1, fail: 1, carry: 0 })
+      // عدد «مكمل في مادة»: لا تُحسب مواد الراسبة في الدور الأول
+      expect(c.subjects.reduce((n, x) => n + x.needR2, 0)).toBe(scope === 1 ? 0 : 1)
+    }
+    const old = buildStatistics({ subjects, students, grades: list, settings, departments, scope: 0, official: false }).departments[0]
+    expect(old.counts).toMatchObject({ failedR1: 0, referred: 2 })
+    expect(old.subjects.reduce((n, x) => n + x.needR2, 0)).toBe(3)
   })
 
   it('T16: صف فيه مواد فصل واحد لا تُحتسب نتيجته السنوية ولا يدخل في الناجحين', () => {

@@ -136,7 +136,7 @@ describe('امتحان المواد المحمل بها (CLAUDE.md القسم 3-
     const lists = (g: Grade[]) => buildOfficialGroups({ ...input, grades: g })
     expect(summaryRows(lists(with_))).toEqual(summaryRows(lists(grades())))
     expect(lists(with_)[0].lists.carry[0].lines[0].grade).toBe('38')
-    expect(verifyOfficial({ ...input, grades: with_ }, toPrinted(lists(with_)))).toMatchObject({ carry: 1, differences: [], blockers: [] })
+    expect(verifyOfficial({ ...input, years: [{ id: 'y0', label: '2025-2026' }], grades: with_ }, toPrinted(lists(with_)))).toMatchObject({ carry: 1, differences: [], blockers: [] })
     const st = (g: Grade[]) => buildStatistics({ ...input, grades: g, scope: 0, official: true }).counts
     expect(st(with_)).toEqual(st(grades()))
     expect(buildCarriedReport(subs, students, with_, settings).students).toHaveLength(1)

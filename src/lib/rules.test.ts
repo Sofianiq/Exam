@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { computeRow, gradeLabel, round2, roundHalfUp, summarizeStudent, type CalcSettings, type RowResult } from './calc'
+import { computeRow, gradeLabel, round1Bar, round1Rules, round2, roundHalfUp, summarizeStudent, type CalcSettings, type RowResult } from './calc'
 import { fmtNum, fmtPct } from './format'
-import type { GradeValues, SpecialCode } from './types'
+import type { AcademicYear, GradeValues, SpecialCode } from './types'
 
 /**
  * حالات الاختبار الإلزامية في CLAUDE.md (القسم 8) الخاصة باحتساب النجاح والرسوب والتحميل.
@@ -205,15 +205,12 @@ describe('CLAUDE.md القسم 8: النجاح والرسوب والتحميل',
     expect(classify([fail(1), fail(2), ...passes(3, 1), ...passes(3, 2)], 3).status).toBe('pass_carry')
   })
 
-  it('T29: طالب في المرحلة الرابعة لم يجتز مادة واحدة ← ليس «ناجح بالتحميل» أبداً (بانتظار قرار اللجنة)', () => {
+  it('T29: طالب في المرحلة الرابعة لم يجتز مادة بعد الدور الثاني ← راسب، وليس «ناجح بالتحميل» أبداً', () => {
     const s = classify([fail(1), ...passes(3, 1), ...passes(4, 2)], 4)
-    expect(s.status).not.toBe('pass_carry')
-    expect(s.status).toBe('undecided')
+    expect(s.status).toBe('fail')
     expect(s.finalFailed).toHaveLength(1)
-  })
-
-  it('المرحلة الرابعة: ثلاث مواد فأكثر أيضاً بانتظار قرار اللجنة (القرار المعلّق 1)', () => {
-    expect(classify([fail(1), fail(1), fail(2), ...passes(2, 1), ...passes(3, 2)], 4).status).toBe('undecided')
+    expect(s.statusText).toContain('لا تحميل في المرحلة 4')
+    expect(classify([fail(1), fail(1), fail(2), ...passes(2, 1), ...passes(3, 2)], 4).status).toBe('fail')
   })
 
   it('المرحلة الرابعة قبل الدور الثاني ← مكمل', () => {
@@ -230,6 +227,83 @@ describe('CLAUDE.md القسم 8: النجاح والرسوب والتحميل',
     )
     expect(results[0].finalTotal).toBe(50)
     expect(summarizeStudent(results.map((_, i) => ({ name: `م${i}`, units: 2 })), results, settings, 'annual', 2).status).toBe('pass_r2')
+  })
+})
+
+/** المادة 8 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026، نافذة من 2026-2027 (CLAUDE.md القسم 3-ب) */
+describe('الراسب في الدور الأول (من 2026-2027)', () => {
+  const inYear = (subjects: Subj[], year: AcademicYear, stage = 2, scope: 'term' | 'annual' = 'annual') => {
+    const rules = round1Rules(year)
+    const meta = subjects.map((s, i) => ({ name: `مادة ${i + 1} (ف${s.term})`, units: 2, term: s.term, year_id: year.id }))
+    return summarizeStudent(meta, subjects.map(row), { ...settings, round1_rules: rules ? { [year.id]: rules } : {} }, scope, stage)
+  }
+  const NEW: AcademicYear = { id: 'y26', label: '2026-2027' }
+  const OLD: AcademicYear = { id: 'y25', label: '2025-2026' }
+  /** n مادة غير مجتازة في الدور الأول من أصل total، موزعة على الفصلين */
+  const failedOf = (n: number, total: number, r2: number | null = null) =>
+    Array.from({ length: total }, (_, i): Subj => (i < n ? { ...fail(i % 2 ? 2 : 1, r2) } : pass(i % 2 ? 2 : 1)))
+  const absentIn = (r2: number | null = null): Subj => ({ term: 1, cw: 30, exam: null, special: 'absent', r2 })
+
+  it('T37: نصف المواد (8 من 16) ← مكمل', () => {
+    expect(inYear(failedOf(8, 16), NEW)).toMatchObject({ status: 'carry', bar: null })
+  })
+
+  it('T38: أكثر من النصف (9 من 16) ← راسب في الدور الأول ولا ينتظر دوراً ثانياً', () => {
+    const s = inYear(failedOf(9, 16), NEW)
+    expect(s).toMatchObject({ status: 'fail', bar: 'half', pendingR2: [] })
+    expect(s.finalFailed).toHaveLength(9)
+    expect(s.statusText).toBe('راسب (لم يجتز 9 من 16 مادة في الدور الأول)')
+    // ولو أُدخلت له درجات دور ثانٍ خطأً: الحكم للدور الأول
+    expect(inYear(failedOf(9, 16, 40), NEW)).toMatchObject({ status: 'fail', bar: 'half' })
+  })
+
+  it('T39: العدد الفردي يُجبر لصالح الطالب (17 مادة: 9 مكمل و10 راسب)', () => {
+    expect(inYear(failedOf(9, 17), NEW).status).toBe('carry')
+    expect(inYear(failedOf(10, 17), NEW).status).toBe('fail')
+  })
+
+  it('T40: غائب بلا عذر عن مادة واحدة ← راسب في صفه', () => {
+    const s = inYear([absentIn(), ...passes(3, 1), ...passes(4, 2)], NEW)
+    expect(s).toMatchObject({ status: 'fail', bar: 'absence', finalFailed: ['مادة 1 (ف1)'], pendingR2: [] })
+    expect(s.statusText).toBe('راسب (غائب بلا عذر عن الدور الأول: مادة 1 (ف1))')
+  })
+
+  it('T41: المؤجل بعذر ينتظر الدور الثاني، ولا يُعدّ في النصف، وينجح بلا خصم', () => {
+    const postponed = (r2: number | null): Subj => ({ term: 1, cw: 30, exam: null, special: 'postponed', r2 })
+    expect(inYear([postponed(null), ...passes(3, 1), ...passes(4, 2)], NEW)).toMatchObject({ status: 'carry', bar: null })
+    expect(inYear([postponed(null), ...failedOf(4, 7)], NEW)).toMatchObject({ status: 'carry', bar: null })
+    const withCut = computeRow(NORMAL, grade(postponed(40)), { ...settings, second_round_deduction: 10 })
+    expect(withCut).toMatchObject({ finalTotal: 70, finalPassed: true })
+  })
+
+  it('المحروم يُعدّ غير مجتاز في العدّ', () => {
+    const banned: Subj = { term: 1, cw: 30, exam: null, special: 'banned' }
+    expect(inYear([banned, ...failedOf(3, 7)], NEW)).toMatchObject({ status: 'carry', bar: null })
+    expect(inYear([banned, ...failedOf(4, 7)], NEW)).toMatchObject({ status: 'fail', bar: 'half' })
+  })
+
+  it('T42: لا أثر على 2025-2026 وما قبلها', () => {
+    expect(round1Rules(OLD)).toBeNull()
+    expect(inYear(failedOf(9, 16), OLD)).toMatchObject({ status: 'carry', bar: null })
+    expect(inYear([absentIn(), ...passes(3, 1), ...passes(4, 2)], OLD)).toMatchObject({ status: 'carry', bar: null })
+    expect(inYear([absentIn(30), ...passes(3, 1), ...passes(4, 2)], OLD).status).toBe('pass_r2')
+  })
+
+  it('T43: الاستثناء الوزاري لسنة معينة يعيدهم إلى الدور الثاني، كل حكم على حدة', () => {
+    expect(inYear(failedOf(9, 16), { ...NEW, allow_r2_over_half: true }).status).toBe('carry')
+    expect(inYear([absentIn(), ...passes(7, 2)], { ...NEW, allow_r2_absent: true }).status).toBe('carry')
+    expect(inYear([absentIn(), ...passes(7, 2)], { ...NEW, allow_r2_over_half: true }).status).toBe('fail')
+  })
+
+  it('لا حكم قبل اكتمال الدرجات، ونتيجة الفصل الواحد لا يُقاس بها النصف', () => {
+    expect(inYear([absentIn(), { term: 2, cw: 30, exam: null }, ...passes(6, 2)], NEW).status).toBe('incomplete')
+    expect(inYear([...failedOf(3, 4).map((x) => ({ ...x, term: 1 as const }))], NEW, 2, 'term')).toMatchObject({ status: 'carry', bar: null })
+    expect(inYear([absentIn(), ...passes(3, 1)], NEW, 2, 'term')).toMatchObject({ status: 'fail', bar: 'absence' })
+  })
+
+  it('الدرجة المثبتة بقرار تُخرج المادة من الحكم', () => {
+    const fixed = computeRow(NORMAL, { special: 'absent', final_override: 50 }, settings)
+    expect(round1Bar([fixed, row(pass(2))], { half: true, absence: true })).toBeNull()
   })
 })
 

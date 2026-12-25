@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { formatCode, slipDensity, slipModel } from '../components/ResultSlip'
-import type { Grade, Settings, Student, Subject, VerifiedResult, VerifiedSubject } from '../lib/types'
-import { buildStudentReport, buildVerifiedReport, officialGrade, rowFromVerified } from './results'
+import { englishNames, formatCode, slipMetrics, slipModel, slipNotes } from '../components/ResultSlip'
+import { gradeRanges } from '../lib/calc'
+import type { CurriculumItem, Grade, Settings, Student, Subject, VerifiedResult, VerifiedSubject } from '../lib/types'
+import { buildClassResults, buildStudentReport, buildVerifiedReport, officialGrade, rowFromVerified } from './results'
 
 const settings: Settings = {
   university_name: 'جامعة السراج الأهلية',
@@ -193,6 +194,53 @@ describe('result slip (labels only)', () => {
   })
 })
 
+describe('T45: نتيجة الفصل الواحد للراسب في الدور الأول (CLAUDE.md القسمان 3-ب و4)', () => {
+  // الفصل الأول: 3 مواد غير مجتازة من 3؛ الثاني: مادة غير مجتازة من 2؛ والثالث صف آخر اجتاز فصله الثاني كله
+  const subs = [subject('a', 'مادة أ', 1, 3), subject('b', 'مادة ب', 1, 3), subject('c', 'مادة ج', 1, 3), subject('d', 'مادة د', 2, 3), subject('e', 'مادة هـ', 2, 3)]
+  const low = (id: string, extra: Partial<Grade> = {}) => grade(id, 10, 20, extra)
+  const pass = (id: string) => grade(id, 25, 45)
+  const st = { ...student, id: 'st', full_name: 'علي حسن', year_id: 'y', department_id: 'd', stage: 2, shift: 'morning', seq: 1 } as Student
+  const now = { ...settings, round1_rules: { y: { half: true, absence: true } } }
+  const both = (grades: Grade[], over: Settings = now) => {
+    const report = buildStudentReport(subs, grades, 'st', over)
+    const sheet = ([1, 2] as const).map((t) => buildClassResults(subs.filter((x) => x.term === t), [st], grades, over, 'term', subs).rows[0].summary)
+    // صفحة الطالب والماستر شيت بالنتيجة نفسها
+    expect(sheet).toEqual(report.sections.map((x) => x.summary))
+    return [...report.sections.map((x) => x.summary), report.annual]
+  }
+
+  it('4 من 5: راسب في الفصلين لا «مكمل»، ولا تُنتظر له مادة', () => {
+    const list = both([low('a'), low('b'), low('c'), low('d'), pass('e')])
+    expect(list.map((x) => [x.status, x.bar, x.pendingR2.length])).toEqual([
+      ['fail', 'half', 0],
+      ['fail', 'half', 0],
+      ['fail', 'half', 0],
+    ])
+    expect(list[1].statusText).toBe('راسب في الدور الأول (لم يجتز أكثر من نصف مواد السنة)')
+    expect(list[1].finalFailed).toEqual(['مادة د'])
+    // قبل 2026-2027 يبقى مكملاً
+    expect(both([low('a'), low('b'), low('c'), low('d'), pass('e')], settings).map((x) => x.status)).toEqual(['carry', 'carry', 'carry'])
+  })
+
+  it('الغياب في فصل: ناجح في الفصل الذي اجتاز كل مواده، وراسب في غيره وفي السنة', () => {
+    const list = both([pass('a'), pass('b'), pass('c'), { ...grade('d', 25, 0), final_theory: null, special: 'absent' }, pass('e')])
+    expect(list.map((x) => x.status)).toEqual(['pass', 'fail', 'fail'])
+    expect(list[1].statusText).toBe('راسب (غائب بلا عذر عن الدور الأول: مادة د)')
+    // له مادة غير مجتازة في الفصل الآخر أيضاً: لا دور ثانياً لها
+    const other = both([low('a'), pass('b'), pass('c'), { ...grade('d', 25, 0), final_theory: null, special: 'absent' }, pass('e')])
+    expect(other[0]).toMatchObject({ status: 'fail', statusText: 'راسب في الدور الأول (غياب بلا عذر)', finalFailed: ['مادة أ'] })
+  })
+
+  it('قبل اكتمال مواد السنة لا يُحكم بالنصف في نتيجة الفصل', () => {
+    expect(both([low('a'), low('b'), low('c'), low('d')]).map((x) => x.status)).toEqual(['carry', 'incomplete', 'incomplete'])
+  })
+
+  it('النتيجة المطبوعة للطالب تذكر المواد بعنوان «راسب في»', () => {
+    const m = slipModel(student, buildStudentReport(subs, [low('a'), low('b'), low('c'), low('d'), pass('e')], 'st', now, true), 2)
+    expect(m).toMatchObject({ status: 'fail', failed: ['مادة د'], overallLabel: null })
+  })
+})
+
 describe('public verification', () => {
   const vs = (name: string, term: 1 | 2, extra: Partial<VerifiedSubject>): VerifiedSubject => ({
     name,
@@ -239,11 +287,53 @@ describe('public verification', () => {
     expect(row).toMatchObject({ finalRound: 2, finalTotal: 58, finalPassed: true, finalLabel: 'مقبول' })
   })
 
-  it('slipDensity: كثافة أضيق كلما زادت الصفوف، وسطر المواد المكمل فيها يُحسب صفاً', () => {
-    expect([8, 10, 11, 14, 15, 18, 19, 22, 23, 26].map((n) => slipDensity(n))).toEqual([
-      'spacious', 'spacious', 'roomy', 'roomy', 'normal', 'normal', 'dense', 'dense', 'tight', 'tight',
+  it('ملاحظات النتيجة المطبوعة بنص القواعد، ولا تُفهم نتيجة الفصل نهائيةً', () => {
+    const subs = [subject('a', 'مادة أ', 1, 3), subject('b', 'مادة ب', 1, 3), subject('c', 'مادة ج', 1, 3, { status: 'submitted' }), subject('d', 'مادة د', 2, 3), subject('e', 'مادة هـ', 2, 3)]
+    const notes = (grades: Grade[], scope: 0 | 1 | 2, over: Partial<Settings> = {}, list = subs) => slipNotes(slipModel(student, buildStudentReport(list, grades, 'st', { ...settings, ...over }, true), scope), scope)
+    const ok = (id: string) => grade(id, 25, 45)
+    const low = (id: string, extra: Partial<Grade> = {}) => grade(id, 10, 20, extra)
+    const all = subs.map((x) => ({ ...x, status: 'approved' as const, r2_status: 'approved' as const }))
+    const TERM = 'هذه نتيجة فصل واحد؛ والنتيجة النهائية تُحتسب من مواد الفصلين معاً.'
+    // مادة لم تُعتمد
+    expect(notes(['a', 'b', 'c', 'd', 'e'].map(ok), 1)).toEqual(['نتيجة غير نهائية: مادة واحدة لم تُعتمد بعد.', TERM])
+    expect(notes(['a', 'b', 'c', 'd', 'e'].map(ok), 0, {}, all)).toEqual([])
+    expect(notes(['a', 'b', 'c', 'd', 'e'].map(ok), 2, {}, all)).toEqual([TERM])
+    // محمل في السنوية
+    expect(notes([low('a', { r2_final_theory: 5 }), ...['b', 'c', 'd', 'e'].map(ok)], 0, {}, all)).toEqual(['تُؤدّى المواد المحملة في العام الدراسي اللاحق.'])
+    expect(notes([low('a'), ...['b', 'c', 'd', 'e'].map(ok)], 0, {}, all)).toEqual(['تُؤدّى المواد المذكورة في امتحان الدور الثاني.'])
+    // راسب في الدور الأول: السبب ومادته في التعليمات، ولا يُذكر دور ثانٍ
+    const rules = { round1_rules: { y: { half: true, absence: true } } }
+    const barred = notes([{ ...grade('a', 25, 0), final_theory: null, special: 'absent' }, ...['b', 'c', 'd', 'e'].map(ok)], 0, rules, all)
+    expect(barred).toHaveLength(1)
+    expect(barred[0]).toContain('غياب بلا عذر (المادة 8 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026)')
+  })
+
+  it('أسماء المواد بالإنكليزية من الخطة: بالمرحلة والفصل والاسم نفسه مهما كُتبت همزته', () => {
+    const item = (stage: number, term: 1 | 2, name: string, name_en: string | null) => ({ stage, term, name, name_en }) as CurriculumItem
+    const map = englishNames([item(2, 1, 'أمراض انتقالية 1', 'Communicable Diseases 1'), item(1, 1, 'اللغة العربية', 'Arabic Language'), item(2, 2, 'صحة بيئة 2', null)], 2)
+    expect([...map.values()]).toEqual(['Communicable Diseases 1'])
+    expect(englishNames([item(2, 1, 'امراض انتقالية 1', 'X')], 2).keys().next().value).toBe(map.keys().next().value)
+  })
+
+  it('سُلّم التقديرات: حدود كل تقدير من الإعدادات', () => {
+    expect(gradeRanges(settings.grade_scale).map((g) => [g.label, g.from, g.to])).toEqual([
+      ['امتياز', 90, 100],
+      ['جيد جداً', 80, 89],
+      ['جيد', 70, 79],
+      ['متوسط', 60, 69],
+      ['مقبول', 50, 59],
+      ['ضعيف', null, 49],
     ])
-    expect(slipDensity(14, true)).toBe('normal')
-    expect(slipDensity(10, true)).toBe('roomy')
+  })
+
+  it('slipMetrics: صف أضيق كلما زادت المواد، ولا تتجاوز الصفوف المكان المتاح، والسطور الإضافية تُخصم منه', () => {
+    const rows = [5, 8, 10, 12, 13, 16, 18, 22, 26].map((n) => ({ n, ...slipMetrics(n) }))
+    for (const [i, r] of rows.entries()) {
+      expect(r.row * r.n).toBeLessThanOrEqual(r.compact ? 85.5 : 63.6)
+      if (i && rows[i - 1].compact === r.compact) expect(r.row).toBeLessThanOrEqual(rows[i - 1].row)
+      expect(r.font).toBeGreaterThanOrEqual(5.8)
+    }
+    expect(rows.map((r) => r.compact)).toEqual([false, false, false, false, true, true, true, true, true])
+    expect(slipMetrics(10, 2).row).toBeLessThan(slipMetrics(10).row)
   })
 })

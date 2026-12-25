@@ -56,17 +56,18 @@ function OfficialLists() {
     () => ({
       settings: s.settings,
       year,
+      rules: s.settings.round1_rules?.[s.yearId],
       excluded: { postponed: students.filter((x) => x.status === 'postponed').length, withdrawn: students.filter((x) => x.status === 'withdrawn').length },
     }),
-    [s.settings, year, students],
+    [s.settings, s.yearId, year, students],
   )
   // المدقّق يعمل على ما رُسم فعلاً في الصفحات، بعد كل تغيير في البيانات أو النطاق
   const onReady = useCallback((printed: Printed, layout: string[]) => groups && setRead({ groups, printed, layout }), [groups])
   const report = useMemo<VerifyReport | null>(() => {
     if (!read || read.groups !== groups) return null
-    const r = verifyOfficial(input, read.printed)
+    const r = verifyOfficial({ ...input, years: s.years }, read.printed)
     return { ...r, differences: [...r.differences, ...read.layout] }
-  }, [read, groups, input])
+  }, [read, groups, input, s.years])
 
   const clean = !!report && report.blockers.length === 0 && report.differences.length === 0
   const allowed = clean && (report.confirm.length === 0 || confirmed === input)

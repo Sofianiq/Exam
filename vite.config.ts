@@ -32,8 +32,16 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
-        // أيقونات التثبيت يجلبها نظام التشغيل عند الحاجة، فلا تُنزَّل مع كل إصدار على كل جهاز
-        globIgnores: ['**/icon-*.png'],
+        // أيقونات التثبيت يجلبها نظام التشغيل عند الحاجة، فلا تُنزَّل مع كل إصدار على كل جهاز؛
+        // وخط نتيجة الطالب (Amiri) يُنزَّل عند أول فتح لصفحة تطبعها ثم يُحفظ
+        globIgnores: ['**/icon-*.png', '**/amiri-*.woff2'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/amiri-[^/]+\.woff2$/,
+            handler: 'CacheFirst',
+            options: { cacheName: 'print-fonts', expiration: { maxEntries: 8 } },
+          },
+        ],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
         // لا يُخزَّن أي طلب لقاعدة البيانات مؤقتاً

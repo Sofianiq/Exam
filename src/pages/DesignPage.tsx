@@ -140,7 +140,7 @@ const TONE_LABEL: Record<Tone, string> = {
   pending: 'بانتظار',
 }
 const SUBJECT_STATUSES: SubjectStatus[] = ['approved', 'submitted', 'returned', 'draft']
-const RESULT_ORDER: ResultStatus[] = ['pass', 'pass_r2', 'pass_carry', 'carry', 'fail', 'undecided', 'incomplete', 'none']
+const RESULT_ORDER: ResultStatus[] = ['pass', 'pass_r2', 'pass_carry', 'carry', 'fail', 'incomplete', 'none']
 
 function Section({ id, title, note, children }: { id: string; title: string; note?: ReactNode; children: ReactNode }) {
   return (

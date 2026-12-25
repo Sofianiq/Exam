@@ -1,6 +1,7 @@
 import { cwTheoryMax, computeRow, lackingTerm, round2 } from '../lib/calc'
 import { carriedAtYearEnd } from '../lib/carried'
 import { fmtNum } from '../lib/format'
+import { barredFromRound2 } from '../lib/round1'
 import type { Department, Grade, Settings, Student, Subject } from '../lib/types'
 import { noMarks } from './results'
 
@@ -25,6 +26,9 @@ export type HealthKind =
   | 'rule_settings'
   | 'fractional'
   | 'out_of_range'
+  | 'cw_range'
+  | 'r2_postponed'
+  | 'r2_barred'
   | 'term_absent'
   | 'single_term'
   | 'carried_orphan'
@@ -113,8 +117,12 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       ...general,
     })
 
+  // الراسبون في الدور الأول (المادة 8): لا يُنتظر لهم دور ثانٍ
+  const barred = barredFromRound2(subjects, students, grades, settings)
+
   // 1) المواد
   for (const sub of subjects) {
+    const newRules = !!settings.round1_rules?.[sub.year_id]
     const where = { department_id: sub.department_id, stage: sub.stage, shift: sub.shift }
     const termText = sub.term === 1 ? 'الفصل الأول' : 'الفصل الثاني'
     const active = (byClass.get(classKeyOf(sub)) ?? []).filter((s) => s.status === 'active')
@@ -134,7 +142,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
         })
     }
     if (sub.r2_status === 'approved') {
-      const pending = results.filter((x) => x.r.complete && x.r.needsR2 && !x.r.r2Complete && !x.r.overridden).map((x) => x.st.full_name)
+      const pending = results.filter((x) => x.r.complete && x.r.needsR2 && !x.r.r2Complete && !x.r.overridden && !barred.has(x.st.id)).map((x) => x.st.full_name)
       if (pending.length)
         issues.push({
           kind: 'missing_r2',
@@ -146,6 +154,41 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
           names: pending,
         })
     }
+    const delayed = newRules ? results.filter((x) => x.r.r2Special === 'postponed').map((x) => x.st.full_name) : []
+    if (delayed.length)
+      issues.push({
+        kind: 'r2_postponed',
+        level: 'error',
+        title: `تأجيل الدور الثاني لـ ${studentsCount(delayed.length)}`,
+        detail: `${sub.name} — ${termText}. لا يجوز تأجيل امتحان الدور الثاني (المادة 9 من تعليمات 11 لسنة 2026). سجّله غائباً أو أدخل درجته: ${listNames(delayed)}`,
+        ...where,
+        link: `/subjects/${sub.id}?round=2`,
+        names: delayed,
+      })
+    // حُفظت قبل أن يُعدّ راسباً في الدور الأول (تعديل درجة أو حالة، أو إلغاء الاستثناء الوزاري): لا أثر لها في نتيجته
+    const invalid = results.filter((x) => barred.has(x.st.id) && (x.g?.r2_final_practical != null || x.g?.r2_final_theory != null || x.g?.r2_special != null)).map((x) => x.st.full_name)
+    if (invalid.length)
+      issues.push({
+        kind: 'r2_barred',
+        level: 'error',
+        title: `درجة دور ثانٍ لـ ${studentsCount(invalid.length)} لا يحق ${invalid.length === 1 ? 'له' : 'لهم'} الدور الثاني`,
+        detail: `${sub.name} — ${termText}. راسبون في الدور الأول (المادة 8 من تعليمات 11 لسنة 2026): غياب بلا عذر، أو أكثر من نصف المواد. راجع حالتهم في الدور الأول أو الاستثناء الوزاري للسنة: ${listNames(invalid)}`,
+        ...where,
+        link: `/subjects/${sub.id}`,
+        names: invalid,
+      })
+    if (newRules && !sub.legacy && (sub.coursework_max < 30 || sub.coursework_max > 50))
+      issues.push({
+        kind: 'cw_range',
+        level: sub.coursework_max <= 0 ? 'error' : 'warning',
+        title: sub.coursework_max <= 0 ? 'مادة بلا سعي: امتحانها من 100' : `السعي من ${fmtNum(sub.coursework_max)}`,
+        detail:
+          sub.coursework_max <= 0
+            ? `${sub.name} — ${termText}. لا يجوز أداء الامتحان النهائي بدرجة 100% (المادة 3 من تعليمات 11 لسنة 2026).`
+            : `${sub.name} — ${termText}. السعي بين 30 و50 من المئة (المادة 2 من تعليمات 11 لسنة 2026)، إلا المواد العملية والتطبيقية التي يحددها مجلس الجامعة.`,
+        ...where,
+        link: classLink(where, 'subjects', sub.term),
+      })
     if (!sub.units || sub.units <= 0)
       issues.push({
         kind: 'no_units',

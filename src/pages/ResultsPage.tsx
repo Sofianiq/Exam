@@ -1,12 +1,13 @@
 import { Award, CheckCircle2, CircleSlash, Eye, EyeOff, Hourglass, Printer, Search, Users, XCircle } from 'lucide-react'
 import { printPage, usePrinting } from '../app/print'
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { parseShift, useGrades, useStudents, useSubjects } from '../app/queries'
+import { parseShift, useCurriculum, useGrades, useStudents, useSubjects } from '../app/queries'
 import { buildStudentReport, overallGrade } from '../app/results'
 import { useSession } from '../app/session'
-import { CLEARED_TEXT, ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
+import { CLEARED_TEXT, ResultSheets, englishNames, scopeLabel, slipSheetWidth, type ResultScope, type SlipProps } from '../components/ResultSlip'
 import { LoadError, failedQueries } from '../components/LoadError'
+import { ScaledSheets } from '../components/ScaledSheets'
 import { Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, buttonClass, StatusMark, RESULT_MARK } from '../components/ui'
 import { backend } from '../data'
 import type { ResultStatus, StudentSummary } from '../lib/calc'
@@ -19,14 +20,14 @@ import { NotFoundPage } from './NotFoundPage'
 
 type Filter = 'all' | 'pass' | 'carry' | 'fail' | 'incomplete'
 const MATCH: Record<Filter, ResultStatus[]> = {
-  all: ['pass', 'pass_r2', 'pass_carry', 'carry', 'fail', 'incomplete', 'none', 'undecided'],
+  all: ['pass', 'pass_r2', 'pass_carry', 'carry', 'fail', 'incomplete', 'none'],
   pass: ['pass', 'pass_r2', 'pass_carry'],
   carry: ['carry'],
   fail: ['fail'],
-  incomplete: ['incomplete', 'none', 'undecided'],
+  incomplete: ['incomplete', 'none'],
 }
 
-/** صفحة النتائج: نتائج طلبة كل قسم ومرحلة ودراسة، مع طباعة النتيجة الرسمية (نتيجتان في كل صفحة A4 أفقية) */
+/** صفحة النتائج: نتائج طلبة كل قسم ومرحلة ودراسة، مع طباعة النتيجة الرسمية (نتيجتان في ورقة A4، أو ورقة كاملة لكل طالب) */
 export function ResultsPage() {
   const printing = usePrinting()
   const s = useSession()
@@ -40,6 +41,8 @@ export function ResultsPage() {
   const scope: ResultScope = termParam === 0 ? 0 : termParam === 2 ? 2 : 1
   const [filter, setFilter] = useState<Filter>('all')
   const [q, setQ] = useState('')
+  /** ورقة A4 كاملة لكل طالب بدل نتيجتين في الورقة */
+  const [full, setFull] = useState(false)
   // التحديد يخص الصف والفصل المعروضين فقط، ويُلغى عند تغيير أي منهما (ولو بأزرار الرجوع في المتصفح)
   const selKey = `${deptId}|${stage}|${shift}|${scope}`
   const [sel, setSel] = useState<{ key: string; ids: Set<string> }>({ key: selKey, ids: new Set() })
@@ -57,6 +60,9 @@ export function ResultsPage() {
   const studentsQ = useStudents(dept ? key : null)
   const subjects = useMemo(() => subjectsQ.data ?? [], [subjectsQ.data])
   const gradesQ = useGrades(subjects.map((x) => x.id))
+  // أسماء المواد بالإنكليزية من الخطة الدراسية: زيادة في النتيجة المطبوعة، وتعذّرها لا يمنع الطباعة
+  const planQ = useCurriculum(dept?.id)
+  const english = useMemo(() => englishNames(planQ.data, stage), [planQ.data, stage])
 
   const rows = useMemo(
     () =>
@@ -81,7 +87,8 @@ export function ResultsPage() {
   const withheldShown = shownActive.filter((r) => r.student.result_withheld).length
   const toPrint = picked.size ? shown.filter((r) => picked.has(r.student.id)) : shownActive.filter((r) => !r.student.result_withheld)
   const year = yearLabel(s.year?.label)
-  const slips: SlipProps[] = toPrint.map((r) => ({ student: r.student, dept, yearLabel: year, settings: s.settings, report: r.report, scope }))
+  const slips: SlipProps[] = toPrint.map((r) => ({ student: r.student, dept, yearLabel: year, settings: s.settings, report: r.report, scope, english }))
+  const pages = full ? slips.length : Math.ceil(slips.length / 2)
   const passed = count('pass')
   const decided = passed + count('carry') + count('fail')
   const allPicked = shownActive.length > 0 && shownActive.every((r) => picked.has(r.student.id))
@@ -99,9 +106,9 @@ export function ResultsPage() {
       <div className="no-print">
         <PageHeader
           title="النتائج"
-          subtitle="نتائج الطلبة حسب القسم والمرحلة والدراسة، وطباعة النتيجة الرسمية بنموذج A4 أفقي (نتيجتان في كل صفحة)"
+          subtitle="نتائج الطلبة حسب القسم والمرحلة والدراسة، وطباعة النتيجة الرسمية: نتيجتان في ورقة A4، أو ورقة كاملة لكل طالب"
           actions={
-            <Button variant="primary" icon={<Printer className="size-4" />} disabled={toPrint.length === 0 || loading || failed.length > 0} onClick={print} data-print-results>
+            <Button variant="primary" icon={<Printer className="size-4" />} disabled={toPrint.length === 0 || loading || planQ.isLoading || failed.length > 0} onClick={print} data-print-results>
               {picked.size ? `طباعة المحدد (${toPrint.length})` : `طباعة النتائج (${toPrint.length})`}
             </Button>
           }
@@ -288,43 +295,30 @@ export function ResultsPage() {
 
         {slips.length > 0 && (
           <>
-            <h2 className="mb-3 flex flex-wrap items-baseline gap-2 font-semibold">
-              معاينة الطباعة
-              <span className="text-sm font-normal text-muted">
-                — {scopeLabel(scope)} — {slips.length} نتيجة في {Math.ceil(slips.length / 2)} صفحة A4 أفقية (تُعرض الصفحة الأولى)
-              </span>
-            </h2>
-            <ScaledPreview>
-              <ResultSheets items={slips.slice(0, 2)} className="slip-preview" />
-            </ScaledPreview>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="flex flex-wrap items-baseline gap-2 font-semibold">
+                معاينة الطباعة
+                <span className="text-sm font-normal text-muted">
+                  — {scopeLabel(scope)} — {slips.length} نتيجة في {pages} صفحة A4 (تُعرض الصفحة الأولى)
+                </span>
+              </h2>
+              <Segmented<'half' | 'full'>
+                size="sm"
+                value={full ? 'full' : 'half'}
+                onChange={(v) => setFull(v === 'full')}
+                options={[
+                  { value: 'half', label: 'نتيجتان في الورقة' },
+                  { value: 'full', label: 'ورقة كاملة لكل طالب' },
+                ]}
+              />
+            </div>
+            <ScaledSheets width={slipSheetWidth(full)}>
+              <ResultSheets items={slips.slice(0, full ? 1 : 2)} full={full} className="slip-preview" />
+            </ScaledSheets>
           </>
         )}
       </div>
-      {printing && <ResultSheets items={slips} className="print-only" />}
-    </div>
-  )
-}
-
-/** يصغّر صفحة A4 الأفقية لتناسب عرض الشاشة مع بقاء قياساتها الحقيقية للطباعة */
-export function ScaledPreview({ children, pages = 1 }: { children: ReactNode; pages?: number }) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [scale, setScale] = useState(0.7)
-  const W = 1123 // 297mm بالبكسل
-  const H = 794 // 210mm
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const update = () => setScale(Math.min(1, el.clientWidth / W))
-    update()
-    const ro = new ResizeObserver(update)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  return (
-    <div ref={ref} className="w-full overflow-hidden">
-      <div style={{ height: H * scale * pages + 8 }}>
-        <div style={{ width: W, transform: `scale(${scale})`, transformOrigin: 'top right' }}>{children}</div>
-      </div>
+      {printing && <ResultSheets items={slips} full={full} className="print-only" />}
     </div>
   )
 }

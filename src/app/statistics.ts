@@ -1,5 +1,5 @@
 // إحصائيات اللجنة الامتحانية: تُحسب من محرك النتائج نفسه (buildClassResults) فتطابق الماستر شيت والنتائج تماماً
-import { RANKED_STATUSES, bandCounts, lackingTerm, round2, type ResultStatus, type RowResult } from '../lib/calc'
+import { RANKED_STATUSES, bandCounts, lackingTerm, round2, type ResultStatus } from '../lib/calc'
 import type { Department, Grade, Settings, Shift, Student, Subject, Term } from '../lib/types'
 import { buildClassResults, officialGrade, type StudentResultRow } from './results'
 import { stripCarried } from '../lib/carried'
@@ -18,16 +18,16 @@ export interface Counts {
   passR2: number
   /** ناجح بالتحميل */
   passCarry: number
-  /** أُحيلوا إلى الدور الثاني في مادة أو أكثر أياً كانت نتيجتهم النهائية (passR1 + referred = كل من عُرفت نتيجة دوره الأول) */
+  /** أُحيلوا إلى الدور الثاني في مادة أو أكثر أياً كانت نتيجتهم النهائية (passR1 + referred + failedR1 = كل من عُرفت نتيجة دوره الأول) */
   referred: number
+  /** راسبون في الدور الأول فلا دور ثانياً لهم (المادة 8، من 2026-2027)؛ ضمن الراسبين */
+  failedR1: number
   /** ناجحون بقرار (ضمن الناجحين) */
   byDecision: number
   carry: number
   fail: number
-  /** نتائج غير محسومة: درجات ناقصة أو لم تُرصد، أو طالب مرحلة رابعة بانتظار قرار اللجنة */
+  /** نتائج غير محسومة: درجات ناقصة أو لم تُرصد */
   incomplete: number
-  /** منهم: طلبة المرحلة الرابعة غير المجتازين بانتظار قرار اللجنة (لا تحميل فيها) */
-  undecided: number
   /** الطلبة الذين حُسمت نتيجتهم أو هم مكملون */
   decided: number
   passRate: number | null
@@ -144,11 +144,11 @@ const emptyCounts = (): Counts => ({
   passR2: 0,
   passCarry: 0,
   referred: 0,
+  failedR1: 0,
   byDecision: 0,
   carry: 0,
   fail: 0,
   incomplete: 0,
-  undecided: 0,
   decided: 0,
   passRate: null,
   average: null,
@@ -166,13 +166,14 @@ function finish(c: Counts): Counts {
 
 const addExcluded = (list: Excluded[]): Excluded => ({ postponed: list.reduce((a, x) => a + x.postponed, 0), withdrawn: list.reduce((a, x) => a + x.withdrawn, 0) })
 
-/** النتيجة نهائية: لا نتائج ناقصة ولا مكملون بانتظار الدور الثاني ولا حالات بانتظار قرار اللجنة */
+/** النتيجة نهائية: لا نتائج ناقصة ولا مكملون بانتظار الدور الثاني */
 export const isFinal = (c: Counts) => c.students > 0 && c.incomplete === 0 && c.carry === 0
 
 function addRow(c: Counts, r: StudentResultRow) {
   const s = r.summary
   c.students++
   if (s.status === 'pass') c.passR1++
+  else if (s.bar) c.failedR1++
   else if (s.status !== 'none' && s.status !== 'incomplete') c.referred++
   if (RANKED_STATUSES.includes(s.status)) {
     c.pass++
@@ -181,11 +182,8 @@ function addRow(c: Counts, r: StudentResultRow) {
     if (s.byDecision.length) c.byDecision++
   } else if (s.status === 'carry') c.carry++
   else if (s.status === 'fail') c.fail++
-  else {
-    c.incomplete++
-    if (s.status === 'undecided') c.undecided++
-  }
-  if (s.average != null && s.status !== 'none' && s.status !== 'incomplete' && s.status !== 'undecided') {
+  else c.incomplete++
+  if (s.average != null && s.status !== 'none' && s.status !== 'incomplete') {
     c.avgSum += s.average
     c.avgN++
     c.highest = c.highest == null ? s.average : Math.max(c.highest, s.average)
@@ -201,11 +199,11 @@ export function mergeCounts(list: Counts[]): Counts {
     c.passR2 += x.passR2
     c.passCarry += x.passCarry
     c.referred += x.referred
+    c.failedR1 += x.failedR1
     c.byDecision += x.byDecision
     c.carry += x.carry
     c.fail += x.fail
     c.incomplete += x.incomplete
-    c.undecided += x.undecided
     c.avgSum += x.avgSum
     c.avgN += x.avgN
     if (x.highest != null) c.highest = c.highest == null ? x.highest : Math.max(c.highest, x.highest)
@@ -219,10 +217,14 @@ const countsOf = (rows: StudentResultRow[]) => {
   return finish(c)
 }
 
-function subjectStat(subject: Subject, results: RowResult[], settings: Settings): SubjectStat {
+function subjectStat(subject: Subject, rows: StudentResultRow[], j: number, settings: Settings): SubjectStat {
+  const results = rows.map((r) => r.results[j])
+  // الراسب في الدور الأول لا يُحال إلى الدور الثاني في أي مادة
+  const second = rows.filter((r) => !r.summary.bar).map((r) => r.results[j]).filter((r) => r.complete && r.needsR2)
   const totals = results.map((r) => r.finalTotal).filter((t): t is number => t != null)
   const pass = results.filter((r) => r.finalPassed === true).length
-  const fail = results.filter((r) => r.finalPassed === false).length
+  // المؤجل لم يؤدِّ امتحانه بعد، فلا يُعدّ راسباً في المادة
+  const fail = results.filter((r) => r.finalPassed === false && r.finalSpecial !== 'postponed').length
   const special = (code: string) => results.filter((r) => r.special === code).length
   return {
     subject,
@@ -237,8 +239,8 @@ function subjectStat(subject: Subject, results: RowResult[], settings: Settings)
     average: totals.length ? round2(totals.reduce((a, b) => a + b, 0) / totals.length) : null,
     max: totals.length ? Math.max(...totals) : null,
     min: totals.length ? Math.min(...totals) : null,
-    needR2: results.filter((r) => r.complete && r.needsR2).length,
-    satR2: results.filter((r) => r.complete && r.needsR2 && (r.r2Complete || r.overridden)).length,
+    needR2: second.length,
+    satR2: second.filter((r) => r.r2Complete || r.overridden).length,
     passR2: results.filter((r) => r.finalRound === 2 && r.finalPassed === true).length,
     byDecision: results.filter((r) => r.byDecision).length,
     bands: bandCounts(totals, settings.grade_scale),
@@ -277,6 +279,8 @@ export function buildStatistics({ subjects, students, grades, settings, departme
     if (list) list.push(g)
     else gradesBySubject.set(g.subject_id, [g])
   }
+  const yearSubjects = new Map<string, Subject[]>()
+  for (const x of subjects) yearSubjects.set(classKeyOf(x), [...(yearSubjects.get(classKeyOf(x)) ?? []), x])
   const subsByClass = new Map<string, Subject[]>()
   for (const x of inScope) {
     const k = classKeyOf(x)
@@ -297,7 +301,8 @@ export function buildStatistics({ subjects, students, grades, settings, departme
   for (const [k, subs] of subsByClass) {
     const sts = (studentsByClass.get(k) ?? []).slice().sort((a, b) => a.seq - b.seq)
     if (!sts.length) continue
-    const res = buildClassResults(subs, sts, subs.flatMap((x) => gradesBySubject.get(x.id) ?? []), settings, scope === 0 ? 'annual' : 'term')
+    const all = yearSubjects.get(k) ?? subs
+    const res = buildClassResults(subs, sts, all.flatMap((x) => gradesBySubject.get(x.id) ?? []), settings, scope === 0 ? 'annual' : 'term', all)
     const active = res.rows.filter((r) => r.student.status === 'active')
     rowsByClass.set(k, active)
     const [department_id, stage, shift] = k.split('|')
@@ -309,7 +314,7 @@ export function buildStatistics({ subjects, students, grades, settings, departme
       counts: countsOf(active),
       excluded: { postponed: sts.filter((x) => x.status === 'postponed').length, withdrawn: sts.filter((x) => x.status === 'withdrawn').length },
       lacking: scope === 0 ? lackingTerm(subs) : null,
-      subjects: res.subjects.map((sub, j) => subjectStat(sub, active.map((r) => r.results[j]), settings)),
+      subjects: res.subjects.map((sub, j) => subjectStat(sub, active, j, settings)),
       failing: active
         .filter((r) => r.summary.status === 'fail' || r.summary.status === 'carry' || r.summary.status === 'pass_carry')
         .map((r) => ({

@@ -13,6 +13,8 @@ import { displayName, yearLabel } from '../lib/format'
 import { normalizeArabic } from '../lib/parse'
 import { SHIFT_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { gradeEditBlockR2 } from '../lib/perm'
+import { barredFromRound2 } from '../lib/round1'
+import type { Subject } from '../lib/types'
 
 /** شكل كل حالة مع لونها (عرض فقط) */
 const STATE_SHAPE: Record<Round2State, ShapeKind> = { waiting_r1: 'ring', todo: 'dashed', ready: 'diamond', submitted: 'half', returned: 'triangle', approved: 'dot' }
@@ -217,7 +219,7 @@ export function Round2Page() {
               )}
             </Card>
             <p className={cx('text-xs text-muted')}>
-              تظهر هنا المواد التي فيها طلبة راسبون أو غائبون أو محرومون أو مؤجلون في الدور الأول. يُفتح إدخال الدور الثاني لكل مادة بعد اعتماد نتائج دورها الأول.
+              تظهر هنا المواد التي فيها طلبة غير مجتازين أو محرومون أو مؤجلون في الدور الأول{s.settings.round1_rules?.[s.yearId] ? '، عدا الراسبين في الدور الأول (الغائب بلا عذر، ومن لم يجتز أكثر من نصف المواد)' : ' أو غائبون'}. يُفتح إدخال الدور الثاني لكل مادة بعد اعتماد نتائج دورها الأول.
             </p>
           </>
         )}
@@ -248,9 +250,15 @@ function AttendanceDialog({ rows, onClose, onPrint }: { rows: Round2Row[]; onClo
   const [hall, setHall] = useState('')
   const chosen = rows.filter((r) => picked.has(r.subject.id))
   const studentsQ = useYearStudents(s.yearId)
-  const gradesQ = useGrades(chosen.map((r) => r.subject.id))
-  const loading = studentsQ.isLoading || (chosen.length > 0 && gradesQ.isLoading)
-  const error = studentsQ.error ?? gradesQ.error
+  // من لا يحق لهم الدور الثاني (المادة 8) يُعرفون من كل مواد صفوفهم، لا من المواد المختارة وحدها
+  const subjectsQ = useSubjects({ year_id: s.yearId })
+  const rules = !!s.settings.round1_rules?.[s.yearId]
+  const classOf = (x: Subject) => `${x.department_id}|${x.stage}|${x.shift}`
+  const classes = new Set(chosen.map((r) => classOf(r.subject)))
+  const needed = rules ? (subjectsQ.data ?? []).filter((x) => classes.has(classOf(x))) : chosen.map((r) => r.subject)
+  const gradesQ = useGrades(needed.map((x) => x.id))
+  const loading = studentsQ.isLoading || (rules && subjectsQ.isLoading) || (chosen.length > 0 && gradesQ.isLoading)
+  const error = studentsQ.error ?? (rules ? subjectsQ.error : null) ?? gradesQ.error
   const toggle = (id: string, on: boolean) =>
     setPicked((prev) => {
       const next = new Set(prev)
@@ -260,10 +268,11 @@ function AttendanceDialog({ rows, onClose, onPrint }: { rows: Round2Row[]; onClo
     })
 
   const print = () => {
+    const barred = barredFromRound2(needed, studentsQ.data ?? [], gradesQ.data ?? [], s.settings)
     const sheets = chosen
       .map((r) => ({
         subject: r.subject,
-        students: round2Roster(r.subject, studentsQ.data ?? [], gradesQ.data ?? [], s.settings),
+        students: round2Roster(r.subject, studentsQ.data ?? [], gradesQ.data ?? [], s.settings, barred),
         teachers: r.subject.teacher_ids.map((id) => displayName(s.profileById(id))).filter(Boolean).join(' + '),
       }))
       .filter((x) => x.students.length > 0)

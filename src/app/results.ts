@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { RANKED_STATUSES, computeRow, finalStats, gradeLabel, lowestLabel, rankDescending, summarizeStudent, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
+import { RANKED_STATUSES, computeRow, finalStats, gradeLabel, lowestLabel, rankDescending, round1Rules, summarizeStudent, type Round1Bar, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
 import { approvedCarried, carriedResult, officialGrade } from '../lib/carried'
 import type { ClassKey, Grade, Settings, Student, Subject, Term, VerifiedResult, VerifiedSubject } from '../lib/types'
 import { failedQueries, useGrades, useStudents, useSubjects } from './queries'
@@ -54,18 +54,24 @@ export function effectiveRow(subject: Subject, grade: Grade | undefined, setting
 
 const sortSubjects = (a: Subject, b: Subject) => a.term - b.term || a.sort - b.sort || a.name.localeCompare(b.name, 'ar')
 
-/** يبني نتائج صف كامل لمجموعة مواد (فصل أو سنة) — دالة نقية قابلة للاختبار */
-export function buildClassResults(subjects: Subject[], students: Student[], grades: Grade[], settings: Settings, wanted?: 'term' | 'annual'): ClassResults {
+/**
+ * يبني نتائج صف كامل لمجموعة مواد (فصل أو سنة) — دالة نقية قابلة للاختبار.
+ * لنتيجة فصل واحد تُمرَّر معها مواد السنة كلها (yearSubjects) ليُعرف الراسب في الدور الأول (CLAUDE.md القسمان 3-ب و4).
+ */
+export function buildClassResults(subjects: Subject[], students: Student[], grades: Grade[], settings: Settings, wanted?: 'term' | 'annual', yearSubjects: Subject[] = subjects): ClassResults {
   const subs = [...subjects].sort(sortSubjects)
   const gmap = new Map<string, Grade>()
   for (const g of grades) gmap.set(`${g.subject_id}|${g.student_id}`, g)
-  const meta = subs.map((x) => ({ name: x.name, units: x.units, term: x.term }))
+  const meta = subs.map((x) => ({ name: x.name, units: x.units, term: x.term, year_id: x.year_id }))
   // النتيجة السنوية = مواد الفصلين معاً. يحددها المستدعي، وإلا تُستنتج من وجود مواد الفصلين
   const scope = wanted ?? (new Set(subs.map((x) => x.term)).size > 1 ? 'annual' : 'term')
+  const others = scope === 'term' && settings.round1_rules?.[subs[0]?.year_id] ? yearSubjects.filter((x) => !subs.some((s) => s.id === x.id)) : []
   const rows: StudentResultRow[] = students.map((st) => {
     const effective = subs.map((sub) => effectiveRow(sub, gmap.get(`${sub.id}|${st.id}`), settings))
     const results = effective.map((x) => x.result)
-    const summarize = (list: RowResult[]) => summarizeStudent(meta, list, settings, scope, st.stage)
+    const otherResults = others.map((sub) => effectiveRow(sub, gmap.get(`${sub.id}|${st.id}`), settings).result)
+    const yearBar = others.length ? summarizeStudent([...subs, ...others], [...results, ...otherResults], settings, 'annual', st.stage).bar : null
+    const summarize = (list: RowResult[]) => summarizeStudent(meta, list, settings, scope, st.stage, yearBar)
     return {
       student: st,
       grades: effective.map((x) => x.grade),
@@ -94,8 +100,8 @@ export function useClassResults(classKey: ClassKey, term: Term | 0, settings: Se
   const subjects = useMemo(() => (term ? all.filter((x) => x.term === term) : all), [all, term])
   const gradesQ = useGrades(all.map((x) => x.id))
   const data = useMemo(
-    () => buildClassResults(subjects, studentsQ.data ?? [], gradesQ.data ?? [], settings, term === 0 ? 'annual' : 'term'),
-    [subjects, studentsQ.data, gradesQ.data, settings, term],
+    () => buildClassResults(subjects, studentsQ.data ?? [], gradesQ.data ?? [], settings, term === 0 ? 'annual' : 'term', all),
+    [subjects, all, studentsQ.data, gradesQ.data, settings, term],
   )
   return {
     ...data,
@@ -129,21 +135,23 @@ export function buildStudentReport(subjects: Subject[], grades: Grade[], student
   const items: ReportItem[] = [...subjects].sort(sortSubjects).map((subject) => {
     return { subject, ...effectiveRow(subject, official ? officialGrade(subject, gmap.get(subject.id)) : gmap.get(subject.id), settings) }
   })
-  const summarize = (list: ReportItem[], scope: 'term' | 'annual') =>
+  const summarize = (list: ReportItem[], scope: 'term' | 'annual', yearBar?: Round1Bar | null) =>
     summarizeStudent(
-      list.map((x) => ({ name: x.subject.name, units: x.subject.units, term: x.subject.term })),
+      list.map((x) => x.subject),
       list.map((x) => x.result),
       settings,
       scope,
       subjects[0]?.stage,
+      yearBar,
     )
+  const annual = summarize(items, 'annual')
   const sections = ([1, 2] as Term[])
     .map((term) => {
       const list = items.filter((x) => x.subject.term === term)
-      return { term, items: list, summary: summarize(list, 'term') }
+      return { term, items: list, summary: summarize(list, 'term', annual.bar) }
     })
     .filter((s) => s.items.length > 0)
-  return { sections, annual: summarize(items, 'annual') }
+  return { sections, annual }
 }
 
 /** نتيجة مادة في صفحة التحقق: امتحان التحميل المعتمد يحل محل نتيجةٍ لم يجتزها الطالب (كما في effectiveRow) */
@@ -191,6 +199,7 @@ function verifiedRow(x: VerifiedSubject, settings: VerifiedResult['settings']): 
     finalPassed,
     finalBelowMin: finalTotal != null && finalTotal >= pass && finalPassed === false,
     decision: null,
+    beforeDecision: null,
     byDecision,
     r2Raw: x.r2_total,
     overridden: override != null,
@@ -206,19 +215,24 @@ export interface VerifiedSection {
 /** نتيجة التحقق: كل فصل على حدة + النتيجة السنوية (المواد غير المعتمدة تجعل النتيجة غير مكتملة) */
 export function buildVerifiedReport(v: VerifiedResult): { sections: VerifiedSection[]; annual: StudentSummary } {
   const items = v.subjects.map((subject) => ({ subject, result: rowFromVerified(subject, v.settings) }))
-  const summarize = (list: typeof items, scope: 'term' | 'annual') =>
+  // أحكام الدور الأول لسنة النتيجة (القسم 3-ب)
+  const rules = v.year ? round1Rules({ id: 'v', label: v.year, ...v.year_exceptions }) : null
+  const settings: VerifiedResult['settings'] & Pick<Settings, 'round1_rules'> = { ...v.settings, round1_rules: rules ? { v: rules } : undefined }
+  const summarize = (list: typeof items, scope: 'term' | 'annual', yearBar?: Round1Bar | null) =>
     summarizeStudent(
-      list.map((x) => ({ name: x.subject.name, units: x.subject.units, term: x.subject.term })),
+      list.map((x) => ({ name: x.subject.name, units: x.subject.units, term: x.subject.term, year_id: 'v' })),
       list.map((x) => x.result),
-      v.settings,
+      settings,
       scope,
       v.student.stage,
+      yearBar,
     )
+  const annual = summarize(items, 'annual')
   const sections = ([1, 2] as Term[])
     .map((term) => {
       const list = items.filter((x) => x.subject.term === term)
-      return { term, items: list, summary: summarize(list, 'term') }
+      return { term, items: list, summary: summarize(list, 'term', annual.bar) }
     })
     .filter((s) => s.items.length > 0)
-  return { sections, annual: summarize(items, 'annual') }
+  return { sections, annual }
 }

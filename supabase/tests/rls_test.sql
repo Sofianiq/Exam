@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 13, 'schema version');
+select t.ok(public.schema_version() = 14, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -176,7 +176,7 @@ select t.ok((select count(*) from public.audit_log) = 0, 'teacher cannot read au
 :as_radhead
 select public.save_grades(:'s2', jsonb_build_array(
   jsonb_build_object('student_id', :'st1', 'cw_theory', 25, 'final_theory', 60, 'cw_practical', 9, 'final_practical', 9),
-  jsonb_build_object('student_id', :'st2', 'special', 'absent', 'cw_theory', 20)));
+  jsonb_build_object('student_id', :'st2', 'special', 'banned', 'cw_theory', 20)));
 select t.ok((select cw_practical is null and final_practical is null from public.grades where subject_id = :'s2' and student_id = :'st1'),
             'unused components are nulled');
 select t.ok((select n_complete = 2 and n_pass = 1 and n_special = 1 and n_students = 4 from public.subject_progress where subject_id = :'s2'),
@@ -326,7 +326,7 @@ select public.set_subject_status(:'s2', 'approved');
 select public.save_grades(:'s2', format('[{"student_id":"%s","cw_theory":10,"final_theory":20,"r2_final_theory":50}]', :'st3')::jsonb);
 select t.ok((select public.grade_r2_total(s, g) from public.subjects s join public.grades g on g.subject_id = s.id
              where s.id = :'s2' and g.student_id = :'st3') = 50, 'round-2 total = coursework + round-2 final − 10 (not below the pass mark)');
-select public.save_grades(:'s2', format('[{"student_id":"%s","special":"absent","cw_theory":20,"r2_final_theory":40}]', :'st2')::jsonb);
+select public.save_grades(:'s2', format('[{"student_id":"%s","special":"banned","cw_theory":20,"r2_final_theory":40}]', :'st2')::jsonb);
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":25,"final_theory":60,"r2_final_theory":50}]')$$, :'s2', :'st1'), '%ناجح في الدور الأول%');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":10,"final_theory":20,"r2_final_theory":80}]')$$, :'s2', :'st3'), '%بين 0 و 70%');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":12,"final_theory":20,"r2_final_theory":50}]')$$, :'s2', :'st3'), '%معتمد%');
@@ -350,7 +350,7 @@ select t.ok((select public.grade_r2_total(s, g) from public.subjects s join publ
 update public.settings set second_round_cap = null, second_round_deduction = 10 where id = 1;
 -- خصم 10 درجات من الناجح في الدور الثاني: 20 + 50 = 70 ← 60، ولا خصم على المؤجل بعذر
 select t.ok((select public.grade_r2_total(s, g) from public.subjects s join public.grades g on g.subject_id = s.id
-             where s.id = :'s2' and g.student_id = :'st2') = 50, 'absent student: 20 + 40 = 60 − 10 = 50');
+             where s.id = :'s2' and g.student_id = :'st2') = 50, 'banned student: 20 + 40 = 60 − 10 = 50');
 
 -- ===== الخطة الدراسية =====
 select t.ok((select count(*) from public.curriculum c join public.departments d on d.id = c.department_id where d.code = 'CHT') = 56,
@@ -938,6 +938,83 @@ select t.ok((select count(*) from auth.sessions where user_id = :'dean_id') = 1,
 -- ===== جبر الكسور (الإصدار 13): كل درجة عدد صحيح =====
 reset role;
 select t.ok((select array_agg(public.apply_rounding(x) order by x) from unnest(array[49.4, 49.5, 49.49, 50]) x) = array[49, 49, 50, 50]::numeric[], 'half a mark or more rounds up, less is dropped (whatever the old setting says)');
+
+-- ===== المادة 8 من تعليمات 11 لسنة 2026 (الإصدار 14): الراسب في الدور الأول لا يدخل الدور الثاني =====
+select id as y26 from public.academic_years where label = '2026-2027' \gset
+select id as y25 from public.academic_years where label = '2025-2026' \gset
+create or replace function t.class_of(p_year uuid, p_dept uuid, p_tag text) returns void language plpgsql as $$
+declare v_s uuid; v_st uuid; i int; j int;
+begin
+  -- 6 مواد معتمدة في الدور الأول، و5 طلبة: 1 غائب بلا عذر، 2 لم يجتز 4، 3 لم يجتز 3، 4 مؤجل، 5 ناجح
+  alter table public.subjects disable trigger user; alter table public.students disable trigger user; alter table public.grades disable trigger user;
+  for j in 1..5 loop
+    insert into public.students (year_id, department_id, stage, shift, seq, full_name, verify_code) values (p_year, p_dept, 3, 'evening', j, p_tag || ' طالب ' || j, p_tag || '00000000000' || j);
+  end loop;
+  for i in 1..6 loop
+    insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max, status, cw_status)
+    values (p_year, p_dept, 3, 'evening', case when i <= 3 then 1 else 2 end, p_tag || ' مادة ' || i, 3, 40, 0, 0, 'approved', 'approved') returning id into v_s;
+    insert into public.grades (subject_id, student_id, cw_theory, final_theory, special)
+    select v_s, st.id, 20, case when (st.seq = 1 and i = 2) or (st.seq = 4 and i = 1) then null when (st.seq = 2 and i <= 4) or (st.seq = 3 and i <= 3) then 10 else 40 end,
+           case when st.seq = 1 and i = 2 then 'absent' when st.seq = 4 and i = 1 then 'postponed' end
+    from public.students st where st.year_id = p_year and st.department_id = p_dept and st.stage = 3 and st.shift = 'evening';
+  end loop;
+  alter table public.subjects enable trigger user; alter table public.students enable trigger user; alter table public.grades enable trigger user;
+end $$;
+select t.class_of(:'y26', :'rad', 'NEW');
+select t.class_of(:'y25', :'rad', 'OLD');
+\set bars 'select array_agg(coalesce(public.round1_barred(id), ''-'') order by seq) from public.students where stage = 3 and shift = ''evening'' and year_id = '
+select t.ok((:bars :'y26') = array['absence', 'half', '-', '-', '-'], 'absent without excuse, or more than half failed: no second round');
+select t.ok((:bars :'y25') = array['-', '-', '-', '-', '-'], 'earlier years are not affected');
+:as_admin
+-- الأعداد في المتابعة: المادة 1 لم يجتزها 2 و3 و4 (مؤجل)، والأول غائب في المادة 2 وحدها
+select t.ok((select array_agg(p.n_r2_needed order by s.term, s.name) from public.subject_progress p join public.subjects s on s.id = p.subject_id where p.year_id = :'y26' and p.stage = 3 and p.shift = 'evening') = array[2, 1, 1, 0, 0, 0], 'second-round counts leave them out');
+select t.ok((select array_agg(p.n_r2_needed order by s.term, s.name) from public.subject_progress p join public.subjects s on s.id = p.subject_id where p.year_id = :'y25' and p.stage = 3 and p.shift = 'evening') = array[3, 3, 2, 1, 0, 0], 'counts of earlier years unchanged');
+select id as ns1 from public.subjects where name = 'NEW مادة 1' \gset
+select id as ns2 from public.subjects where name = 'NEW مادة 2' \gset
+select id as nst1 from public.students where full_name = 'NEW طالب 1' \gset
+select id as nst2 from public.students where full_name = 'NEW طالب 2' \gset
+select id as nst3 from public.students where full_name = 'NEW طالب 3' \gset
+select t.expect_error(format($$select public.save_grades(%L, jsonb_build_array(jsonb_build_object('student_id', %L::text, 'r2_final_theory', 40)))$$, :'ns2', :'nst1'), '%بلا عذر%');
+select t.expect_error(format($$select public.save_grades(%L, jsonb_build_array(jsonb_build_object('student_id', %L::text, 'r2_final_theory', 40)))$$, :'ns1', :'nst2'), '%أكثر من نصف%');
+select t.expect_error(format($$select public.save_grades(%L, jsonb_build_array(jsonb_build_object('student_id', %L::text, 'r2_special', 'postponed')))$$, :'ns1', :'nst3'), '%لا يجوز تأجيل%');
+select t.ok(public.save_grades(:'ns1', jsonb_build_array(jsonb_build_object('student_id', :'nst3', 'r2_final_theory', 40))) is not null, 'half or less may sit the second round');
+-- الحكم من القوائم المعتمدة وحدها
+reset role;
+begin;
+alter table public.subjects disable trigger user;
+update public.subjects set status = 'submitted' where name in ('NEW مادة 2', 'NEW مادة 4');
+select t.ok((:bars :'y26') = array['-', '-', '-', '-', '-'], 'unapproved lists do not bar anyone');
+rollback;
+-- الاستثناء الوزاري: للعميد ومدير النظام، لسنة بعينها، ويُسجَّل
+:as_asst
+select t.expect_error(format($$select public.set_year_exceptions(%L, true, true)$$, :'y26'), '%مدير النظام أو العميد%');
+:as_admin
+select t.expect_error(format($$select public.set_year_exceptions(%L, true, true)$$, :'y25'), '%2026-2027%');
+-- لا يُعدَّل الجدول مباشرة (فلا يبقى الاستثناء بلا سجل)، وقائمة الراسبين لا تُقرأ إلا عبر الدوال وبحسب الصلاحية
+select t.expect_error(format($$update public.academic_years set allow_r2_absent = true where id = %L$$, :'y26'), '%صفحة الإعدادات%');
+select t.expect_error($$insert into public.academic_years (label, allow_r2_over_half) values ('2030-2031', true)$$, '%صفحة الإعدادات%');
+select t.expect_error('select * from public.round1_bars', '%permission denied%');
+select t.ok(cardinality(public.round1_barred_in(:'y26')) = 2 and cardinality(public.round1_barred_in(:'y25')) = 0, 'barred students of a year at once');
+:as_radhead
+select t.ok(cardinality(public.round1_barred_in(:'y26')) = 2 and public.round1_barred(:'nst2') = 'half', 'the head sees them for their own department');
+:as_anshead
+select t.ok(cardinality(public.round1_barred_in(:'y26')) = 0 and public.round1_barred(:'nst2') is null, 'but not for another department');
+:as_t1
+select t.ok(cardinality(public.round1_barred_in(:'y26')) = 0 and public.round1_barred(:'nst2') is null, 'and a deleted or disabled account never');
+reset role; select set_config('request.jwt.claims', json_build_object('sub', :'t3_id')::text, false); set role authenticated;
+select t.ok(public.my_role() = 'teacher' and cardinality(public.round1_barred_in(:'y26')) = 0 and public.round1_barred(:'nst2') is null, 'nor a teacher');
+:as_admin
+select public.set_year_exceptions(:'y26', true, true);
+select t.ok((:bars :'y26') = array['-', '-', '-', '-', '-'], 'a ministerial exception opens the second round for that year');
+select t.ok(public.save_grades(:'ns2', jsonb_build_array(jsonb_build_object('student_id', :'nst1', 'r2_final_theory', 40))) is not null, 'the absent student may then be entered');
+select t.ok((select details -> 'new' ->> 'allow_r2_absent' = 'true' from public.audit_log where action = 'settings.year' order by id desc limit 1), 'exception audited');
+select t.ok((public.verify_result((select verify_code from public.students where id = :'nst1')) -> 'year_exceptions' ->> 'allow_r2_absent')::boolean, 'verify page knows the exception');
+select public.set_year_exceptions(:'y26', false, false);
+reset role;
+alter table public.subjects disable trigger user; alter table public.students disable trigger user;
+delete from public.subjects where stage = 3 and shift = 'evening' and department_id = :'rad';
+delete from public.students where stage = 3 and shift = 'evening' and department_id = :'rad';
+alter table public.subjects enable trigger user; alter table public.students enable trigger user;
 
 -- ===== امتحان المواد المحمل بها (الإصدار 13) =====
 select id as y0 from public.academic_years where label = '2025-2026' \gset

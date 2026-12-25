@@ -25,7 +25,7 @@ export interface OfficialLine {
   term: string
   subject: string
   grade: string
-  /** سبب عدم اجتياز المادة الوزارية (فارغ في غيرها) */
+  /** سبب لا تكفي الدرجة لبيانه: شرط المادة الوزارية، أو الغياب بلا عذر عن الدور الأول */
   reason: string
 }
 
@@ -104,14 +104,23 @@ function failedLines(row: StudentResultRow, subjects: Subject[], list: ListKind)
     }
     for (const i of idx) {
       const r = row.results[i]
-      if (r.finalPassed !== false) continue
-      const exam = r.finalRound === 2 ? r.r2FinalSum : r.finalSum
+      // الراسب في الدور الأول: الحكم لدرجات الدور الأول وحدها
+      const second = r.finalRound === 2 && !row.summary.bar
+      if (row.summary.bar ? !(r.complete && r.needsR2 && !r.overridden) : r.finalPassed !== false) continue
+      const total = row.summary.bar ? r.total : r.finalTotal
+      const special = row.summary.bar ? r.special : r.finalSpecial
+      const exam = second ? r.r2FinalSum : r.finalSum
       const min = subjects[i].final_min
       out.push({
         term: TERM_TEXT[term],
         subject: collapseSpaces(subjects[i].name),
-        grade: r.finalSpecial ? SPECIAL_LABEL[r.finalSpecial] : fmtNum(r.finalTotal),
-        reason: min != null && exam != null && !r.finalSpecial && !r.overridden && exam < min ? `الامتحان التقويمي ${fmtNum(exam)} أقل من ${fmtNum(min)}` : '',
+        grade: special ? SPECIAL_LABEL[special] : fmtNum(total),
+        reason:
+          row.summary.bar === 'absence' && r.special === 'absent' && !r.overridden
+            ? 'غياب بلا عذر عن الدور الأول'
+            : min != null && exam != null && !special && !r.overridden && exam < min
+              ? `الامتحان التقويمي ${fmtNum(exam)} أقل من ${fmtNum(min)}`
+              : '',
       })
     }
   }
@@ -155,9 +164,9 @@ export function buildOfficialGroups({ subjects, students, grades, settings, depa
       const name = collapseSpaces(st.full_name)
       const kind = LIST_OF[row.summary.status]
       // لا يُدرج في أي قائمة: من نتيجته غير محسومة، والراسب الذي ما زالت له مواد تنتظر دورها الثاني (مواده لم تكتمل)،
-      // والمؤجل بعذر في الدور الثاني أيضاً (حالة لم تُحسم: القسم 10 البند 4)
-      if (!kind || row.summary.pendingR2.length > 0 || row.results.some((r) => r.finalSpecial === 'postponed')) {
-        g.open.push({ id: st.id, name, status: kind ? 'undecided' : row.summary.status })
+      // والمؤجل في الدور الثاني أيضاً (لا يجوز تأجيله: المادة 9 من تعليمات 11 لسنة 2026)
+      if (!kind || (!row.summary.bar && (row.summary.pendingR2.length > 0 || row.results.some((r) => r.finalSpecial === 'postponed')))) {
+        g.open.push({ id: st.id, name, status: kind ? 'incomplete' : row.summary.status })
         continue
       }
       g.lists[kind].push({

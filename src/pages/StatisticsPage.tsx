@@ -10,7 +10,7 @@ import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, CardHeader, Checkbox, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, StatusMark, RESULT_MARK } from '../components/ui'
 import { backend } from '../data'
 import { fmtNum, fmtPct, yearLabel } from '../lib/format'
-import { SHIFT_LABEL, stageLabel } from '../lib/labels'
+import { SHIFT_LABEL, round1RuleText, stageLabel } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
 
@@ -246,7 +246,7 @@ function OutcomeLegend() {
 
 function Kpis({ c, excluded }: { c: Counts; excluded: Excluded }) {
   const of = (n: number) => fmtPct(c.students ? n / c.students : null)
-  const unsettled = c.incomplete ? `${c.incomplete} نتيجة غير محسومة${c.undecided ? ` (منها ${c.undecided} بانتظار قرار اللجنة — مرحلة رابعة)` : ''}` : 'كل النتائج مكتملة'
+  const unsettled = c.incomplete ? `${c.incomplete} نتيجة غير محسومة` : 'كل النتائج مكتملة'
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <StatCard label="الطلبة" value={c.students} hint={unsettled} icon={<Users className="size-5" />} />
@@ -487,13 +487,23 @@ function CollegeView({ st, onOpen }: { st: CollegeStat; onOpen: (id: string) => 
   )
 }
 
+/** يُكتب تحت الجدول حيث ظهر عمود «راسب في الدور الأول» */
+function FailedR1Note() {
+  const s = useSession()
+  return <>«راسب في الدور الأول»: {round1RuleText(s.settings.round1_rules?.[s.yearId])}</>
+}
+
+/** أعمدة جدول أثر الدور الثاني؛ و«راسب في الدور الأول» يظهر حيث وُجد (المادة 8، من 2026-2027) */
+const round2Head = (rows: { c: Counts }[]) => ['ناجح من الدور الأول', ...(rows.some((r) => r.c.failedR1) ? ['راسب في الدور الأول'] : []), 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح بالتحميل', 'راسب', 'بانتظار الحسم']
+
 /**
  * أثر الدور الثاني على مستوى الطلبة: من أُحيلوا إليه موزّعون على نتائجهم النهائية (CLAUDE.md القسم 6)،
  * فلا يُنسب إليه نجاح من بقي محملاً
  */
 function ReferralCard({ rows }: { rows: { label: string; c: Counts }[] }) {
   const last = rows.length - 1
-  if (!rows.some((r) => r.c.referred > 0)) return null
+  const barred = rows.some((r) => r.c.failedR1 > 0)
+  if (!barred && !rows.some((r) => r.c.referred > 0)) return null
   return (
     <Card>
       <CardHeader title="أثر الدور الثاني" subtitle="من أُحيل إلى الدور الثاني في مادة أو أكثر، وما آلت إليه نتيجته" icon={<RotateCcw className="size-5" />} />
@@ -502,7 +512,7 @@ function ReferralCard({ rows }: { rows: { label: string; c: Counts }[] }) {
           <thead>
             <tr>
               <th>الفئة</th>
-              {['ناجح من الدور الأول', 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح بالتحميل', 'راسب', 'بانتظار الحسم'].map((h) => (
+              {round2Head(rows).map((h) => (
                 <th key={h} className="text-center">
                   {h}
                 </th>
@@ -514,16 +524,18 @@ function ReferralCard({ rows }: { rows: { label: string; c: Counts }[] }) {
               <tr key={label} className={i === last && rows.length > 1 ? 'bg-surface-2/60 font-semibold' : undefined}>
                 <td className="font-medium whitespace-nowrap">{label}</td>
                 <td className="text-center tabular-nums">{c.passR1}</td>
+                {barred && <td className="text-center tabular-nums text-danger">{c.failedR1}</td>}
                 <td className="text-center font-semibold tabular-nums">{c.referred}</td>
                 <td className="text-center tabular-nums text-success">{c.passR2}</td>
                 <td className="text-center tabular-nums text-success">{c.passCarry}</td>
-                <td className="text-center tabular-nums text-danger">{c.fail}</td>
-                <td className="text-center tabular-nums text-muted">{c.carry + c.undecided || '—'}</td>
+                <td className="text-center tabular-nums text-danger">{c.fail - c.failedR1}</td>
+                <td className="text-center tabular-nums text-muted">{c.carry || '—'}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      {barred && <p className="border-t border-line px-5 py-3 text-caption text-muted"><FailedR1Note /></p>}
     </Card>
   )
 }
@@ -862,7 +874,7 @@ function PrintReferral({ title, rows }: { title: string; rows: { label: string; 
       <table className="print-table">
         <thead>
           <tr>
-            {['الفئة', 'ناجح من الدور الأول', 'أُحيل إلى الدور الثاني', 'اجتاز جميع المواد', 'ناجح بالتحميل', 'راسب', 'بانتظار الحسم'].map((h) => (
+            {['الفئة', ...round2Head(rows)].map((h) => (
               <th key={h}>{h}</th>
             ))}
           </tr>
@@ -872,15 +884,17 @@ function PrintReferral({ title, rows }: { title: string; rows: { label: string; 
             <tr key={label}>
               <td className="name">{label}</td>
               <td>{c.passR1}</td>
+              {rows.some((r) => r.c.failedR1) && <td>{c.failedR1}</td>}
               <td>{c.referred}</td>
               <td>{c.passR2}</td>
               <td>{c.passCarry}</td>
-              <td>{c.fail}</td>
-              <td>{c.carry + c.undecided}</td>
+              <td>{c.fail - c.failedR1}</td>
+              <td>{c.carry}</td>
             </tr>
           ))}
         </tbody>
       </table>
+      {rows.some((r) => r.c.failedR1) && <div style={P.note}><FailedR1Note /></div>}
     </div>
   )
 }
@@ -895,7 +909,7 @@ function CollegePrint({ st, official }: { st: CollegeStat; official: boolean }) 
         rows={[...st.departments.map((d) => ({ label: d.department.name, c: d.counts })), { label: 'الكلية', c: st.counts }]}
         note={st.scope === 0 ? undefined : TERM_NOTE}
       />
-      {st.counts.referred > 0 && (
+      {(st.counts.referred > 0 || st.counts.failedR1 > 0) && (
         <PrintReferral title={num('أثر الدور الثاني')} rows={[...st.departments.map((d) => ({ label: d.department.name, c: d.counts })), { label: 'الكلية', c: st.counts }]} />
       )}
       <PrintGroup title={num('النتائج حسب المرحلة الدراسية')} rows={st.byStage.map((g) => ({ label: g.label, c: g.counts }))} />

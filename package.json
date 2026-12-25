@@ -17,6 +17,7 @@
     "node": ">=20.19"
   },
   "dependencies": {
+    "@fontsource/amiri": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans-arabic": "^5.3.0",
     "@fontsource/markazi-text": "^5.3.1",

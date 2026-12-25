@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Department, Grade, Settings, Student, Subject } from '../lib/types'
+import { withRound1Rules } from '../lib/calc'
+import type { AcademicYear, Department, Grade, Settings, SpecialCode, Student, Subject } from '../lib/types'
 import { buildOfficialGroups, paginate, subjectsText, summaryRows, toPrinted, type Printed } from './official'
 import { verifyOfficial } from './officialVerify'
 
@@ -56,8 +57,9 @@ const bad: G = [15, 20, 25]
 const subs = [subject('a', 1), subject('b', 1), subject('c', 2), subject('d', 2)]
 const marks = (id: string, rows: G[], list = subs) => rows.map(([cw, fin, r2], i) => grade(list[i].id, id, { cw_theory: cw, final_theory: fin, r2_final_theory: r2 ?? null }))
 
-const run = (students: Student[], grades: Grade[], subjects = subs, over: Partial<Settings> = {}) => {
-  const input = { subjects, students, grades, settings: { ...settings, ...over }, departments }
+const run = (students: Student[], grades: Grade[], subjects = subs, over: Partial<Settings> = {}, year: Partial<AcademicYear> = {}) => {
+  const years: AcademicYear[] = [{ id: 'y', label: '2025-2026', ...year }]
+  const input = { subjects, students, grades, settings: withRound1Rules({ ...settings, ...over }, years), departments, years }
   const groups = buildOfficialGroups(input)
   const printed = toPrinted(groups)
   return { groups, printed, report: verifyOfficial(input, printed), verify: (p: Printed) => verifyOfficial(input, p) }
@@ -167,12 +169,72 @@ describe('القوائم الرسمية (CLAUDE.md الأقسام 3 و5 و12)', 
     expect(report.differences).toEqual([])
   })
 
-  it('T29: طالب المرحلة الرابعة غير المجتاز لا يظهر في أي قائمة ويتوقف الإصدار', () => {
+  it('T29: طالب المرحلة الرابعة غير المجتاز لمادة بعد الدور الثاني في قائمة الراسبين', () => {
     const list = subs.map((x) => ({ ...x, stage: 4 }))
     const { groups, report } = run([student('s1', 'علي حسن', { stage: 4 })], marks('s1', [bad, ok, ok, ok]), list)
-    expect(groups[0].open[0].status).toBe('undecided')
-    expect(report.blockers[0].title).toContain('المرحلة الرابعة')
-    expect(report.differences).toEqual([])
+    expect(groups[0].lists.fail.map((x) => [x.name, x.count])).toEqual([['علي حسن', '1']])
+    expect(report).toMatchObject({ fail: 1, blockers: [], differences: [] })
+  })
+
+  describe('المادة 8 من تعليمات 11 لسنة 2026 (القسم 3-ب)', () => {
+    const six = [subject('a', 1), subject('b', 1), subject('c', 1), subject('d', 2), subject('e', 2), subject('f', 2, { ministerial: true, final_min: 30 })]
+    const lost: G = [15, 20]
+    const NEW = { label: '2026-2027' }
+    const st = [student('s1', 'أحمد علي'), student('s2', 'بلال سعد'), student('s3', 'جعفر كريم'), student('s4', 'دعاء حسن', { gender: 'female' }), student('s5', 'هدى سالم', { gender: 'female' })]
+    const g = [
+      ...marks('s1', [ok, ok, ok, ok, ok, ok], six).map((x, i) => (i === 1 ? { ...x, final_theory: null, special: 'absent' as const } : x)),
+      ...marks('s2', [lost, lost, lost, lost, ok, ok], six), // 4 من 6: أكثر من النصف
+      ...marks('s3', [bad, ok, [15, 20, 40], ok, ok, [30, 25, 35]], six), // 3 من 6: النصف، ثم بقيت مادة
+      ...marks('s4', [ok, ok, ok, ok, ok, ok], six).map((x, i) => (i === 0 ? { ...x, final_theory: null, special: 'postponed' as const, r2_final_theory: 40 } : x)),
+      ...marks('s5', [ok, ok, ok, [null, null], [null, null], [null, null]], six).map((x, i) => (i > 2 ? { ...x, special: 'absent' as const } : x)),
+    ]
+
+    it('T38 وT40: الراسبون في الدور الأول في قائمة الراسبين مع السبب، والمدقّق يوافق', () => {
+      const { groups, report } = run(st, g, six, {}, NEW)
+      expect(groups[0].lists.fail.map((x) => [x.name, x.count, x.lines.map((l) => [l.subject, l.grade, l.reason])])).toEqual([
+        ['أحمد علي', '1', [['مادة b', 'غائب', 'غياب بلا عذر عن الدور الأول']]],
+        ['بلال سعد', '4', [['مادة a', '35', ''], ['مادة b', '35', ''], ['مادة c', '35', ''], ['مادة d', '35', '']]],
+        ['هدى سالم', '3', [['جميع مواد الفصل (3 مواد) – لم تُرصد لها أي درجة', '—', '']]],
+      ])
+      expect(groups[0].lists.carry.map((x) => x.name)).toEqual(['جعفر كريم'])
+      expect(groups[0].lists.pass.map((x) => [x.name, x.round])).toEqual([['دعاء حسن', 'الثاني']])
+      expect(report).toMatchObject({ pass: 1, carry: 1, fail: 3, blockers: [], differences: [] })
+      expect(report.absent).toHaveLength(1)
+    })
+
+    it('T42 وT43: لا يُحكم بها في 2025-2026، ولا مع استثناء وزاري للسنة', () => {
+      const names = (r: ReturnType<typeof run>) => r.groups[0].open.map((x) => x.name)
+      expect(names(run(st, g, six))).toEqual(['أحمد علي', 'بلال سعد', 'هدى سالم'])
+      expect(names(run(st, g, six, {}, { ...NEW, allow_r2_absent: true, allow_r2_over_half: true }))).toEqual(['أحمد علي', 'بلال سعد', 'هدى سالم'])
+      expect(names(run(st, g, six, {}, { ...NEW, allow_r2_over_half: true }))).toEqual(['بلال سعد'])
+    })
+
+    it('المحرك والمدقّق المستقل يتفقان على 600 طالب بنتائج عشوائية في السنة الجديدة', () => {
+      let seed = 3
+      const rnd = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff)
+      const seven = [...six, subject('g', 2, { units: 2 })]
+      const people = Array.from({ length: 600 }, (_, i) => student(`r${i}`, `طالب ${String.fromCharCode(1575 + (i % 20))} رقم ${i}`, { stage: 1 }))
+      const rows = people.flatMap((p) => {
+        const weak = rnd() < 0.5 ? 0.6 : 0.15
+        return seven.map((x) => {
+          const special = rnd() < 0.04 ? (['absent', 'banned', 'postponed'] as SpecialCode[])[Math.floor(rnd() * 3)] : null
+          const poor = rnd() < weak
+          return grade(x.id, p.id, {
+            cw_theory: Math.round(rnd() * 40),
+            final_theory: special ? null : Math.round(poor ? rnd() * 25 : 25 + rnd() * 35),
+            special,
+            r2_final_theory: rnd() < 0.85 ? Math.round(rnd() * 60) : null,
+            r2_special: rnd() < 0.05 ? 'absent' : null,
+          })
+        })
+      }).map((x) => (x.r2_special ? { ...x, r2_final_theory: null } : x))
+      for (const year of [NEW, { label: '2025-2026' }, { ...NEW, allow_r2_absent: true }]) {
+        const { groups, report } = run(people, rows, seven, { second_round_deduction: 10 }, year)
+        expect(report.differences).toEqual([])
+        expect(report.pass + report.carry + report.fail + groups[0].open.length).toBe(600)
+        expect(report.fail).toBeGreaterThan(50)
+      }
+    })
   })
 
   it('إعدادات تخالف القواعد تُكتشف: حد التحميل 3 يُظهر الراسب محملاً', () => {

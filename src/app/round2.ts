@@ -1,4 +1,5 @@
-import { computeRow, type CalcSettings } from '../lib/calc'
+import { computeRow, type CalcSettings, type Round1Bar } from '../lib/calc'
+import { sameClass } from '../lib/round1'
 import type { Grade, Profile, Student, Subject, SubjectProgress } from '../lib/types'
 
 /**
@@ -87,12 +88,12 @@ export function round2Summary(rows: Round2Row[]) {
 
 /**
  * طلبة الدور الثاني في مادة (لقائمة الحضور): الطلبة المستمرون الذين اكتملت درجاتهم في الدور الأول
- * ولم ينجحوا (راسب، غائب، محروم، مؤجل…)، مرتبين حسب تسلسلهم في الصف.
+ * ولم ينجحوا (راسب، محروم، مؤجل…)، مرتبين حسب تسلسلهم في الصف، عدا من لا يحق لهم الدور الثاني (barred).
  */
-export function round2Roster(subject: Subject, students: Student[], grades: Grade[], settings: CalcSettings): Student[] {
+export function round2Roster(subject: Subject, students: Student[], grades: Grade[], settings: CalcSettings, barred?: Map<string, Round1Bar>): Student[] {
   const gmap = new Map(grades.filter((g) => g.subject_id === subject.id).map((g) => [g.student_id, g]))
   return students
-    .filter((st) => st.status === 'active' && st.year_id === subject.year_id && st.department_id === subject.department_id && st.stage === subject.stage && st.shift === subject.shift)
+    .filter((st) => st.status === 'active' && sameClass(st, subject) && !barred?.has(st.id))
     .filter((st) => {
       const r = computeRow(subject, gmap.get(st.id), settings)
       return r.complete && r.needsR2

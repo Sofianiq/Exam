@@ -1,5 +1,5 @@
-import type { ResultStatus } from './calc'
-import type { AppealStatus, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from './types'
+import type { ResultStatus, Round1Bar } from './calc'
+import type { AppealStatus, Role, Round1Rules, Shift, SpecialCode, StudentStatus, SubjectStatus } from './types'
 
 export const ROLE_LABEL: Record<Role, string> = {
   admin: 'مدير النظام',
@@ -77,6 +77,7 @@ export const ACTION_LABEL: Record<string, string> = {
   'entry.open': 'فتح الإدخال',
   'entry.close': 'غلق الإدخال',
   'settings.update': 'تعديل الإعدادات',
+  'settings.year': 'استثناء وزاري لسنة',
   'department.create': 'إضافة قسم',
   'department.update': 'تعديل قسم',
   'department.delete': 'حذف قسم',
@@ -104,6 +105,15 @@ export const ACTION_LABEL: Record<string, string> = {
   'legacy.import': 'ترحيل بيانات النظام السابق',
   'legacy.undo': 'التراجع عن ترحيل',
 }
+
+/** حكم الدور الأول كما يسري على سنة (باستثناءاتها الوزارية)، للمنهجية في المطبوعات. null = لا حكم لهذه السنة */
+export function round1RuleText(rules: Round1Rules | null | undefined): string | null {
+  const who = [rules?.absence && 'من غاب بلا عذر عن مادة أو أكثر في الدور الأول', rules?.half && 'من لم يجتز فيه أكثر من نصف المواد'].filter(Boolean)
+  return who.length ? `${who.join('، و')}، راسب ولا يدخل الدور الثاني (المادة 8 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026).` : null
+}
+
+/** لماذا لا يحق للطالب الدور الثاني (المادة 8 من تعليمات 11 لسنة 2026) */
+export const BAR_LABEL: Record<Round1Bar, string> = { absence: 'غائب بلا عذر عن الدور الأول', half: 'لم يجتز أكثر من نصف المواد' }
 
 export const APPEAL_STATUS_LABEL: Record<AppealStatus, string> = {
   pending: 'جديد',
@@ -165,6 +175,8 @@ export const RECORD_FIELD_LABEL: Record<string, string> = {
   grade_scale: 'جدول التقديرات',
   average_mode: 'طريقة المعدل',
   idle_minutes: 'دقائق الخمول قبل الخروج',
+  allow_r2_over_half: 'الدور الثاني لمن لم يجتز أكثر من النصف',
+  allow_r2_absent: 'الدور الثاني للغائب بلا عذر',
   current_year_id: 'السنة الدراسية الحالية',
   max_failed_subjects: 'أقصى عدد مواد التحميل',
   second_round_cap: 'سقف الدور الثاني',
@@ -183,5 +195,4 @@ export const RESULT_SHORT: Record<ResultStatus, string> = {
   fail: 'راسب',
   incomplete: 'غير مكتملة',
   none: 'لم تُرصد',
-  undecided: 'بانتظار قرار اللجنة',
 }

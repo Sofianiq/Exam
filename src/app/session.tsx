@@ -4,6 +4,7 @@ import { errorText } from '../components/feedback'
 import { Button } from '../components/ui'
 import { backend } from '../data'
 import type { AcademicYear, Department, Profile, Settings } from '../lib/types'
+import { withRound1Rules } from '../lib/calc'
 import { savePending } from './pendingSaves'
 
 export interface Session {
@@ -58,7 +59,7 @@ export function SessionProvider({
   // تُحدَّث دورياً ليظهر فتح الإدخال وغلقه (وحجب الدرجات) لدى المستخدمين دون إعادة تحميل الصفحة
   const settingsQ = useQuery({ queryKey: ['settings'], queryFn: () => backend.getSettings(), refetchInterval: 60_000 })
   const deptsQ = useQuery({ queryKey: ['departments'], queryFn: () => backend.listDepartments(), refetchInterval: 60_000 })
-  const yearsQ = useQuery({ queryKey: ['years'], queryFn: () => backend.listYears() })
+  const yearsQ = useQuery({ queryKey: ['years'], queryFn: () => backend.listYears(), refetchInterval: 60_000 })
   const profilesQ = useQuery({ queryKey: ['profiles'], queryFn: () => backend.listProfiles() })
 
   const [yearPref, setYearPref] = useState<string | null>(() => {
@@ -70,7 +71,7 @@ export function SessionProvider({
   })
 
   const years = yearsQ.data ?? []
-  const settings = settingsQ.data
+  const settings = useMemo(() => settingsQ.data && yearsQ.data && withRound1Rules(settingsQ.data, yearsQ.data), [settingsQ.data, yearsQ.data])
 
   // عند فتح الإدخال أو غلقه تُعاد قراءة الدرجات (قد تُحجب عن التدريسي أو تظهر له)
   const entryKey = settings ? `${settings.entry_open}|${(deptsQ.data ?? []).map((d) => +d.entry_open).join('')}` : ''

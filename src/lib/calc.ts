@@ -1,4 +1,4 @@
-import type { GradeBand, GradeComponent, GradeValues, R2Component, Settings, SpecialCode, Subject, Term } from './types'
+import type { AcademicYear, GradeBand, GradeComponent, GradeValues, R2Component, Round1Rules, Settings, SpecialCode, Subject, Term } from './types'
 
 export type Scheme = Pick<Subject, 'coursework_max' | 'cw_practical_max' | 'practical_max' | 'final_max'> & Partial<Pick<Subject, 'final_min' | 'r2_deduction'>>
 
@@ -74,6 +74,11 @@ export function lowestLabel(scale: GradeBand[]): string | null {
   return sorted[0]?.label ?? null
 }
 
+/** حدود كل تقدير من الأعلى إلى الأدنى، لمفتاح التقديرات في النتيجة المطبوعة. from فارغ = ما دون أدنى تقدير نجاح */
+export function gradeRanges(scale: GradeBand[]): { label: string; from: number | null; to: number }[] {
+  return [...scale].sort((a, b) => b.min - a.min).map((b, i, all) => ({ label: b.label, from: b.min > 0 ? b.min : null, to: i ? all[i - 1].min - 1 : 100 }))
+}
+
 /** مكوّن الدور الثاني المقابل لكل مكوّن من الامتحان النهائي */
 export const R2_OF: Partial<Record<GradeComponent, R2Component>> = {
   final_practical: 'r2_final_practical',
@@ -107,6 +112,8 @@ export interface RowResult {
   finalBelowMin: boolean
   /** درجات القرار المستخدمة في الدور الذي حُسمت به المادة */
   decision: number | null
+  /** الدرجة النهائية لولا درجات القرار (48 في 48 + 2 = 50)؛ null إن لم يغيّرها قرار */
+  beforeDecision: number | null
   /** نجح بقرار: لولا درجات القرار لما بلغ درجة النجاح */
   byDecision: boolean
   /** مجموع الدور الثاني قبل الخصم */
@@ -154,16 +161,20 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
   const hasR2Values = comps.some((c) => c.group === 'final' && val(R2_OF[c.key] as R2Component) != null)
   let r2Total: number | null = null
   let r2Raw: number | null = null
+  let r2Undecided: number | null = null
   if (r2Special == null && coursework != null && r2FinalSum != null && hasR2Values) {
     // المؤجل بعذر: دوره الثاني يُعد دوراً أول فلا خصم ولا سقف
     const postponed = special === 'postponed'
     const cap = postponed ? 100 : (settings.second_round_cap ?? 100)
     const deduction = postponed ? 0 : (subject.r2_deduction ?? settings.second_round_deduction ?? 0)
-    r2Raw = roundGrade(coursework + r2FinalSum + dec2)
     // يُخصم من الناجح في الدور الثاني فقط، على ألا تقل درجته عن درجة النجاح
-    const passes = r2Raw >= settings.pass_mark && minOk(r2FinalSum)
-    const afterDeduction = passes && deduction > 0 ? Math.max(settings.pass_mark, roundGrade(r2Raw - deduction)) : r2Raw
-    r2Total = Math.min(afterDeduction, cap)
+    const settle = (raw: number) => {
+      const passes = raw >= settings.pass_mark && minOk(r2FinalSum)
+      return Math.min(passes && deduction > 0 ? Math.max(settings.pass_mark, roundGrade(raw - deduction)) : raw, cap)
+    }
+    r2Raw = roundGrade(coursework + r2FinalSum + dec2)
+    r2Total = settle(r2Raw)
+    r2Undecided = settle(roundGrade(coursework + r2FinalSum))
   }
   const r2Complete = r2Special != null || r2Total != null
   const useR2 = needsR2 && r2Complete
@@ -174,6 +185,7 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
   const finalBelowMin = override != null ? false : useR2 ? r2BelowMin : belowFinalMin
   const finalPassed = finalTotal != null ? finalTotal >= settings.pass_mark && !finalBelowMin : finalSpecial != null ? false : null
   const usedDecision = useR2 ? dec2 : dec1
+  const undecided = useR2 ? r2Undecided : total != null ? roundGrade(coursework! + finalSum!) : null
   return {
     coursework: comps.some((c) => c.group === 'coursework') ? coursework : null,
     finalSum: comps.some((c) => c.group === 'final') ? finalSum : null,
@@ -196,6 +208,7 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
     finalPassed,
     finalBelowMin,
     decision: usedDecision || null,
+    beforeDecision: override == null && usedDecision && finalTotal != null && undecided !== finalTotal ? undecided : null,
     byDecision: finalPassed === true && usedDecision > 0,
     r2Raw,
     overridden: override != null,
@@ -218,6 +231,8 @@ export interface SheetStats {
 export function sheetStats(results: RowResult[]): SheetStats {
   const totals = results.map((r) => r.total).filter((t): t is number => t != null)
   const pass = results.filter((r) => r.total != null && r.passed).length
+  // الغائب والمحروم غير مجتازين (CLAUDE.md القسم 1)؛ والمؤجل لم يؤدِّ امتحانه بعد
+  const judged = totals.length + results.filter((r) => r.special === 'absent' || r.special === 'banned').length
   return {
     count: results.length,
     complete: results.filter((r) => r.complete).length,
@@ -228,7 +243,7 @@ export function sheetStats(results: RowResult[]): SheetStats {
     max: totals.length ? Math.max(...totals) : null,
     min: totals.length ? Math.min(...totals) : null,
     avg: totals.length ? round2(totals.reduce((a, b) => a + b, 0) / totals.length) : null,
-    passRate: totals.length ? pass / totals.length : null,
+    passRate: judged ? pass / judged : null,
   }
 }
 
@@ -241,14 +256,46 @@ export function rankDescending(values: (number | null)[]): (number | null)[] {
   return values.map((v) => (v == null ? null : values.filter((o) => o != null && o > v).length + 1))
 }
 
-/** undecided: طالب المرحلة الرابعة غير المجتاز لمادة أو أكثر بعد الدور الثاني — لا تحميل فيها، وحالته قرار معلّق للجنة (CLAUDE.md القسم 3 والقسم 10 البند 1) */
-export type ResultStatus = 'none' | 'incomplete' | 'pass' | 'pass_r2' | 'pass_carry' | 'carry' | 'fail' | 'undecided'
+export type ResultStatus = 'none' | 'incomplete' | 'pass' | 'pass_r2' | 'pass_carry' | 'carry' | 'fail'
 
 /** آخر مرحلة يُسمح فيها بالتحميل (المراحل الأولى والثانية والثالثة فقط) */
 export const LAST_CARRY_STAGE = 3
 
 /** الحالات التي يدخل أصحابها في التسلسل (الترتيب) */
 export const RANKED_STATUSES: ResultStatus[] = ['pass', 'pass_r2', 'pass_carry']
+
+/** أول سنة تسري عليها تعليمات الامتحانات الجامعية رقم 11 لسنة 2026 (المادة 24) */
+export const REGULATION_FROM = '2026-2027'
+
+/** أحكام المادة 8 السارية في سنة، بعد استثناءاتها الوزارية. null = سنة سابقة للتعليمات */
+export const round1Rules = (y: AcademicYear): Round1Rules | null => (y.label >= REGULATION_FROM ? { half: !y.allow_r2_over_half, absence: !y.allow_r2_absent } : null)
+
+/** يضيف إلى الإعدادات أحكام الدور الأول لكل سنة، فتصل إلى كل موضع يُحسب فيه وضع الطالب */
+export const withRound1Rules = (settings: Settings, years: AcademicYear[]): Settings => ({
+  ...settings,
+  round1_rules: Object.fromEntries(years.flatMap((y) => (round1Rules(y) ? [[y.id, round1Rules(y)!]] : []))),
+})
+
+/** سبب عدّ الطالب راسباً في الدور الأول فلا يدخل الدور الثاني: غياب بلا عذر، أو أكثر من نصف المواد */
+export type Round1Bar = 'absence' | 'half'
+
+/** لم تُحسم بالدور الأول: لم يجتزها أو هو مؤجل فيها (والدرجة المثبتة محسومة بقرار) */
+const openAfterRound1 = (r: RowResult) => r.complete && r.needsR2 && !r.overridden
+/** ما لم يجتزه في الدور الأول: المؤجل بعذر لا يُعدّ */
+const failedRound1 = (r: RowResult) => openAfterRound1(r) && r.special !== 'postponed'
+
+/**
+ * هل يُعدّ الطالب راسباً في الدور الأول؟ (CLAUDE.md القسم 3-ب، المادة 8 من تعليمات 11 لسنة 2026)
+ * تُمرَّر مواد الفصلين معاً؛ والنصف يُجبر لصالح الطالب. ولمواد فصل واحد يُطبَّق حكم الغياب وحده.
+ */
+export function round1Bar(results: RowResult[], rules: Round1Rules | null | undefined, scope: 'term' | 'annual' = 'annual'): Round1Bar | null {
+  if (!rules) return null
+  // امتحان تحميل لاحق لا يغيّر الدور الأول لسنته
+  const first = results.map((r) => r.carried?.before ?? r)
+  if (rules.absence && first.some((r) => r.special === 'absent' && !r.overridden)) return 'absence'
+  if (rules.half && scope === 'annual' && first.filter(failedRound1).length > Math.ceil(first.length / 2)) return 'half'
+  return null
+}
 
 export interface StudentSummary {
   /** مجموع الدرجات النهائية لكل المواد */
@@ -271,6 +318,8 @@ export interface StudentSummary {
   /** مواد كان محملاً بها واجتازها في امتحان لاحق */
   cleared: string[]
   missing: number
+  /** راسب في الدور الأول: لا يدخل الدور الثاني */
+  bar: Round1Bar | null
   status: ResultStatus
   statusText: string
 }
@@ -281,7 +330,7 @@ export function lackingTerm(subjects: { term?: Term }[]): Term | null {
   return terms.size !== 1 ? null : terms.has(1) ? 2 : 1
 }
 
-type SummarySettings = Pick<Settings, 'pass_mark' | 'grade_scale'> & Partial<Pick<Settings, 'max_failed_subjects'>>
+type SummarySettings = Pick<Settings, 'pass_mark' | 'grade_scale'> & Partial<Pick<Settings, 'max_failed_subjects' | 'round1_rules'>>
 
 /**
  * المصدر الوحيد لحالة الطالب (CLAUDE.md القسم 3): تُحسب من الدرجات النهائية للمواد بعد الدور الثاني.
@@ -289,18 +338,21 @@ type SummarySettings = Pick<Settings, 'pass_mark' | 'grade_scale'> & Partial<Pic
  * - النتيجة السنوية تتطلب مواد الفصلين؛ ومواد فصل واحد فقط ← لا تُحتسب (الحالة T16)
  * - درجة غير مُدخلة ← «النتيجة غير مكتملة» (لا تُعامل صفراً)
  * - لا مادة غير مجتازة ← ناجح (من الدور الأول، أو من الدور الثاني إن دخله في أي مادة)
- * - مادة أو أكثر ما زالت بانتظار دورها الثاني ← «مكمل» مهما كان عدد المواد (ليست نتيجة نهائية)،
+ * - من 2026-2027: الراسب في الدور الأول (round1Bar) ← راسب، ولا دور ثانياً له
+ * - مادة أو أكثر ما زالت بانتظار دورها الثاني ← «مكمل» (ليست نتيجة نهائية)،
  *   إلا إذا ثبت الرسوب بعد الدور الثاني في 3 مواد فأكثر فالنتيجة «راسب» لأنها لا تتغير
  * - بعد الدور الثاني: 1 أو 2 مادة غير مجتازة ← ناجح بالتحميل (المراحل 1–3 فقط)، و3 فأكثر ← راسب
- * - المرحلة الرابعة: لا تحميل؛ أي مادة غير مجتازة بعد الدور الثاني ← «undecided» بانتظار قرار اللجنة
+ * - المرحلة الرابعة: لا تحميل؛ أي مادة غير مجتازة بعد الدور الثاني ← راسب
  */
 export function summarizeStudent(
-  subjects: { name: string; units: number | null; term?: Term }[],
+  subjects: { name: string; units: number | null; term?: Term; year_id?: string }[],
   results: RowResult[],
   settings: SummarySettings,
   scope: 'term' | 'annual' = 'term',
   /** مرحلة الطالب؛ بدونها لا يُطبَّق منع التحميل في المرحلة الرابعة */
   stage?: number | null,
+  /** لنتيجة فصل واحد: حكم الدور الأول على مستوى السنة، فلا يُعدّ «مكملاً» من لا دور ثانياً له (CLAUDE.md القسم 4) */
+  yearBar?: Round1Bar | null,
 ): StudentSummary {
   const maxCarry = settings.max_failed_subjects ?? 2
   const lacking = scope === 'annual' ? lackingTerm(subjects) : null
@@ -319,11 +371,14 @@ export function summarizeStudent(
   }
   const name = (i: number) => subjects[i]?.name ?? ''
   const r1Failed = results.flatMap((r, i) => (r.complete && r.needsR2 ? [name(i)] : []))
-  const finalFailed = results.flatMap((r, i) => (r.complete && r.finalPassed === false ? [name(i)] : []))
-  // من ينتظر الدور الثاني لامتحان التحميل يبقى «ناجحاً بالتحميل» لا «مكملاً»
-  const pendingR2 = results.flatMap((r, i) => (r.complete && r.needsR2 && !r.r2Complete && !r.overridden && !r.carried ? [name(i)] : []))
-  const byDecision = results.flatMap((r, i) => (r.byDecision ? [name(i)] : []))
   const missing = results.filter((r) => !r.complete && !r.overridden).length
+  // لا حكم بالرسوب في الدور الأول قبل اكتمال درجاته
+  const ownBar = missing > 0 || lacking ? null : round1Bar(results, settings.round1_rules?.[subjects[0]?.year_id ?? ''], scope)
+  const bar = ownBar ?? (scope === 'term' && missing === 0 && yearBar && results.some(openAfterRound1) ? yearBar : null)
+  const finalFailed = results.flatMap((r, i) => ((bar ? openAfterRound1(r) : r.complete && r.finalPassed === false) ? [name(i)] : []))
+  // من ينتظر الدور الثاني لامتحان التحميل يبقى «ناجحاً بالتحميل» لا «مكملاً»
+  const pendingR2 = bar ? [] : results.flatMap((r, i) => (r.complete && r.needsR2 && !r.r2Complete && !r.overridden && !r.carried ? [name(i)] : []))
+  const byDecision = results.flatMap((r, i) => (r.byDecision ? [name(i)] : []))
   const passedCount = results.filter((r) => r.finalPassed === true).length
   const any = results.some((r) => r.complete || r.overridden)
   const passText = (fallback: string) => (byDecision.length ? 'ناجح بقرار' : fallback)
@@ -341,21 +396,26 @@ export function summarizeStudent(
   } else if (missing > 0) {
     status = 'incomplete'
     statusText = `النتيجة غير مكتملة (${missing} ${missing === 1 ? 'مادة' : 'مواد'})`
+  } else if (bar) {
+    status = 'fail'
+    const absent = results.flatMap((r, i) => ((r.carried?.before ?? r).special === 'absent' ? [name(i)] : []))
+    statusText = !ownBar
+      ? `راسب في الدور الأول (${bar === 'absence' ? 'غياب بلا عذر' : 'لم يجتز أكثر من نصف مواد السنة'})`
+      : bar === 'absence'
+        ? `راسب (غائب بلا عذر عن الدور الأول: ${absent.join('، ')})`
+        : `راسب (لم يجتز ${results.filter(failedRound1).length} من ${results.length} مادة في الدور الأول)`
   } else if (finalFailed.length === 0) {
     status = r1Failed.length === 0 && cleared.length === 0 ? 'pass' : 'pass_r2'
     statusText = cleared.length ? `ناجح (كان محملاً بـ: ${cleared.join('، ')})` : passText(r1Failed.length === 0 ? 'ناجح' : 'ناجح (الدور الثاني)')
   } else if (pendingR2.length > 0 && (noCarry || settledFailed <= maxCarry)) {
     status = 'carry'
     statusText = `مكمل في: ${finalFailed.join('، ')}`
-  } else if (pendingR2.length === 0 && noCarry) {
-    status = 'undecided'
-    statusText = `بانتظار قرار اللجنة الامتحانية — لا تحميل في المرحلة ${stage} (غير مجتاز في: ${finalFailed.join('، ')})`
-  } else if (pendingR2.length === 0 && finalFailed.length <= maxCarry) {
+  } else if (pendingR2.length === 0 && finalFailed.length <= maxCarry && !noCarry) {
     status = 'pass_carry'
     statusText = `ناجح بالتحميل (${finalFailed.join('، ')})`
   } else {
     status = 'fail'
-    statusText = 'راسب'
+    statusText = noCarry ? `راسب (لا تحميل في المرحلة ${stage}: ${finalFailed.join('، ')})` : 'راسب'
   }
   return {
     sum,
@@ -370,6 +430,7 @@ export function summarizeStudent(
     byDecision,
     cleared,
     missing,
+    bar,
     status,
     statusText,
   }
