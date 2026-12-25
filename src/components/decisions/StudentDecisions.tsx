@@ -45,7 +45,7 @@ export function StudentDecisions({ student, report }: { student: Student; report
           </span>
           <span className="flex shrink-0 items-center gap-3 tabular-nums">
             {x.before != null ? (
-              <span className="ms-decided">
+              <span className="ms-decided font-semibold!">
                 <StruckGrade text={fmtNum(x.before)} />
                 {fmtNum(x.after)}
               </span>

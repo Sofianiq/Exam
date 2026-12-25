@@ -31,7 +31,7 @@ function Lines({ row }: { row: DecisionRow }) {
             {x.problem && <span className="block text-caption text-danger">{x.problem}</span>}
           </span>
           <span className="flex shrink-0 items-center gap-2.5 tabular-nums">
-            <span className="ms-decided">
+            <span className="ms-decided font-semibold!">
               <StruckGrade text={String(x.before)} />
               {x.after}
             </span>
@@ -179,7 +179,7 @@ export function DecisionTable({
         {rows.map((r) => (
           <li key={r.student.id} className="space-y-3 px-4 py-4" data-decision-card={r.student.id}>
             <div className="flex items-start gap-3">
-              {selection && <span className="flex size-11 shrink-0 items-center justify-center -ms-2 -mt-2">{box(r)}</span>}
+              {selection && <label className="flex size-11 shrink-0 items-center justify-center -ms-2 -mt-2">{box(r)}</label>}
               <div className="min-w-0 flex-1">{who(r)}</div>
               {pick(r)}
             </div>

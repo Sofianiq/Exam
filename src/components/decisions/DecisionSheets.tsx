@@ -42,7 +42,7 @@ function Basis({ decision: d, decisions, state }: Pick<DecisionSheetsProps, 'dec
   )
 }
 
-const COLS: [string, number | null][] = [['ت', 8], ['الاسم', null], ['المادة', 47], ['الفصل', 13], ['قبل القرار', 13], ['الإضافة', 14], ['بعد القرار', 13], ['المستخدم', 17], ['النتيجة', 27]]
+const COLS: [string, number | null][] = [['ت', 7], ['الاسم', null], ['المادة', 46], ['الفصل', 12], ['قبل القرار', 12], ['الإضافة', 13], ['بعد القرار', 12], ['المستخدم', 16], ['النتيجة', 27]]
 
 function GroupTable({ rows, cap, basis, from, to, cont, departments }: { rows: DecisionRow[]; cap: number; basis: MarkDecision['basis']; from: number; to: number; cont: boolean; departments: Department[] }) {
   const st = rows[0].student
@@ -128,10 +128,11 @@ function GroupTable({ rows, cap, basis, from, to, cont, departments }: { rows: D
   )
 }
 
+/** الخلاصة ثم فقراتها. كل صف وفقرة وحدة في التوزيع على الصفحات، وسطر «المصدر» مع صف المجموع فلا ينفصل عن جدوله */
 function SummaryTable({ groups, all, from, to, props }: { groups: DecisionRow[][]; all: DecisionRow[]; from: number; to: number; props: DecisionSheetsProps }) {
   const { decision: d, state, departments } = props
   const effects = BENEFITS.filter((b) => all.some((r) => r.benefit === b))
-  const cols: [string, number | null][] = [['القسم', null], ['المرحلة', 17], ['نوع الدراسة', 18], ['الطلبة', 14], ['المواد', 14], ['الدرجات', 15], ...effects.map<[string, number]>((b) => [BENEFIT_LABEL[b], 21])]
+  const cols: [string, number | null][] = [['القسم', null], ['المرحلة', 14], ['نوع الدراسة', 17], ['الطلبة', 12], ['المواد', 12], ['الدرجات', 14], ...effects.map<[string, number]>((b) => [BENEFIT_LABEL[b], effects.length > 4 ? 17 : 19])]
   const line = (key: string, rows: DecisionRow[]) => {
     const s = decisionStats(rows)
     const st = rows[0].student
@@ -160,9 +161,31 @@ function SummaryTable({ groups, all, from, to, props }: { groups: DecisionRow[][
     )
   }
   const lines = [...groups.map((g) => line(classOf(g[0].student), g)), line('total', all)]
+  const texts = [
+    <p key="method">
+      <b>طريقة الإضافة:</b> تُكمَّل درجة المادة غير المجتازة إلى 50 بلا زيادة، ضمن الحد المذكور في الكتاب، بدءاً بالمادة الأقل حاجة. ولا تُضاف درجات لا تكفي للنجاح في المادة. ويُشترط في المادة الوزارية ألا تقل درجة الامتحان التقويمي عن 30 من 60 قبل القرار.
+    </p>,
+    d.notes && (
+      <p key="notes">
+        <b>ملاحظات:</b> {d.notes}
+      </p>
+    ),
+    state === 'proposed' ? (
+      <p key="council">
+        <b>المصادقة:</b> صادق مجلس الكلية على هذه القائمة في محضره المرقم (&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;) في &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;.
+      </p>
+    ) : (
+      d.council_ref && (
+        <p key="council">
+          <b>مصادقة مجلس الكلية:</b> {d.council_ref}
+        </p>
+      )
+    ),
+  ].filter(Boolean)
+  const shown = texts.slice(Math.max(0, from - lines.length), Math.max(0, to - lines.length))
   return (
     <>
-      {lines.slice(from, to).length > 0 && (
+      {from < lines.length && (
         <table className="of-table" data-summary>
           <colgroup>
             {cols.map(([label, width]) => (
@@ -184,28 +207,14 @@ function SummaryTable({ groups, all, from, to, props }: { groups: DecisionRow[][
           {lines.slice(from, to)}
         </table>
       )}
-      {to > lines.length && (
-        <div className="of-notes" data-notes>
+      {from < lines.length && to >= lines.length && (
+        <div className="of-notes" data-source>
           <p>المصدر: سجلات الدرجات المعتمدة في نظام اللجنة الامتحانية.</p>
-          <p>
-            <b>طريقة الإضافة:</b> تُكمَّل درجة المادة غير المجتازة إلى 50 بلا زيادة، ضمن الحد المذكور في الكتاب، بدءاً بالمادة الأقل حاجة. ولا تُضاف درجات لا تكفي للنجاح في المادة. ويُشترط في المادة الوزارية ألا تقل درجة الامتحان التقويمي عن 30 من 60 قبل القرار.
-          </p>
-          {d.notes && (
-            <p>
-              <b>ملاحظات:</b> {d.notes}
-            </p>
-          )}
-          {state === 'approved' ? (
-            d.council_ref && (
-              <p>
-                <b>مصادقة مجلس الكلية:</b> {d.council_ref}
-              </p>
-            )
-          ) : (
-            <p>
-              <b>المصادقة:</b> صادق مجلس الكلية على هذه القائمة في محضره المرقم (&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;) في &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;.
-            </p>
-          )}
+        </div>
+      )}
+      {shown.length > 0 && (
+        <div className="of-notes" data-notes>
+          {shown}
         </div>
       )}
     </>
@@ -246,7 +255,18 @@ export function DecisionSheets(props: DecisionSheetsProps) {
         [
           { key: 'basis', head: 0, rows: [height(box.querySelector('[data-basis]'))] },
           ...tables.map((t) => ({ key: t.dataset.group!, head: height(t.tHead), rows: [...t.querySelectorAll('tbody')].map(height) })),
-          ...(summary ? [{ key: 'summary', head: height(summary.tHead), rows: [...[...summary.querySelectorAll('tbody')].map(height), height(box.querySelector('[data-notes]')) + GAP] }] : []),
+          ...(summary
+            ? [
+                {
+                  key: 'summary',
+                  head: height(summary.tHead),
+                  rows: [
+                    ...[...summary.querySelectorAll('tbody')].map((b, i, all) => height(b) + (i === all.length - 1 ? height(box.querySelector('[data-source]')) + GAP : 0)),
+                    ...[...box.querySelectorAll('[data-notes] > p')].map((p) => height(p) + GAP),
+                  ],
+                },
+              ]
+            : []),
         ],
         avail,
         GAP,
