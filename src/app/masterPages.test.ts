@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { StudentSummary } from '../lib/calc'
 import type { Grade, Settings, Student, Subject } from '../lib/types'
 import { masterGroups } from './masterLayout'
-import { MS_PAGE_ROWS, MS_SHEET, clipNames, fitDigits, msLayout, msPageTotals, msPages, statusBrief } from './masterPages'
+import { MS_PAGE_ROWS, MS_SHEET, clipNames, fitDigits, msLayout, msPages, statusBrief } from './masterPages'
 import { buildClassResults } from './results'
 
 const settings = {
@@ -53,12 +53,16 @@ describe('الماستر شيت المطبوع: A3 وعشرة طلبة في ال
       // رقمان في أضيق عمود
       const narrow = Math.min(...l.cols.flat())
       expect(2 * 0.6 * l.digits * (25.4 / 72)).toBeLessThan(narrow)
-      expect(l.digits).toBeGreaterThanOrEqual(8.8)
-      expect(l.row).toBeGreaterThan(15)
+      expect(l.digits).toBeGreaterThanOrEqual(11)
+      expect(l.row).toBeGreaterThan(16)
     }
-    // ثماني مواد بلا دور ثانٍ: أرقام كبيرة
-    const d = make(8, false, 0)
-    expect(msLayout(masterGroups(d.subjects, d.rows, false), false, false).digits).toBeGreaterThanOrEqual(13)
+    // ثماني مواد: أرقام كبيرة، وأكبر حين لا دور ثانٍ لأحد
+    const size = (r2: boolean) => {
+      const d = make(8, r2, 0)
+      return msLayout(masterGroups(d.subjects, d.rows, false), false, false).digits
+    }
+    expect(size(true)).toBeGreaterThanOrEqual(13.5)
+    expect(size(false)).toBeGreaterThanOrEqual(17)
   })
 
   it('السنوية: عمود لكل مادة، وأوسع حيث وُجدت درجة قرار', () => {
@@ -68,17 +72,7 @@ describe('الماستر شيت المطبوع: A3 وعشرة طلبة في ال
     expect(l.cols.every((c) => c.length === 1)).toBe(true)
     expect(l.cols[3][0]).toBeGreaterThan(l.cols[4][0] * 1.5)
     expect(total(l)).toBeCloseTo(404, 6)
-    expect(l.digits).toBeGreaterThanOrEqual(13)
-  })
-
-  it('مجموع الورقة للتدقيق = مجموع ما طُبع في العمود', () => {
-    const d = make(2, false, 1)
-    const groups = masterGroups(d.subjects, d.rows, false)
-    // المادة الأولى: أ 25/15/20/60، ب 20/10/18 ← 48 + 2 = 50
-    expect(msPageTotals(groups, d.rows, false)).toEqual([
-      [45, 25, 38, 110],
-      [50, 30, 40, 120],
-    ])
+    expect(l.digits).toBeGreaterThanOrEqual(15)
   })
 
   it('الرقم الثلاثي بخط أصغر من الثنائي في العمود نفسه', () => {

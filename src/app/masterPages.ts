@@ -2,7 +2,7 @@
 // كل القياسات بالمليمتر (والخط بالنقطة) ومحسوبة هنا لا متروكة للمتصفح، فتخرج الورقة نفسها من كل جهاز.
 import type { StudentSummary } from '../lib/calc'
 import type { StudentStatus } from '../lib/types'
-import { masterCell, type MsGroup } from './masterLayout'
+import type { MsGroup } from './masterLayout'
 
 /** عدد الطلبة في الورقة الواحدة (طلب اللجنة) */
 export const MS_PAGE_ROWS = 10
@@ -25,10 +25,10 @@ export const MS_SHEET = { width: 420, height: 297, padX: 8, padTop: 7, padBottom
 const INNER = MS_SHEET.width - 2 * MS_SHEET.padX
 
 /** ارتفاع كل جزء من الورقة عدا صفوف الطلبة؛ وما يبقى يُقسم على عشرة صفوف */
-export const MS_HEIGHT = { head: 23, strip: 8, gap: 2, term: 6.5, subject: 14.5, round: 6, label: 24, annual: 25, control: 8, legend: 11, sign: 19.5, foot: 5 }
+export const MS_HEIGHT = { head: 23, strip: 8, gap: 2, term: 6.5, subject: 14.5, round: 8.5, label: 26, annual: 25, legend: 11, sign: 19.5, foot: 5 }
 
 /** عرض خانة الدرجة النهائية نسبةً إلى عمود درجة واحد: أوسع (قد تبلغ 100)، وضعفها حيث وُجدت درجة قرار لتتسع للدرجتين */
-const FINAL = { term: 1.25, termDecided: 2.35, annual: 1, annualDecided: 1.6 }
+const FINAL = { term: 1.25, termDecided: 2.45, annual: 1, annualDecided: 1.75 }
 
 export interface MsLayout {
   /** عرض الأعمدة الثابتة */
@@ -64,17 +64,17 @@ export function msLayout(groups: MsGroup[], annual: boolean, twoTerms: boolean):
   const total = weights.flat().reduce((a, b) => a + b, 0) || 1
   // أعمدة كثيرة: تضيق الأعمدة الثابتة لتتسع أعمدة الدرجات
   const fixed =
-    total > 50
-      ? { seq: 7, name: 42, sum: 13.5, average: 14.5, rank: 7.5, result: 30, check: 8 }
-      : total > 34
-        ? { seq: 7.5, name: 46, sum: 15, average: 16, rank: 8.5, result: 33, check: 9 }
-        : { seq: 9, name: 54, sum: 17, average: 19, rank: 10, result: 40, check: 11 }
+    total > 38
+      ? { seq: 7.5, name: 44, sum: 14.5, average: 15.5, rank: 8.5, result: 31, check: 8 }
+      : total > 28
+        ? { seq: 8, name: 48, sum: 15.5, average: 17, rank: 9, result: 33, check: 8.5 }
+        : { seq: 9, name: 54, sum: 17, average: 19, rank: 10, result: 38, check: 10 }
   const free = INNER - Object.values(fixed).reduce((a, b) => a + b, 0)
   const unit = Math.min(annual ? 21 : 12.5, free / total)
   const spare = free - unit * total
   const h = MS_HEIGHT
   const thead = annual ? (twoTerms ? h.term : 0) + h.annual : h.subject + h.round + h.label
-  const used = MS_SHEET.padTop + MS_SHEET.padBottom + h.head + h.strip + 2 * h.gap + thead + h.control + h.legend + h.sign + h.foot
+  const used = MS_SHEET.padTop + MS_SHEET.padBottom + h.head + h.strip + 2 * h.gap + thead + h.legend + h.sign + h.foot
   const result = fixed.result + spare * 0.6
   return {
     ...fixed,
@@ -83,21 +83,9 @@ export function msLayout(groups: MsGroup[], annual: boolean, twoTerms: boolean):
     line: Math.floor((result - 2.8) / (RESULT_PT * PT * 0.47)),
     cols: weights.map((g) => g.map((w) => unit * w)),
     row: Math.floor(((MS_SHEET.height - used) / MS_PAGE_ROWS) * 100) / 100,
-    // هامش أبيض بين الرقم وجاره؛ ويضيق مع كثرة الأعمدة حتى لا تصغر الأرقام كثيراً
-    digits: fitDigits(2, unit, annual ? 17 : 15.5, total > 50 ? 0.75 : 1.3),
+    // هامش أبيض بين الرقم وجاره حتى لا يُقرآ رقماً واحداً؛ ويضيق قليلاً حين تكثر الأعمدة
+    digits: fitDigits(2, unit, annual ? 19 : 17, total > 38 ? 1.4 : 1.8),
   }
-}
-
-type Row = Parameters<typeof masterCell>[2]
-
-/** مجموع كل عمود في الورقة: يقارنه المدقق بجمعه اليدوي. null = لا أرقام في العمود */
-export function msPageTotals(groups: MsGroup[], rows: Row[], annual: boolean): (number | null)[][] {
-  return groups.map((g) =>
-    g.cols.map((c) => {
-      const nums = rows.map((r) => masterCell(g, c, r, annual).value).filter((v): v is number => typeof v === 'number')
-      return nums.length ? nums.reduce((a, b) => a + b, 0) : null
-    }),
-  )
 }
 
 /** يذكر من الأسماء ما يتسع له المكان، ثم عدد الباقي (وهي مؤشرة كلها بالأحمر في صف الطالب) */

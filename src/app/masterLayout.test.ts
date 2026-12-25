@@ -108,25 +108,26 @@ const data = buildClassResults([anat, terms, legacy], students, grades, settings
 describe('master sheet layout (order of the committee program)', () => {
   it('lists round 1 → round 2 (only when someone sat it) → final grade per subject', () => {
     const groups = masterGroups(data.subjects, data.rows, false)
-    const kinds = groups.map((g) => [g.subject.name, g.cols.map((c) => c.kind)])
-    expect(kinds).toEqual([
-      ['تشريح', ['cw', 'prac', 'theory', 'r2prac', 'r2theory', 'final']],
-      ['مصطلحات', ['cw', 'theory', 'r2theory', 'final']],
-      ['كيمياء', ['cw', 'theory', 'r2theory', 'final']],
+    // العملي والنظري في عمود واحد «الامتحان النهائي» لكل دور (قرار المستخدم، CLAUDE.md القسم 12)
+    expect(groups.map((g) => [g.subject.name, g.cols.map((c) => c.kind)])).toEqual([
+      ['تشريح', ['cw', 'exam', 'r2exam', 'final']],
+      ['مصطلحات', ['cw', 'exam', 'r2exam', 'final']],
+      ['كيمياء', ['cw', 'exam', 'r2exam', 'final']],
     ])
+    // 40 + (20 عملي + 40 نظري) = 100
     expect(groups[0].cols.map((c) => [c.label, c.max])).toEqual([
       ['السعي', 40],
-      ['العملي النهائي', 20],
-      ['النظري', 40],
-      ['العملي النهائي', 20],
-      ['النظري', 40],
+      ['الامتحان النهائي', 60],
+      ['الامتحان النهائي', 60],
       ['الدرجة النهائية', 100],
     ])
-    // المادة المرحّلة: الامتحان النهائي في عمود واحد
-    expect(groups[2].r1[1].label).toBe('الامتحان النهائي')
-    // بلا دور ثانٍ لأحد = بلا أعمدة دور ثانٍ
+    // توزيع 30/70 بنسبه
+    const theory = subject('t', 'نظرية', 2, { coursework_max: 30, practical_max: 0, final_max: 70 })
+    const only = buildClassResults([theory], [students[0]], [grade('t', 's1', { cw_theory: 25, final_theory: 50 })], settings)
+    expect(masterGroups(only.subjects, only.rows, false)[0].cols.map((c) => c.max)).toEqual([30, 70, 100])
+    // بلا دور ثانٍ لأحد = بلا عمود دور ثانٍ
     const onlyFirst = buildClassResults([anat], [students[0]], [grades[0]], settings)
-    expect(masterGroups(onlyFirst.subjects, onlyFirst.rows, false)[0].cols.map((c) => c.kind)).toEqual(['cw', 'prac', 'theory', 'final'])
+    expect(masterGroups(onlyFirst.subjects, onlyFirst.rows, false)[0].cols.map((c) => c.kind)).toEqual(['cw', 'exam', 'final'])
   })
 
   it('shows only the final grade per subject in the annual result', () => {
@@ -141,16 +142,18 @@ describe('master sheet layout (order of the committee program)', () => {
     const [g1, g2, g3] = groups
     const [r1, r2, r3] = data.rows
     const cells = (g: (typeof groups)[number], row: (typeof data.rows)[number]) => g.cols.map((c) => masterCell(g, c, row, false))
-    // الأول: 30 | 15 | 30 | — | — | 75
-    expect(cells(g1, r1).map((c) => c.text)).toEqual(['30', '15', '30', '', '', '75'])
+    // الأول: 30 | 15 + 30 = 45 | — | 75
+    expect(cells(g1, r1).map((c) => c.text)).toEqual(['30', '45', '', '75'])
+    expect(cells(g1, r1)[1].hint).toBe('العملي النهائي 15 + النظري 30')
     // درجة القرار: 48 مشطوبة وبجانبها 50 في خانة واحدة، دون حرف «ق»
     expect(cells(g2, r1).at(-1)).toMatchObject({ text: '50', value: 50, before: 48 })
     expect(cells(g2, r1).at(-1)!.mark).toBeUndefined()
     expect(cells(g2, r2).at(-1)!.before).toBeUndefined()
     // الثاني: درجات الدور الثاني مظللة، والنهائية 57 (20 + 12 + 25)
     const c2 = cells(g1, r2)
-    expect(c2.map((c) => c.text)).toEqual(['20', '5', '10', '12', '25', '57'])
-    expect(c2[3].tone).toBe('r2')
+    // 20 | 5 + 10 | 12 + 25 | 57: السعي + امتحان الدور الثاني = النهائية
+    expect(c2.map((c) => c.text)).toEqual(['20', '15', '37', '57'])
+    expect(c2[2]).toMatchObject({ tone: 'r2', hint: 'العملي النهائي 12 + النظري 25' })
     // الغائب في الدور الأول: «غ» في عمود الامتحان، ثم راسب في الدور الثاني وهو ناجح بالتحميل = مادة محمل بها
     const c3 = cells(g3, r2)
     expect(c3[1]).toMatchObject({ text: 'غ', tone: 'special' })
@@ -181,6 +184,18 @@ describe('master sheet layout (order of the committee program)', () => {
     // وزارية مجموعها 55 ولم تُجتز: يُذكر السبب تحتها (CLAUDE.md القسم 2 البند 6)
     const min = subject('m', 'وزارية', 2, { practical_max: 0, final_max: 60, ministerial: true, final_min: 30 })
     expect(one(min, { cw_theory: 30, final_theory: 25 })).toMatchObject({ text: '55', tone: 'fail', note: 'دون 30', hint: 'الامتحان التقويمي 25 أقل من 30' })
+  })
+
+  it('امتحان لم يكتمل جزآه لا يُجمع ناقصاً، والغائب رمزه في عمود الامتحان', () => {
+    const row = (v: Partial<Grade>) => {
+      const res = buildClassResults([anat], [students[0]], [grade('a', 's1', v)], settings)
+      const g = masterGroups(res.subjects, res.rows, false)[0]
+      return g.cols.map((c) => masterCell(g, c, res.rows[0], false))
+    }
+    const half = row({ cw_theory: 30, final_practical: 15 })
+    expect(half.map((c) => c.text)).toEqual(['30', '', ''])
+    expect(half[1].hint).toBe('العملي النهائي 15، والنظري لم يُدخل بعد')
+    expect(row({ cw_theory: 30, special: 'absent' }).map((c) => c.text)).toEqual(['30', 'غ', 'غ'])
   })
 
   it('totals = Σ(final × units) and average = total ÷ units (weighted system)', () => {

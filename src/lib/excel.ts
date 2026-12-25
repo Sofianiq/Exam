@@ -373,7 +373,7 @@ export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Work
   const wb = await newWorkbook()
   const used = new Set<string>()
   const HEAD = 5
-  const FIRST_ROW = HEAD + 3
+  const FIRST_ROW = HEAD + 4
   const ws = wb.addWorksheet(safeSheetName('الماستر شيت', used), {
     views: [{ rightToLeft: true, state: 'frozen', xSplit: 2, ySplit: FIRST_ROW - 1 }],
     pageSetup: {
@@ -428,11 +428,18 @@ export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Work
     'FF333333',
   )
 
-  // العناوين: المادة ← الدور الأول / الثاني / الدرجة النهائية ← السعي / العملي النهائي / النظري
-  const [h1, h2, h3] = [HEAD, HEAD + 1, HEAD + 2]
+  // العناوين: المادة ← الدور الأول / الثاني / الدرجة النهائية ← السعي / الامتحان النهائي ← نسبة كل عمود من مئة
+  const [h1, h2, h3, h4] = [HEAD, HEAD + 1, HEAD + 2, HEAD + 3]
   const tall = (col: number, text: string, fill: string, opts: { rotate?: boolean; size?: number } = {}) => {
-    ws.mergeCells(h1, col, h3, col)
+    ws.mergeCells(h1, col, h4, col)
     msHead(ws.getCell(h1, col), text, fill, opts)
+  }
+  const percent = (col: number, max: number, fill: string) => {
+    const c = ws.getCell(h4, col)
+    msHead(c, '', fill, { size: 9 })
+    c.value = max / 100
+    c.numFmt = '0%'
+    c.alignment = { ...c.alignment, wrapText: false, shrinkToFit: true }
   }
   tall(1, 'ت', MS_FILL.head, { size: 11 })
   tall(2, 'اسم الطالب', MS_FILL.head, { size: 12 })
@@ -441,7 +448,7 @@ export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Work
     const fill = i % 2 ? MS_FILL.subjB : MS_FILL.subjA
     const title = `${g.subject.name}\n(${groupUnits(g.subject)})${g.subject.status === 'approved' ? '' : '\nغير معتمدة'}`
     if (e.compact) {
-      ws.mergeCells(h1, c, h3, c + spans[i] - 1)
+      ws.mergeCells(h1, c, h4, c + spans[i] - 1)
       msHead(ws.getCell(h1, c), title, fill, { size: 9 })
       return
     }
@@ -450,35 +457,34 @@ export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Work
     let k = c
     const round = (cols: typeof g.r1, name: string, headFill: string) => {
       if (!cols.length) return
-      if (cols.length === 1) {
-        // عمود واحد لا يتسع لاسم الدور أفقياً: يُكتب مع اسم العمود
-        ws.mergeCells(h2, k, h3, k)
-        msHead(ws.getCell(h2, k), `${cols[0].label === 'النظري' && g.r1.length < 3 ? 'امتحان' : cols[0].label} ${name} (${cols[0].max})`, headFill, { rotate: true, size: 9 })
-      } else {
-        ws.mergeCells(h2, k, h2, k + cols.length - 1)
-        msHead(ws.getCell(h2, k), name, headFill, { size: 9 })
-        cols.forEach((col, x) => msHead(ws.getCell(h3, k + x), `${col.label} (${col.max})`, headFill, { rotate: true, size: 9 }))
-      }
+      if (cols.length > 1) ws.mergeCells(h2, k, h2, k + cols.length - 1)
+      msHead(ws.getCell(h2, k), name, headFill, { size: cols.length > 1 ? 10 : 8 })
+      cols.forEach((col, x) => {
+        msHead(ws.getCell(h3, k + x), col.label, headFill, { rotate: true })
+        percent(k + x, col.max ?? 0, headFill)
+      })
       k += cols.length
     }
     round(g.r1, 'الدور الأول', MS_FILL.r1)
     round(g.r2, 'الدور الثاني', MS_FILL.r2Head)
     if (g.decided) {
-      ws.mergeCells(h2, k, h3, k)
-      msHead(ws.getCell(h2, k), 'قبل القرار', MS_FILL.finalHead, { rotate: true, size: 9 })
+      ws.mergeCells(h2, k, h4, k)
+      msHead(ws.getCell(h2, k), 'قبل القرار', MS_FILL.finalHead, { rotate: true })
       k++
     }
     ws.mergeCells(h2, k, h3, k)
-    msHead(ws.getCell(h2, k), 'الدرجة النهائية (100)', MS_FILL.finalHead, { rotate: true, size: 9 })
+    msHead(ws.getCell(h2, k), g.final.label, MS_FILL.finalHead, { rotate: true })
+    percent(k, g.final.max ?? 100, MS_FILL.finalHead)
   })
   tall(after, `مجموع الدرجات\n(${TOTALS_CAPTION.total})`, MS_FILL.sum, { rotate: true })
   tall(after + 1, `المعدل\n(${TOTALS_CAPTION.average})`, MS_FILL.avg, { rotate: true })
   tall(after + 2, 'الترتيب', MS_FILL.head, { rotate: true })
   tall(after + 3, 'النتيجة', MS_FILL.head, { size: 11 })
   tall(after + 4, 'الملاحظات', MS_FILL.head, { size: 11 })
-  ws.getRow(h1).height = (e.compact ? 12 : MS_HEIGHT.subject) * MM_PT
-  ws.getRow(h2).height = (e.compact ? 10 : MS_HEIGHT.round) * MM_PT
-  ws.getRow(h3).height = (e.compact ? 12 : MS_HEIGHT.label) * MM_PT
+  const headHeights = e.compact ? [10, 8, 8, 8] : [MS_HEIGHT.subject, MS_HEIGHT.round, MS_HEIGHT.label, 6]
+  headHeights.forEach((h, i) => {
+    ws.getRow(h1 + i).height = h * MM_PT
+  })
 
   const TONE_FILL: Record<string, string> = { r2: MS_FILL.r2, carried: MS_FILL.carried, updated: MS_FILL.updated, fail: MS_FILL.fail }
   let r = FIRST_ROW
@@ -515,7 +521,8 @@ export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Work
         const c = put(at, cell.value, { bold: isFinal, fill, color })
         if (cell.before != null) c.border = { ...box, bottom: line }
         if (cell.mark && typeof cell.value === 'number') c.numFmt = `0.##" ${cell.mark}"`
-        if (cell.hint) c.note = cell.hint
+        // تفسير الدرجة النهائية وحدها؛ تفصيل العملي والنظري في ورقة المادة
+        if (cell.hint && isFinal) c.note = cell.hint
       })
     })
     const st = row.student
@@ -528,7 +535,8 @@ export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Work
     put(after + 2, row.rank ?? '', { size: 11 })
     put(after + 3, resultText, { left: true, bold: true, color: statusColor, size: 9 })
     put(after + 4, st.notes ?? '', { left: true, size: 9 })
-    ws.getRow(r).height = layout.row * MM_PT
+    // أعلى قليلاً من الورقة المطبوعة: لا مفتاح قراءة ولا تواقيع في كل ورقة هنا
+    ws.getRow(r).height = layout.row * 1.15 * MM_PT
     // عشرة طلبة في كل ورقة A3
     if ((i + 1) % MS_PAGE_ROWS === 0 || i === rows.length - 1) ws.getRow(r).addPageBreak()
     r++

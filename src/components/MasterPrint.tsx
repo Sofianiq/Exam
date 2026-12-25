@@ -1,6 +1,6 @@
 import { Fragment, type CSSProperties } from 'react'
 import { MS_SHOW_LABEL, TOTALS_CAPTION, groupTitle, groupUnits, masterCell, masterGroups, masterTotals, type MsCell, type MsGroup, type MsOrder, type MsShow } from '../app/masterLayout'
-import { MS_HEIGHT, MS_PAGE_ROWS, MS_SHEET, RESULT_PT, fitDigits, msLayout, msPageTotals, msPages, statusBrief, type MsLayout, type MsPage } from '../app/masterPages'
+import { MS_HEIGHT, MS_PAGE_ROWS, MS_SHEET, RESULT_PT, fitDigits, msLayout, msPages, statusBrief, type MsLayout, type MsPage } from '../app/masterPages'
 import { atYearEnd, overallGrade, type ClassResults, type StudentResultRow } from '../app/results'
 import { FONT, fitText } from '../app/textFit'
 import { bandCounts } from '../lib/calc'
@@ -147,18 +147,18 @@ function Strip({ data, rows, show, order, settings }: MasterPrintProps) {
   )
 }
 
-/** نص عمودي يُقرأ من الأسفل إلى الأعلى كما في السجل، بارتفاع معلوم يتسع له */
-function Vertical({ text, sub, height, max = 8.8 }: { text: string; sub?: string; height: number; max?: number }) {
+/** نص عمودي يُقرأ من الأسفل إلى الأعلى كما في السجل، بارتفاع معلوم يتسع له؛ وتفسيره في سطر ثانٍ بجانبه */
+function Vertical({ text, sub, height }: { text: string; sub?: string; height: number }) {
   return (
-    <span className="mp-v" style={{ height: mm(height), fontSize: pt(fitText(sub ? `${text}  ${sub}` : text, height, 1, max, FONT.plexSemi)) }}>
-      {text} {sub && <small>{sub}</small>}
+    <span className={cx('mp-v', sub && 'mp-v2')} style={{ height: mm(height), fontSize: pt(fitText(text, height, 1, 10.4, FONT.plexSemi)) }}>
+      {text}
+      {sub && <small style={{ fontSize: pt(fitText(sub, height, 1, 8, FONT.plex)) }}>{sub}</small>}
     </span>
   )
 }
 
 function PageTable({ page, groups, layout: l, annual, twoTerms, last, total }: { page: MsPage<StudentResultRow>; groups: MsGroup[]; layout: MsLayout; annual: boolean; twoTerms: boolean; last: boolean; total: number }) {
   const h = MS_HEIGHT
-  const sums = msPageTotals(groups, page.rows, annual)
   const rows = twoTerms ? 2 : annual ? 1 : 3
   const width = (g: number) => l.cols[g].reduce((a, b) => a + b, 0)
   // في السنوية يفصل خط سميك بين الفصلين، وفي الفصل بين كل مادتين
@@ -176,26 +176,22 @@ function PageTable({ page, groups, layout: l, annual, twoTerms, last, total }: {
       </th>
     )
   }
-  // تحت كل عنوان عمودي درجته العظمى
-  const label = (text: string, max: number | null, height = h.label - 5.6) => (
+  // تحت كل عنوان عمودي نسبته من مئة، بمقاس واحد في الورقة كلها
+  const percent = annual ? 0 : Math.min(...groups.flatMap((g, i) => g.cols.map((c, k) => fitText(`${c.max}%`, l.cols[i][k] - 1, 1, 9.4))))
+  const label = (text: string, max: number | null, height = h.label - 5.8) => (
     <>
       <Vertical text={text} height={height} />
-      <b>{max ?? ''}</b>
+      <b style={{ fontSize: pt(percent) }}>{max}%</b>
     </>
   )
-  const tall = h.round + h.label - 5.6
   const full = (twoTerms ? h.term : 0) + (annual ? h.annual : h.subject + h.round + h.label) - 3
-  /** عنوان دور من عمود واحد يُكتب مع اسم العمود عمودياً، فلا يضيق به العرض */
-  const roundHead = (g: MsGroup, cols: MsGroup['r1'], name: string, cls: string, first: boolean) =>
-    cols.length === 1 ? (
-      <th rowSpan={2} className={cx('mp-label', cls, first && 'mp-g')}>
-        {label(`${cols[0].label === 'النظري' && g.r1.length < 3 ? 'امتحان' : cols[0].label} ${name}`, cols[0].max, tall)}
-      </th>
-    ) : cols.length > 1 ? (
-      <th colSpan={cols.length} className={cx('mp-round', cls, first && 'mp-g')} style={{ fontSize: pt(fitText(name, cols.length * l.cols[g.index][0] - 1, 1, 9.4)) }}>
+  /** عنوان الدور فوق أعمدته: في سطر، أو سطرين إن كان له عمود واحد (الدور الثاني) */
+  const roundHead = (cols: MsGroup['r1'], widths: number[], name: string, cls: string, first: boolean) =>
+    cols.length > 0 && (
+      <th colSpan={cols.length} className={cx('mp-round', cls, first && 'mp-g')} style={{ fontSize: pt(fitText(name, widths.reduce((a, b) => a + b, 0) - 1.6, cols.length === 1 ? 2 : 1, cols.length === 1 ? 8.6 : 10)) }}>
         {name}
       </th>
-    ) : null
+    )
 
   return (
     <div className="mp-body">
@@ -224,30 +220,30 @@ function PageTable({ page, groups, layout: l, annual, twoTerms, last, total }: {
                 ))
               : groups.map(subjectHead)}
             <th rowSpan={rows} className="mp-sum mp-g">
-              <Vertical text="مجموع الدرجات" sub={TOTALS_CAPTION.total} height={full} max={9.5} />
+              <Vertical text="مجموع الدرجات" sub={TOTALS_CAPTION.total} height={full} />
             </th>
             <th rowSpan={rows} className="mp-average">
-              <Vertical text="المعدل" sub={TOTALS_CAPTION.average} height={full} max={9.5} />
+              <Vertical text="المعدل" sub={TOTALS_CAPTION.average} height={full} />
             </th>
             <th rowSpan={rows} className="mp-rank">
-              <Vertical text="الترتيب" height={full} max={9.5} />
+              <Vertical text="الترتيب" height={full} />
             </th>
             <th rowSpan={rows} className="mp-result">
               النتيجة والملاحظات
             </th>
             <th rowSpan={rows} className="mp-check">
-              <Vertical text="تأشير المدقق" height={full} max={9.5} />
+              <Vertical text="تأشير المدقق" height={full} />
             </th>
           </tr>
           {twoTerms && <tr style={{ height: mm(h.annual) }}>{groups.map(subjectHead)}</tr>}
           {!annual && (
             <tr style={{ height: mm(h.round) }}>
-              {groups.map((g) => (
+              {groups.map((g, i) => (
                 <Fragment key={g.subject.id}>
-                  {roundHead(g, g.r1, 'الدور الأول', 'mp-h1', true)}
-                  {roundHead(g, g.r2, 'الدور الثاني', 'mp-h2', g.r1.length === 0)}
+                  {roundHead(g.r1, l.cols[i].slice(0, g.r1.length), 'الدور الأول', 'mp-h1', true)}
+                  {roundHead(g.r2, l.cols[i].slice(g.r1.length, -1), 'الدور الثاني', 'mp-h2', g.r1.length === 0)}
                   <th rowSpan={2} className="mp-label mp-hf">
-                    {label(g.final.label, g.final.max, tall)}
+                    {label(g.final.label, g.final.max, h.round + h.label - 5.8)}
                   </th>
                 </Fragment>
               ))}
@@ -255,22 +251,13 @@ function PageTable({ page, groups, layout: l, annual, twoTerms, last, total }: {
           )}
           {!annual && (
             <tr style={{ height: mm(h.label) }}>
-              {groups.map((g) => (
-                <Fragment key={g.subject.id}>
-                  {g.r1.length > 1 &&
-                    g.r1.map((c, k) => (
-                      <th key={c.kind} className={cx('mp-label mp-h1', k === 0 && 'mp-g')}>
-                        {label(c.label, c.max)}
-                      </th>
-                    ))}
-                  {g.r2.length > 1 &&
-                    g.r2.map((c) => (
-                      <th key={c.kind} className="mp-label mp-h2">
-                        {label(c.label, c.max)}
-                      </th>
-                    ))}
-                </Fragment>
-              ))}
+              {groups.map((g) =>
+                [...g.r1, ...g.r2].map((c, k) => (
+                  <th key={`${g.subject.id}-${c.kind}`} className={cx('mp-label', k < g.r1.length ? 'mp-h1' : 'mp-h2', k === 0 && 'mp-g')}>
+                    {label(c.label, c.max)}
+                  </th>
+                )),
+              )}
             </tr>
           )}
         </thead>
@@ -334,20 +321,6 @@ function PageTable({ page, groups, layout: l, annual, twoTerms, last, total }: {
               </tr>
             )
           })}
-          <tr className="mp-control" style={{ height: mm(h.control) }}>
-            <th colSpan={2}>
-              مجموع الورقة <small>لمطابقة الجمع اليدوي</small>
-            </th>
-            {sums.map((g, gi) =>
-              g.map((v, k) => (
-                <td key={`${gi}-${k}`} className={cx(k === 0 && starts(gi) && 'mp-g', k === 0 && annual && 'mp-s')}>
-                  <span style={{ fontSize: pt(fitDigits(Math.max(3, fmtNum(v).length), l.cols[gi][k], 10, 0.9)) }}>{fmtNum(v)}</span>
-                </td>
-              )),
-            )}
-            <td className="mp-sum mp-g">{fmtNum(page.rows.reduce((a, r) => a + (masterTotals(r.summary).total ?? 0), 0))}</td>
-            <td colSpan={4} />
-          </tr>
         </tbody>
       </table>
       {last && page.rows.length < MS_PAGE_ROWS && (

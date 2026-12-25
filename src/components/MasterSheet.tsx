@@ -1,6 +1,6 @@
 import { Award, FileSpreadsheet, IdCard, Printer, Sheet } from 'lucide-react'
 import { printPage, usePrinting } from '../app/print'
-import { Fragment, useState } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { useInvalidate } from '../app/queries'
 import { atYearEnd, useClassResults, type StudentResultRow } from '../app/results'
@@ -243,7 +243,15 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
           <Card>
             <CardHeader title="ملخص النتائج" />
             <dl className="divide-y divide-line text-sm">
-              <Kpi label="ناجحون" value={`${passAll} طالب (${fmtPct(active.length ? passAll / active.length : null)})`} tone="text-success" />
+              <Kpi
+                label="ناجحون"
+                value={
+                  <>
+                    {passAll} طالب (<bdi>{fmtPct(active.length ? passAll / active.length : null)}</bdi>)
+                  </>
+                }
+                tone="text-success"
+              />
               {countOf('pass_carry') > 0 && <Kpi label="منهم ناجحون بالتحميل" value={`${countOf('pass_carry')} طالب`} tone="text-success" />}
               <Kpi label="مكملون (دور ثانٍ)" value={`${carry} طالب`} tone="text-warning" />
               <Kpi label="راسبون" value={`${failCount} طالب`} tone="text-danger" />
@@ -368,7 +376,7 @@ const TONE_CLASS: Record<MsTone, string> = {
 }
 
 /**
- * جدول الماستر شيت بترتيب سجل درجات برنامج اللجنة: لكل مادة الدور الأول (السعي، العملي النهائي، النظري)
+ * جدول الماستر شيت بترتيب سجل درجات برنامج اللجنة: لكل مادة الدور الأول (السعي، الامتحان النهائي)
  * ثم الدور الثاني لمن امتحن فيه ثم الدرجة النهائية؛ وبعد المواد مجموع الدرجات الموزون والمعدل والترتيب
  * والنتيجة والملاحظات. فاصل سميك بين المواد وبعد كل خمسة طلبة.
  */
@@ -458,18 +466,18 @@ function MasterTable({
             {groups.map((g) => (
               <Fragment key={g.subject.id}>
                 {g.r1.length > 0 && (
-                  <th colSpan={g.r1.length} className={cx('ms-round ms-r1h ms-g0', g.r1.length === 1 && 'ms-round-v')}>
-                    {g.r1.length === 1 ? <span className="ms-v">الدور الأول</span> : 'الدور الأول'}
+                  <th colSpan={g.r1.length} className={cx('ms-round ms-r1h ms-g0', g.r1.length === 1 && 'ms-round-1')}>
+                    الدور الأول
                   </th>
                 )}
                 {g.r2.length > 0 && (
-                  <th colSpan={g.r2.length} className={cx('ms-round ms-r2h', g.r2.length === 1 && 'ms-round-v')}>
-                    {g.r2.length === 1 ? <span className="ms-v">الدور الثاني</span> : 'الدور الثاني'}
+                  <th colSpan={g.r2.length} className={cx('ms-round ms-r2h', g.r1.length === 0 && 'ms-g0', g.r2.length === 1 && 'ms-round-1')}>
+                    الدور الثاني
                   </th>
                 )}
                 <th rowSpan={2} className={cx('ms-sub ms-finh', g.r1.length === 0 && 'ms-g0')}>
                   <span className="ms-v">الدرجة النهائية</span>
-                  <b>100</b>
+                  <b>100%</b>
                 </th>
               </Fragment>
             ))}
@@ -482,7 +490,7 @@ function MasterTable({
                 {[...g.r1, ...g.r2].map((c, k) => (
                   <th key={k} className={cx('ms-sub', k < g.r1.length ? 'ms-r1h' : 'ms-r2h', k === 0 && 'ms-g0')}>
                     <span className="ms-v">{c.label}</span>
-                    <b>{c.max}</b>
+                    <b>{c.max}%</b>
                   </th>
                 ))}
               </Fragment>
@@ -573,7 +581,7 @@ function StatusDot({ status }: { status: Subject['status'] }) {
   return <span title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} className={cx('inline-block size-2 rounded-full', color)} />
 }
 
-function Kpi({ label, value, tone }: { label: string; value: string; tone?: string }) {
+function Kpi({ label, value, tone }: { label: string; value: ReactNode; tone?: string }) {
   return (
     <div className="flex items-start justify-between gap-3 px-5 py-2.5">
       <dt className="text-muted">{label}</dt>

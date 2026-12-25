@@ -392,16 +392,30 @@ async function main() {
   const paper = await sheets3.evaluateAll((all) => all.map((el) => [...el.querySelectorAll('tr[data-student]')].map((tr) => tr.querySelector('.mp-name b').textContent)))
   assert(paper.length === Math.ceil(msNames.length / 10) + 1 && paper.at(-1).length === 0, `${paper.length} sheets for ${msNames.length} students, the last one is the summary`)
   assert(paper.slice(0, -2).every((x) => x.length === 10) && JSON.stringify(paper.flat()) === JSON.stringify(msNames.map((x) => x.trim())), 'ten students per sheet, everyone printed once and in order')
-  // مجموع الورقة يطابق جمع ما طُبع في كل عمود
-  const sums = await sheets3.first().evaluate((el) => {
-    const table = el.querySelector('.mp-table')
-    const grades = (tr) => [...tr.querySelectorAll('td')].filter((td) => !td.className.match(/mp-(seq|name|average|rank|result|check|sum)/) && !td.hasAttribute('colspan'))
-    const num = (td) => Number((td.querySelector('.mp-decided') ? td.querySelector('.mp-decided').lastChild.textContent : (td.querySelector('span')?.textContent ?? '')).trim())
-    const rows = [...table.querySelectorAll('tr[data-student]')].map((tr) => grades(tr).map(num))
-    const total = grades(table.querySelector('.mp-control')).map(num)
-    return total.map((t, k) => [t, rows.reduce((a, r) => a + (r[k] || 0), 0)])
+  // لكل مادة: السعي + الامتحان النهائي (عملي ونظري معاً) = الدرجة النهائية لمن حُسمت في الدور الأول
+  const sheetCheck = await sheets3.first().evaluate((el) => {
+    const heads = [...el.querySelectorAll('.mp-table thead .mp-label')].map((th) => `${th.querySelector('.mp-v').textContent.trim()} ${th.querySelector('b').textContent}`)
+    const num = (td) => Number((td.querySelector('.mp-decided') ? td.querySelector('.ms-old').textContent : (td.querySelector('span')?.textContent ?? '')).trim() || NaN)
+    let checked = 0
+    const wrong = []
+    for (const tr of el.querySelectorAll('tr[data-student]')) {
+      const cells = [...tr.querySelectorAll('td')].filter((td) => !td.className.match(/mp-(seq|name|average|rank|result|check|sum)/))
+      let part = []
+      for (const td of cells) {
+        if (!td.classList.contains('mp-final')) { part.push(td); continue }
+        const [cw, exam, r2] = part.map(num)
+        part = []
+        if (Number.isNaN(cw + exam + num(td)) || (r2 && !Number.isNaN(r2))) continue
+        checked++
+        if (cw + exam !== num(td)) wrong.push(`${cw}+${exam}≠${num(td)}`)
+      }
+    }
+    return { heads: [...new Set(heads)].sort(), checked, wrong, pageTotal: el.textContent.includes('مجموع الورقة') }
   })
-  assert(sums.length > 20 && sums.every(([a, b]) => a === b), 'every page total equals the sum of its printed column')
+  const wanted = ['السعي 30%', 'الامتحان النهائي 70%', 'السعي 40%', 'الامتحان النهائي 60%', 'الدرجة النهائية 100%']
+  assert(wanted.slice(2).every((x) => sheetCheck.heads.includes(x)) && sheetCheck.heads.every((x) => wanted.includes(x)), `one exam column per round, with its weight (${sheetCheck.heads})`)
+  assert(sheetCheck.checked > 60 && sheetCheck.wrong.length === 0, `coursework + exam = final grade in ${sheetCheck.checked} cells (${sheetCheck.wrong})`)
+  assert(!sheetCheck.pageTotal, 'no page total')
   await page.emulateMedia({ media: 'print' })
   const msPdf = (await page.pdf({ preferCSSPageSize: true, printBackground: true })).toString('latin1')
   const box = /\/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)/.exec(msPdf)
@@ -417,7 +431,7 @@ async function main() {
   await shot('10-master-sheet')
   await page.click('button:has-text("الجدول")')
   await page.waitForSelector('table.ms')
-  log(`master sheet: committee-program order, struck decision grades, ${paper.length} A3 sheets of ten students with page totals, preview`)
+  log(`master sheet: committee-program order, struck decision grades, ${paper.length} A3 sheets of ten students, one exam column per round, preview`)
 
   // ترتيب الطلبة وتصفيتهم حسب النتيجة (للشاشة والطباعة وExcel)
   const msRows = () => page.locator('.ms-screen tbody:not(.ms-foot) tr').count()

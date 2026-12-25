@@ -244,7 +244,7 @@
   background: #f1eadb;
 }
 .mp-table .mp-round {
-  white-space: nowrap;
+  line-height: 1.12;
 }
 .mp-table .mp-h1 {
   background: #f4f6f4;
@@ -273,16 +273,19 @@
   line-height: 1.2em;
   font-weight: 600;
 }
+.mp-v2 {
+  width: 2.35em;
+}
 .mp-v small {
-  font-size: 0.82em;
+  display: block;
+  line-height: 1.35;
   font-weight: 500;
   color: var(--mp-soft);
 }
 .mp-table .mp-label b {
   display: block;
-  height: 4.6mm;
-  padding-top: 0.5mm;
-  font-size: 9pt;
+  height: 4.8mm;
+  padding-top: 0.6mm;
   line-height: 1;
 }
 /* صفوف الطلبة */
@@ -367,7 +370,7 @@
 .mp-table .mp-sum,
 .mp-table tr > td.mp-sum {
   background: #eff2ef;
-  font-size: 11.5pt;
+  font-size: 12pt;
 }
 .mp-table td.mp-sum {
   font-weight: 600;
@@ -377,7 +380,7 @@
   background: #f5ebcd;
 }
 .mp-table td.mp-average b {
-  font-size: 13pt;
+  font-size: 14pt;
 }
 .mp-table td.mp-average small {
   margin-top: 1mm;
@@ -420,24 +423,9 @@
 .mp-table .mp-inactive > td {
   color: #6a756f;
 }
-.mp-table tr.mp-control > th,
-.mp-table tr.mp-control > td {
-  border-top: 0.35mm solid var(--mp-strong);
+/* حد أسفل الجدول */
+.mp-table tbody tr:last-child > td {
   border-bottom: 0.55mm solid var(--mp-strong);
-  background: #e9eeea;
-  font-weight: 700;
-}
-.mp-table tr.mp-control > th {
-  border-inline-start: 0.55mm solid var(--mp-strong);
-  font-size: 10pt;
-}
-.mp-table tr.mp-control > th small {
-  font-size: 7.6pt;
-  font-weight: 500;
-  color: var(--mp-soft);
-}
-.mp-table tr.mp-control > td.mp-sum {
-  font-size: 9.5pt;
 }
 .mp-end {
   display: flex;

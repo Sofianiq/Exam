@@ -36,37 +36,45 @@ const build = async (annual: boolean) => {
 describe('الماستر شيت في Excel', () => {
   it('A3 أفقي بنسبة ثابتة، وفاصل صفحة بعد كل عشرة طلبة، والعناوين في كل صفحة', async () => {
     const ws = await build(false)
-    expect(ws.pageSetup).toMatchObject({ paperSize: 8, orientation: 'landscape', scale: 90, printTitlesRow: '1:7' })
+    expect(ws.pageSetup).toMatchObject({ paperSize: 8, orientation: 'landscape', scale: 90, printTitlesRow: '1:8' })
     expect(ws.pageSetup.fitToPage).toBeFalsy()
-    // الصفوف 8–17 ثم 18–27 ثم 28–30
+    // الصفوف 9–18 ثم 19–28 ثم 29–31
     const breaks = (ws as unknown as { rowBreaks: { id: number }[] }).rowBreaks.map((b) => b.id)
-    expect(breaks).toEqual([17, 27, 30])
-    expect(ws.getCell(8, 2).value).toBe('الطالب رقم 1')
-    expect(ws.getCell(30, 2).value).toBe('الطالب رقم 23')
+    expect(breaks).toEqual([18, 28, 31])
+    expect(ws.getCell(9, 2).value).toBe('الطالب رقم 1')
+    expect(ws.getCell(31, 2).value).toBe('الطالب رقم 23')
     // عرض الأعمدة لا يتجاوز الورقة (404 مم) حتى لا ينقسم الجدول على صفحتين
     const width = (ws.columns.reduce((a, c) => a + (c.width ?? 0) * 7, 0) / 96) * 25.4
     expect(width).toBeCloseTo(404, 0)
     expect(width * 0.9).toBeLessThan(380)
+    // ارتفاع العناوين وعشرة صفوف بنسبة الطباعة ضمن الورقة (279 مم بعد الهوامش) حتى لا ينتقل صف إلى ورقة أخرى
+    const height = ((Array.from({ length: 18 }, (_, i) => ws.getRow(i + 1).height).reduce((a, b) => a + b, 0) * 25.4) / 72) * 0.9
+    expect(height).toBeGreaterThan(230)
+    expect(height).toBeLessThan(260)
   })
 
   it('درجة القرار: السابقة رقم في خانة يقطعها خط أحمر مائل، والجديدة بجانبها رقم يُجمع', async () => {
     const ws = await build(false)
-    // ت، الاسم، السعي، النظري، قبل القرار، النهائية
-    const [before, after] = [ws.getCell(8, 5), ws.getCell(8, 6)]
+    // ت، الاسم، السعي، الامتحان النهائي، قبل القرار، النهائية
+    expect([3, 4].map((c) => ws.getCell(7, c).value)).toEqual(['السعي', 'الامتحان النهائي'])
+    // النسبة رقم بتنسيق مئوي، لا نص
+    expect([3, 4, 6].map((c) => [ws.getCell(8, c).value, ws.getCell(8, c).numFmt])).toEqual([[0.4, '0%'], [0.6, '0%'], [1, '0%']])
+    expect([3, 4].map((c) => ws.getCell(9, c).value)).toEqual([20, 28])
+    const [before, after] = [ws.getCell(9, 5), ws.getCell(9, 6)]
     expect([before.value, after.value]).toEqual([48, 50])
     expect(before.border.diagonal).toMatchObject({ up: true, color: { argb: 'FFD0102B' } })
     expect(after.border.diagonal).toBeUndefined()
     expect(after.border.bottom).toMatchObject({ color: { argb: 'FFEE9A9F' } })
     // طالب بلا قرار: خانة فارغة بلا خط
-    expect(ws.getCell(9, 5).value).toBeNull()
-    expect(ws.getCell(9, 5).border.diagonal).toBeUndefined()
+    expect(ws.getCell(10, 5).value).toBeNull()
+    expect(ws.getCell(10, 5).border.diagonal).toBeUndefined()
   })
 
   it('السنوية: ما حُسم في الدور الثاني يبقى رقماً، والعلامة بتنسيقه', async () => {
     const ws = await build(true)
     // أ: قبل القرار والنهائية (3، 4)، ب: النهائية (5)
-    const c = ws.getCell(9, 5)
+    const c = ws.getCell(10, 5)
     expect([c.value, c.numFmt]).toEqual([54, '0.##" د2"'])
-    expect(ws.getCell(8, 4).value).toBe(50)
+    expect(ws.getCell(9, 4).value).toBe(50)
   })
 })
