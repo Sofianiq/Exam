@@ -18,9 +18,13 @@ import type { AppealStatus, GradeAppeal,
   ClassKey,
   CurriculumInput,
   CurriculumItem,
+  DecisionBook,
+  DecisionInput,
   Department,
   Grade,
   GradeRowInput,
+  GrantInput,
+  GrantKey,
   Profile,
   Round,
   Settings,
@@ -57,7 +61,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 14
+export const SCHEMA_VERSION = 15
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -172,6 +176,20 @@ export interface Backend {
   reopenCarried(k: CarriedKey, reason: string): Promise<void>
   /** حذف إدخال لم يُعتمد */
   deleteCarried(k: CarriedKey): Promise<void>
+
+  // درجات القرار (CLAUDE.md القسم 3-ج): لكل كتاب رسمي سجل، ولكل طالب ما أُضيف إلى كل مادة ودرجتها قبله
+  listDecisions(yearId: string): Promise<DecisionBook>
+  /** ينشئ القرار أو يعدّله، ويعيد معرّفه. شروطه تُقفل متى سُجلت به درجات */
+  saveDecision(d: DecisionInput): Promise<string>
+  deleteDecision(id: string): Promise<void>
+  /** إعداد قائمة المصادقة: كلها أو لا شيء، ولا أثر لها في الدرجات. يعيد عدد المواد */
+  proposeGrants(decisionId: string, items: GrantInput[]): Promise<number>
+  /** إزالة ما لم يُعتمد من القائمة */
+  removeGrants(decisionId: string, items: GrantKey[]): Promise<number>
+  /** اعتماد القائمة بعد المصادقة: تُضاف الدرجات فتصبح كل مادة 50 */
+  approveGrants(decisionId: string, items: GrantKey[]): Promise<number>
+  /** إلغاء درجات معتمدة مع ذكر السبب: تعود الدرجة كما كانت */
+  revokeGrants(decisionId: string, items: GrantKey[], reason: string): Promise<number>
 
   listProgress(yearId: string): Promise<SubjectProgress[]>
   listAudit(f: AuditFilter): Promise<AuditEntry[]>

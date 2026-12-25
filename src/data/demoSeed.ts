@@ -10,8 +10,10 @@ import type {
   AuditEntry,
   CarriedGrade,
   CurriculumItem,
+  DecisionGrant,
   Department,
   Grade,
+  MarkDecision,
   Profile,
   Role,
   Settings,
@@ -53,6 +55,9 @@ export interface DemoDB {
   grades: Grade[]
   /** امتحانات المواد المحمل بها من سنة سابقة */
   carried: CarriedGrade[]
+  /** درجات القرار: الكتب، وما أُضيف بها لكل طالب */
+  decisions: MarkDecision[]
+  grants: DecisionGrant[]
   audit: AuditEntry[]
   curriculum: CurriculumItem[]
   announcements: Announcement[]
@@ -61,7 +66,7 @@ export interface DemoDB {
   sessionUserId: string | null
 }
 
-export const DEMO_VERSION = 12
+export const DEMO_VERSION = 13
 export const DEMO_PASSWORD = '123456'
 
 function mulberry32(seed: number) {
@@ -472,6 +477,22 @@ export function createDemoDB(): DemoDB {
   })
 
   const carried = addPreviousYear({ students, subjects, grades, iso })
+  addCriticalClass({ students, subjects, grades, iso })
+
+  // قرار سابق استُخدمت منه درجات واعتُمدت: كل درجة قرار في البيانات لها كتابها
+  const decisions: MarkDecision[] = [
+    {
+      id: 'dec-1', year_id: 'y-2026', marks: 5, basis: 'student', round: 1, scope: 'all', stages: null, only_change: false, adds_to: null,
+      authority: 'وزارة التعليم العالي والبحث العلمي', letter_no: 'ت م 3/7812', letter_date: '2026-12-10', council_ref: 'المحضر 9 في 2026/12/13', notes: 'خمس درجات لمعالجة الحالات الحرجة في الدور الأول.',
+      created_at: iso(60 * 30), created_by_name: 'سارة نبيل العاني', updated_at: iso(60 * 30), updated_by_name: 'سارة نبيل العاني',
+    },
+  ]
+  const grants = grades
+    .filter((g) => g.decision)
+    .map<DecisionGrant>((g) => ({
+      decision_id: 'dec-1', subject_id: g.subject_id, student_id: g.student_id, round: 1, marks: g.decision!, before: 50 - g.decision!, after: 50,
+      created_at: iso(60 * 28), created_by_name: 'سارة نبيل العاني', approved_at: iso(60 * 6), approved_by_name: 'خالد عبد الرحمن السامرائي',
+    }))
 
   audit.sort((a, b) => a.at.localeCompare(b.at))
   audit.forEach((a, i) => (a.id = i + 1))
@@ -486,6 +507,8 @@ export function createDemoDB(): DemoDB {
     subjects,
     grades,
     carried,
+    decisions,
+    grants,
     audit,
     curriculum,
     announcements,
@@ -550,6 +573,65 @@ function addPreviousYear({ students, subjects, grades, iso }: Pick<DemoDB, 'stud
   })
   // حالات مختلفة للعرض: اجتاز واعتُمدت درجته، ومُدخل بانتظار الاعتماد (ومادته الثانية لم تُدخل)، ولم يجتز فينتظر الدور الثاني
   return [exam(2, 0, 0.68, 1), exam(6, 0, 0.61, 0), exam(11, 0, 0.4, 1)]
+}
+
+/**
+ * صف اكتمل دوره الأول للفصلين واعتُمد (صناعة الأسنان، المرحلة الأولى)، وفيه حالات حرجة تظهر في صفحة «درجات القرار».
+ * له مولّد أرقام مستقل فلا تتغير بقية البيانات.
+ */
+function addCriticalClass({ students, subjects, grades, iso }: Pick<DemoDB, 'students' | 'subjects' | 'grades'> & { iso: (minutesAgo: number) => string }) {
+  const rand = mulberry32(20261225)
+  const key = { year_id: 'y-2026', department_id: 'd-den', stage: 1, shift: 'morning' as const }
+  const at = iso(60 * 9)
+  const cls = makeNames(rand, 20).map<Student>((full_name, i) => ({ ...key, id: `st-den-${i + 1}`, seq: i + 1, full_name, status: 'active', gender: FEMALE.includes(full_name.split(' ')[0]) ? 'female' : 'male', notes: null, verify_code: demoVerifyCode(rand) }))
+  students.push(...cls)
+  const plan = PLANS.DEN.filter(([stage]) => stage === 1)
+  // للعرض فقط: مادة تقويمية (وزارية) في كل فصل
+  const ministerial = new Set([1, plan.findIndex(([, term]) => term === 2) + 1])
+  const subs = plan.map<Subject>(([, term, name, , , , , pr, units], i) => {
+    const min = ministerial.has(i)
+    const coursework_max = min || pr > 0 ? 40 : 30
+    const practical_max = !min && pr > 0 ? 25 : 0
+    return {
+      ...key, id: `sb-den-${i + 1}`, term, name, code: null, units, teacher_ids: ['u-den-h'], sort: i + 1, ministerial: min, final_min: min ? 30 : null,
+      coursework_max, cw_practical_max: practical_max ? 15 : 0, practical_max, final_max: finalMaxOf(coursework_max, practical_max),
+      status: 'approved', status_note: null, submitted_at: at, submitted_by: 'u-den-h', reviewed_at: at, reviewed_by: 'u-cmt',
+      r2_status: 'draft', r2_note: null, r2_submitted_at: null, r2_reviewed_at: null, r2_reviewed_by: null,
+      cw_status: 'approved', cw_note: null, cw_submitted_at: at, cw_submitted_by: 'u-den-h', cw_reviewed_at: at, cw_reviewed_by: 'u-cmt',
+    }
+  })
+  subjects.push(...subs)
+  // ترتيب الطالب ← ترتيب المادة ← مجموعها (الباقي ناجح). الثالث هو مثال القواعد: 47 و48 و48 ← 7 من 10
+  const half = Math.ceil(subs.length / 2)
+  const critical: Record<number, Record<number, number>> = {
+    2: { 2: 47, 4: 48, [half]: 48 },
+    5: { 3: 45 },
+    6: { 0: 49, 5: 46, 8: 47, 10: 38 },
+    8: { 6: 41 },
+    11: { 1: 49, 4: 48 },
+    13: Object.fromEntries(subs.map((_, i) => [i, i < half + 2 ? (i < 2 ? 48 : 31 + (i % 5)) : 63])),
+    16: { 7: 49, 9: 49, 11: 48 },
+    18: { 3: 36, 9: 48 },
+  }
+  const absent = 15
+  cls.forEach((st, i) => {
+    const ability = 60 + rand() * 32
+    subs.forEach((s, j) => {
+      const usual = Math.max(52, Math.min(97, Math.round(ability + (rand() - 0.5) * 12)))
+      const want = critical[i]?.[j] ?? usual
+      const special: SpecialCode | null = i === absent && j === 4 ? 'absent' : null
+      const cwMax = s.coursework_max
+      // الوزارية الحرجة: امتحانها دون 30 فلا يشملها القرار
+      const cw = s.ministerial && want < 50 ? (i === 11 ? 20 : 18) : Math.min(cwMax, Math.round(want * (cwMax / 100)))
+      const exam = want - cw
+      const practical = s.practical_max ? Math.min(s.practical_max, Math.round(exam * (s.practical_max / (100 - cwMax)))) : null
+      const cwPractical = s.cw_practical_max ? Math.round(cw * (s.cw_practical_max / cwMax)) : null
+      grades.push({
+        subject_id: s.id, student_id: st.id, cw_theory: cw - (cwPractical ?? 0), cw_practical: cwPractical, final_practical: special ? null : practical, final_theory: special ? null : exam - (practical ?? 0),
+        special, note: null, r2_final_practical: null, r2_final_theory: null, r2_special: null, updated_at: at, updated_by: 'u-den-h', cw_updated_at: at,
+      })
+    })
+  })
 }
 
 export const DEMO_ACCOUNTS: { username: string; role: Role; hint: string }[] = [

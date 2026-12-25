@@ -2,7 +2,7 @@ import { AlertOctagon, AlertTriangle, ArrowLeft, CheckCircle2, Info, RefreshCw, 
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { LEVEL_ORDER, runHealthCheck, type HealthLevel } from '../app/health'
-import { useGrades, useSubjects, useYearStudents } from '../app/queries'
+import { useDecisions, useGrades, useSubjects, useYearStudents } from '../app/queries'
 import { useSession } from '../app/session'
 import { errorText } from '../components/feedback'
 import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, buttonClass, StatusMark } from '../components/ui'
@@ -30,12 +30,13 @@ export function HealthPage() {
   const subjects = useMemo(() => (subjectsQ.data ?? []).filter((x) => !dept || x.department_id === dept), [subjectsQ.data, dept])
   const gradesQ = useGrades(subjects.map((x) => x.id))
   const students = useMemo(() => (studentsQ.data ?? []).filter((x) => !dept || x.department_id === dept), [studentsQ.data, dept])
-  const loading = subjectsQ.isLoading || studentsQ.isLoading || (subjects.length > 0 && gradesQ.isLoading)
+  const decisionsQ = useDecisions(s.yearId)
+  const loading = subjectsQ.isLoading || studentsQ.isLoading || decisionsQ.isLoading || (subjects.length > 0 && gradesQ.isLoading)
   const error = subjectsQ.error ?? studentsQ.error ?? gradesQ.error
 
   const report = useMemo(
-    () => (loading ? null : runHealthCheck({ subjects, students, grades: gradesQ.data ?? [], settings: s.settings })),
-    [loading, subjects, students, gradesQ.data, s.settings],
+    () => (loading ? null : runHealthCheck({ subjects, students, grades: gradesQ.data ?? [], settings: s.settings, decisions: decisionsQ.data })),
+    [loading, subjects, students, gradesQ.data, decisionsQ.data, s.settings],
   )
 
   if (!canViewAll(s.profile) && !isHead) return <NotFoundPage />

@@ -371,7 +371,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 14 $$;
+language sql immutable set search_path = '' as $$ select 15 $$;
 
 -- الإصدار 14: المادة 8 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026 (من 2026-2027). من غاب بلا عذر عن الدور الأول، ومن لم يجتز
 -- أكثر من نصف المواد، لا يدخل الدور الثاني؛ إلا إذا صدر استثناء وزاري لتلك السنة. ولا يجوز تأجيل الدور الثاني (المادة 9).
@@ -401,6 +401,47 @@ create table if not exists public.carried_grades (
   primary key (subject_id, student_id, exam_year_id)
 );
 create index if not exists carried_grades_student_idx on public.carried_grades (student_id);
+
+-- الإصدار 15: درجات القرار (CLAUDE.md القسم 3-ج). لكل كتاب رسمي سجل بعدده وتاريخه وشروطه (mark_decisions)،
+-- ولكل طالب ما أُضيف إلى كل مادة ودرجتها قبله (decision_grants): مقترح لا أثر له حتى يُعتمد، فيُكتب في grades.decision أو r2_decision.
+create table if not exists public.mark_decisions (
+  id               uuid primary key default gen_random_uuid(),
+  year_id          uuid not null references public.academic_years (id) on delete cascade,
+  marks            smallint not null check (marks between 1 and 50),
+  basis            text not null default 'student' check (basis in ('student','subject')), -- الحد للطالب في مواده كلها، أو لكل مادة
+  round            smallint not null check (round in (1,2)),
+  scope            text not null default 'all' check (scope in ('all','ministerial','regular')),
+  stages           smallint[] check (stages is null or cardinality(stages) > 0), -- null = كل المراحل
+  only_change      boolean not null default false,
+  adds_to          uuid unique references public.mark_decisions (id), -- يُجمع مع المتبقي من قرار سابق
+  authority        text check (char_length(authority) <= 200),
+  letter_no        text check (char_length(letter_no) <= 100),
+  letter_date      date,
+  council_ref      text check (char_length(council_ref) <= 200),
+  notes            text check (char_length(notes) <= 2000),
+  created_at       timestamptz not null default now(),
+  created_by_name  text,
+  updated_at       timestamptz not null default now(),
+  updated_by_name  text
+);
+create index if not exists mark_decisions_year_idx on public.mark_decisions (year_id);
+create table if not exists public.decision_grants (
+  decision_id       uuid not null references public.mark_decisions (id) on delete cascade,
+  subject_id        uuid not null references public.subjects (id) on delete cascade,
+  student_id        uuid not null references public.students (id) on delete cascade,
+  round             smallint not null check (round in (1,2)),
+  marks             smallint not null check (marks > 0),
+  before            smallint not null,
+  after             smallint not null,
+  created_at        timestamptz not null default now(),
+  created_by_name   text,
+  approved_at       timestamptz, -- null = بانتظار المصادقة
+  approved_by_name  text,
+  primary key (subject_id, student_id, round), -- قرار واحد للمادة في كل دور
+  check (after = before + marks)
+);
+create index if not exists decision_grants_decision_idx on public.decision_grants (decision_id);
+create index if not exists decision_grants_student_idx on public.decision_grants (student_id);
 
 create table if not exists public.audit_log (
   id             bigint generated always as identity primary key,
@@ -808,6 +849,7 @@ declare
   v_total numeric;
   v_has_reason boolean := coalesce(trim(current_setting('app.change_reason', true)), '') <> '';
   v_legacy boolean := public.legacy_mode();
+  v_decision boolean := coalesce(current_setting('app.decision_rpc', true), '') = 'on'; -- من دوال درجات القرار (القسم 6.6)
 begin
   -- الحذف المتسلسل (عند حذف مادة أو طالب أو سنة) تم التحقق من صلاحيته على الجدول الأصل
   if tg_op = 'DELETE' and pg_trigger_depth() > 1 then return old; end if;
@@ -829,12 +871,25 @@ begin
     return new;
   end if;
 
-  -- درجات القرار والدرجة المثبتة وبيانات النظام السابق: للإدارة العليا فقط
+  -- الدرجة المثبتة وبيانات النظام السابق: للإدارة العليا فقط
   if tg_op <> 'DELETE' and not public.is_super() and (
-       (tg_op = 'INSERT' and (new.decision is not null or new.r2_decision is not null or new.final_override is not null or new.legacy is not null))
-    or (tg_op = 'UPDATE' and (new.decision, new.r2_decision, new.final_override, new.legacy)
-                             is distinct from (old.decision, old.r2_decision, old.final_override, old.legacy))) then
-    raise exception 'درجات القرار والدرجة المثبتة تُعدَّل من قبل الإدارة فقط' using errcode = '42501';
+       (tg_op = 'INSERT' and (new.final_override is not null or new.legacy is not null))
+    or (tg_op = 'UPDATE' and (new.final_override, new.legacy) is distinct from (old.final_override, old.legacy))) then
+    raise exception 'الدرجة المثبتة تُعدَّل من قبل الإدارة فقط' using errcode = '42501';
+  end if;
+  -- درجات القرار تُعتمد وتُلغى بدوالها وحدها (لكل منها كتاب وسجل)، ولا تتغير درجة مادة لها قرار معتمد قبل إلغائه
+  if not v_decision then
+    if (tg_op = 'INSERT' and (new.decision is not null or new.r2_decision is not null))
+       or (tg_op = 'UPDATE' and (new.decision, new.r2_decision) is distinct from (old.decision, old.r2_decision)) then
+      raise exception 'درجات القرار تُعتمد وتُلغى من صفحة «درجات القرار» فقط' using errcode = '42501';
+    end if;
+    if tg_op <> 'INSERT' and (tg_op = 'DELETE'
+         or (old.cw_theory, old.cw_practical, old.final_practical, old.final_theory, old.special, old.r2_final_practical, old.r2_final_theory, old.r2_special, old.final_override)
+            is distinct from (new.cw_theory, new.cw_practical, new.final_practical, new.final_theory, new.special, new.r2_final_practical, new.r2_final_theory, new.r2_special, new.final_override))
+       and exists (select 1 from public.decision_grants dg where dg.subject_id = old.subject_id and dg.student_id = old.student_id and dg.approved_at is not null) then
+      raise exception 'لـ % درجة قرار معتمدة في هذه المادة. ألغِها من صفحة «درجات القرار» قبل تعديل درجته',
+        (select full_name from public.students where id = old.student_id) using errcode = '42501';
+    end if;
   end if;
 
   -- في عملية الحفظ (insert ... on conflict) إذا كان السجل موجوداً فالتحقق يتم في قادح التعديل
@@ -970,7 +1025,7 @@ begin
       if new.r2_special = 'postponed' then
         raise exception 'لا يجوز تأجيل امتحان الدور الثاني (المادة 9 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026)' using errcode = '22023';
       end if;
-      v_reason := case when v_r2 then public.round1_barred(new.student_id) end;
+      v_reason := case when v_r2 and not v_decision then public.round1_barred(new.student_id) end;
       if v_reason = 'absence' then
         raise exception 'الغائب بلا عذر عن الدور الأول راسب ولا يحق له الدور الثاني (المادة 8 من تعليمات 11 لسنة 2026). إن كان غيابه بعذر مشروع فسجّله «مؤجلاً» في الدور الأول' using errcode = '22023';
       elsif v_reason = 'half' then
@@ -2932,6 +2987,309 @@ begin
     jsonb_build_object('student_id', p_student_id, 'old', to_jsonb(c) - 'subject_id' - 'student_id' - 'exam_year_id'));
 end $$;
 
+-- 6.6 درجات القرار ----------------------------------------------------------------------------
+
+-- المتاح للطالب من حد القرار: الحد مع ما يُجمع معه من قرارات سابقة، ناقصاً ما سُجل للطالب منها (مقترحاً أو معتمداً).
+-- ولا يتجاوز حد قرار لاحق يُجمع مع هذا القرار. مطابق للدالة leftFor في src/lib/decisions.ts
+create or replace function public.decision_left(d public.mark_decisions, p_student_id uuid) returns numeric
+language sql stable security definer set search_path = '' as $$
+  with recursive heads as (
+    select d.id
+    union all
+    select m.id from public.mark_decisions m join heads h on m.adds_to = h.id
+  ), chain as (
+    select h.id as head, h.id from heads h
+    union all
+    select c.head, m.adds_to from chain c join public.mark_decisions m on m.id = c.id where m.adds_to is not null
+  ), sums as (
+    select c.head, sum(m.marks) as cap,
+           coalesce(sum((select sum(g.marks) from public.decision_grants g where g.decision_id = c.id and g.student_id = p_student_id)), 0) as used
+    from chain c join public.mark_decisions m on m.id = c.id group by c.head
+  )
+  select case when d.basis = 'subject' then (select x.cap from sums x where x.head = d.id) else (select min(x.cap - x.used) from sums x) end
+$$;
+
+-- سبب رفض درجات قرار لطالب في مادة (null = مقبولة). مطابق للدالة grantError في src/lib/decisions.ts.
+-- p_own: درجات هذه المادة إن كانت محسوبة أصلاً ضمن المستخدم (عند الاعتماد)
+create or replace function public.decision_grant_error(
+  d public.mark_decisions, s public.subjects, st public.students, g public.grades, p_marks numeric, p_before numeric, p_own numeric default 0
+) returns text
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_pass numeric := (select pass_mark from public.settings where id = 1);
+  v_who text := coalesce(st.full_name, '') || ' — ' || coalesce(s.name, '') || ': ';
+  v_ministerial boolean := s.ministerial or s.final_min is not null;
+  v_special text := case d.round when 1 then g.special else g.r2_special end;
+  v_exam numeric;
+  v_before numeric;
+  v_left numeric;
+begin
+  if st.id is null or s.id is null or s.year_id <> d.year_id
+     or (st.year_id, st.department_id, st.stage, st.shift) is distinct from (s.year_id, s.department_id, s.stage, s.shift) then
+    return v_who || 'الطالب لا ينتمي إلى صف هذه المادة';
+  end if;
+  if st.status <> 'active' then return st.full_name || ': طالب غير مستمر'; end if;
+  if d.stages is not null and not (s.stage = any (d.stages)) then return v_who || 'المرحلة غير مشمولة بالقرار'; end if;
+  if (d.scope = 'ministerial' and not v_ministerial) or (d.scope = 'regular' and v_ministerial) then return v_who || 'خارج المواد المشمولة'; end if;
+  if s.status <> 'approved' then return v_who || 'القائمة غير معتمدة'; end if;
+  if g.final_override is not null then return v_who || 'درجة مثبتة'; end if;
+  if d.round = 1 then
+    if v_special is null then v_before := public.grade_total(s, g); end if;
+    v_exam := coalesce(g.final_practical, 0) + coalesce(g.final_theory, 0);
+  else
+    if g.special is null and public.grade_total(s, g) is null then return v_who || 'درجة غير مُدخلة'; end if;
+    if g.special is null and public.grade_passed(s, g) then return v_who || 'مجتازة'; end if;
+    if s.r2_status <> 'approved' then return v_who || 'لم تُعتمد درجة الدور الثاني'; end if;
+    if v_special is null then v_before := public.grade_r2_total(s, g); end if;
+    v_exam := coalesce(g.r2_final_practical, 0) + coalesce(g.r2_final_theory, 0);
+  end if;
+  if v_special is not null then
+    return v_who || case v_special when 'absent' then 'غائب' when 'banned' then 'محروم' else 'مؤجل' end;
+  end if;
+  if v_before is null then return v_who || case d.round when 1 then 'درجة غير مُدخلة' else 'لم تُعتمد درجة الدور الثاني' end; end if;
+  if coalesce(case d.round when 1 then g.decision else g.r2_decision end, 0) <> 0 then return v_who || 'لها درجة قرار'; end if;
+  if (case d.round when 1 then public.grade_passed(s, g) else public.grade_r2_passed(s, g) end) then return v_who || 'مجتازة'; end if;
+  -- الامتحان التقويمي أولاً: القرار يُضاف إلى المجموع ولا يرفع درجة الامتحان
+  if s.final_min is not null and v_exam < s.final_min then
+    return v_who || format('الامتحان التقويمي %s أقل من %s', trim_scale(v_exam), trim_scale(s.final_min));
+  end if;
+  if d.round = 1 and (g.r2_final_practical, g.r2_final_theory, g.r2_special) is distinct from (null::numeric, null::numeric, null::text) then
+    return v_who || 'أدى فيها الدور الثاني';
+  end if;
+  if v_before is distinct from p_before then
+    return v_who || format('تغيّرت الدرجة من %s إلى %s بعد إعداد القائمة', trim_scale(p_before), trim_scale(v_before));
+  end if;
+  if v_pass - v_before is distinct from p_marks then
+    return v_who || format('تُكمَّل الدرجة إلى %s بالضبط (%s)', trim_scale(v_pass), trim_scale(v_pass - v_before));
+  end if;
+  v_left := public.decision_left(d, st.id) + case when d.basis = 'student' then p_own else 0 end;
+  if p_marks > v_left then return v_who || format('تحتاج %s والمتاح %s', trim_scale(p_marks), trim_scale(greatest(v_left, 0))); end if;
+  return null;
+end $$;
+
+-- عنوان القرار كما يُذكر في سجل العمليات وسبب التعديل
+create or replace function public.decision_title(d public.mark_decisions) returns text
+language sql stable set search_path = '' as $$
+  select 'قرار ' || d.marks || case when d.marks between 3 and 10 then ' درجات' else ' درجة' end
+         || case d.round when 1 then ' (الدور الأول)' else ' (الدور الثاني)' end
+         || coalesce(' — الكتاب ' || d.letter_no, '') || coalesce(' في ' || to_char(d.letter_date, 'YYYY/MM/DD'), '')
+$$;
+
+-- سطر واحد في سجل العمليات لكل قسم شملته العملية
+create or replace function public.decision_audit(p_action text, d public.mark_decisions, p_items jsonb, p_reason text default null) returns void
+language plpgsql security definer set search_path = '' as $$
+declare r record;
+begin
+  for r in
+    select s.department_id, count(distinct x.student_id) as students, count(*) as subjects, sum(x.marks) as marks,
+           jsonb_agg(jsonb_build_object('student', st.full_name, 'subject', s.name, 'before', x.before, 'marks', x.marks, 'after', x.before + x.marks) order by st.full_name, s.name) as items
+    from jsonb_to_recordset(p_items) as x(subject_id uuid, student_id uuid, marks numeric, before numeric)
+    join public.subjects s on s.id = x.subject_id join public.students st on st.id = x.student_id
+    group by s.department_id
+  loop
+    perform public.write_audit(p_action, 'decision', d.id::text, r.department_id, public.decision_title(d),
+      jsonb_strip_nulls(jsonb_build_object('students', r.students, 'subjects', r.subjects, 'marks', r.marks, 'reason', p_reason, 'items', r.items)));
+  end loop;
+end $$;
+
+-- إنشاء قرار أو تعديله. شروطه تُقفل متى سُجلت به درجات، أما الكتاب والملاحظات فتُعدَّل في أي وقت
+create or replace function public.save_decision(p_id uuid, p_year_id uuid, p_values jsonb) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare
+  old public.mark_decisions;
+  d public.mark_decisions;
+  prev public.mark_decisions;
+  v_me text := (select full_name from public.profiles where id = auth.uid());
+  v_fields constant text[] := array['marks','basis','round','scope','stages','only_change','adds_to','authority','letter_no','letter_date','council_ref','notes'];
+  v_rules constant text[] := array['marks','basis','round','scope','stages','only_change','adds_to'];
+begin
+  if not public.can_view_all() then raise exception 'إعداد درجات القرار من صلاحية اللجنة الامتحانية والإدارة' using errcode = '42501'; end if;
+  if p_id is not null then
+    select * into old from public.mark_decisions where id = p_id for update;
+    if not found then raise exception 'القرار غير موجود' using errcode = '22023'; end if;
+  end if;
+  d := jsonb_populate_record(old, coalesce((select jsonb_object_agg(e.key, e.value) from jsonb_each(coalesce(p_values, '{}')) e where e.key = any (v_fields)), '{}'));
+  d.id := coalesce(old.id, gen_random_uuid());
+  d.year_id := coalesce(old.year_id, p_year_id);
+  d.basis := coalesce(d.basis, 'student');
+  d.scope := coalesce(d.scope, 'all');
+  d.only_change := coalesce(d.only_change, false);
+  d.stages := case when cardinality(d.stages) > 0 then (select array_agg(distinct x order by x) from unnest(d.stages) x) end;
+  d.authority := nullif(trim(coalesce(d.authority, '')), '');
+  d.letter_no := nullif(trim(coalesce(d.letter_no, '')), '');
+  d.council_ref := nullif(trim(coalesce(d.council_ref, '')), '');
+  d.notes := nullif(trim(coalesce(d.notes, '')), '');
+  if not exists (select 1 from public.academic_years y where y.id = d.year_id) then raise exception 'السنة الدراسية غير موجودة' using errcode = '22023'; end if;
+  if d.marks is null or d.marks not between 1 and 50 then raise exception 'درجات القرار عدد صحيح بين 1 و50' using errcode = '22023'; end if;
+  if d.round is null or d.round not in (1, 2) then raise exception 'حدد الدور الذي يشمله القرار' using errcode = '22023'; end if;
+  if d.adds_to is not null then
+    select * into prev from public.mark_decisions where id = d.adds_to;
+    if prev.id is null or (prev.year_id, prev.round, prev.basis) is distinct from (d.year_id, d.round, d.basis) then
+      raise exception 'يُجمع القرار مع قرار سابق في السنة والدور نفسيهما وبطريقة الاحتساب نفسها' using errcode = '22023';
+    end if;
+    if exists (select 1 from public.mark_decisions x where x.adds_to = d.adds_to and x.id <> d.id) then
+      raise exception 'القرار السابق مجموع مع قرار آخر' using errcode = '22023';
+    end if;
+    -- لا يعود القرار إلى نفسه
+    if exists (with recursive c as (select prev.id as id, prev.adds_to as up union select m.id, m.adds_to from public.mark_decisions m join c on m.id = c.up) select 1 from c where c.id = d.id) then
+      raise exception 'لا يُجمع القرار مع نفسه' using errcode = '22023';
+    end if;
+  end if;
+  if old.id is not null then
+    if (select jsonb_object_agg(e.key, e.value) from jsonb_each(to_jsonb(old)) e where e.key = any (v_rules))
+       is distinct from (select jsonb_object_agg(e.key, e.value) from jsonb_each(to_jsonb(d)) e where e.key = any (v_rules))
+       and exists (select 1 from public.decision_grants g join public.mark_decisions m on m.id = g.decision_id where m.id = d.id or m.adds_to = d.id) then
+      raise exception 'سُجلت درجات بهذا القرار فلا تتغير شروطه. أزلها أولاً (الكتاب والملاحظات تُعدَّل في أي وقت)' using errcode = '22023';
+    end if;
+    if (d.letter_no is null or d.letter_date is null) and exists (select 1 from public.decision_grants g where g.decision_id = d.id and g.approved_at is not null) then
+      raise exception 'للقرار درجات معتمدة، فلا يُحذف عدد الكتاب أو تاريخه' using errcode = '22023';
+    end if;
+  end if;
+  d.created_at := coalesce(old.created_at, now());
+  d.created_by_name := case when old.id is null then v_me else old.created_by_name end;
+  d.updated_at := now();
+  d.updated_by_name := v_me;
+  insert into public.mark_decisions values (d.*)
+  on conflict (id) do update set
+    marks = excluded.marks, basis = excluded.basis, round = excluded.round, scope = excluded.scope, stages = excluded.stages, only_change = excluded.only_change,
+    adds_to = excluded.adds_to, authority = excluded.authority, letter_no = excluded.letter_no, letter_date = excluded.letter_date,
+    council_ref = excluded.council_ref, notes = excluded.notes, updated_at = excluded.updated_at, updated_by_name = excluded.updated_by_name;
+  perform public.write_audit('decision.save', 'decision', d.id::text, null, public.decision_title(d),
+    jsonb_build_object('old', case when old.id is not null then (select jsonb_object_agg(e.key, e.value) from jsonb_each(to_jsonb(old)) e where e.key = any (v_fields)) end,
+                       'new', (select jsonb_object_agg(e.key, e.value) from jsonb_each(to_jsonb(d)) e where e.key = any (v_fields))));
+  return d.id;
+end $$;
+
+create or replace function public.delete_decision(p_id uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare d public.mark_decisions;
+begin
+  if not public.can_view_all() then raise exception 'إعداد درجات القرار من صلاحية اللجنة الامتحانية والإدارة' using errcode = '42501'; end if;
+  select * into d from public.mark_decisions where id = p_id for update;
+  if not found then return; end if;
+  if exists (select 1 from public.decision_grants g where g.decision_id = d.id and g.approved_at is not null) then
+    raise exception 'لا يُحذف قرار له درجات معتمدة. ألغِها أولاً' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.mark_decisions x where x.adds_to = d.id) then
+    raise exception 'قرار آخر يُجمع مع هذا القرار. عدّله أولاً' using errcode = '22023';
+  end if;
+  delete from public.mark_decisions where id = d.id;
+  perform public.write_audit('decision.delete', 'decision', d.id::text, null, public.decision_title(d), jsonb_build_object('old', to_jsonb(d)));
+end $$;
+
+-- إعداد القائمة: [{"subject_id": …, "student_id": …, "marks": 2, "before": 48}]. مقترحة لا أثر لها في الدرجات. كلها أو لا شيء
+create or replace function public.propose_decision_grants(p_decision_id uuid, p_items jsonb) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  d public.mark_decisions; s public.subjects; st public.students; g public.grades; r record;
+  v_me text := (select full_name from public.profiles where id = auth.uid());
+  v_err text;
+  v_n int := 0;
+begin
+  if not public.can_view_all() then raise exception 'إعداد درجات القرار من صلاحية اللجنة الامتحانية والإدارة' using errcode = '42501'; end if;
+  -- قفل القرارات يمنع قائمتين في اللحظة نفسها من تجاوز الحد معاً
+  perform 1 from public.mark_decisions m where m.year_id = (select x.year_id from public.mark_decisions x where x.id = p_decision_id) order by m.id for update;
+  select * into d from public.mark_decisions where id = p_decision_id;
+  if not found then raise exception 'القرار غير موجود' using errcode = '22023'; end if;
+  -- مادة مقترحة من قبل بهذا القرار: يحل الجديد محلها
+  delete from public.decision_grants x using jsonb_to_recordset(p_items) as i(subject_id uuid, student_id uuid)
+   where x.decision_id = d.id and x.round = d.round and x.approved_at is null and x.subject_id = i.subject_id and x.student_id = i.student_id;
+  for r in select distinct * from jsonb_to_recordset(p_items) as x(subject_id uuid, student_id uuid, marks numeric, before numeric) order by 2, 1 loop
+    select * into s from public.subjects where id = r.subject_id;
+    select * into st from public.students where id = r.student_id;
+    select * into g from public.grades where subject_id = r.subject_id and student_id = r.student_id;
+    if exists (select 1 from public.decision_grants x where x.subject_id = r.subject_id and x.student_id = r.student_id and x.round = d.round) then
+      raise exception '% — %: لها درجة قرار مسجلة', st.full_name, s.name using errcode = '22023';
+    end if;
+    v_err := public.decision_grant_error(d, s, st, g, r.marks, r.before);
+    if v_err is not null then raise exception '%', v_err using errcode = '22023'; end if;
+    insert into public.decision_grants (decision_id, subject_id, student_id, round, marks, before, after, created_by_name)
+    values (d.id, s.id, st.id, d.round, r.marks, r.before, r.before + r.marks, v_me);
+    v_n := v_n + 1;
+  end loop;
+  perform public.decision_audit('decision.propose', d, p_items);
+  return v_n;
+end $$;
+
+-- إزالة مواد من القائمة قبل اعتمادها
+create or replace function public.remove_decision_grants(p_decision_id uuid, p_items jsonb) returns int
+language plpgsql security definer set search_path = '' as $$
+declare d public.mark_decisions; v_gone jsonb;
+begin
+  if not public.can_view_all() then raise exception 'إعداد درجات القرار من صلاحية اللجنة الامتحانية والإدارة' using errcode = '42501'; end if;
+  select * into d from public.mark_decisions where id = p_decision_id for update;
+  if not found then raise exception 'القرار غير موجود' using errcode = '22023'; end if;
+  with gone as (
+    delete from public.decision_grants x using jsonb_to_recordset(p_items) as i(subject_id uuid, student_id uuid)
+    where x.decision_id = d.id and x.approved_at is null and x.subject_id = i.subject_id and x.student_id = i.student_id
+    returning x.subject_id, x.student_id, x.marks, x.before)
+  select jsonb_agg(to_jsonb(gone)) into v_gone from gone;
+  if v_gone is null then return 0; end if;
+  perform public.decision_audit('decision.remove', d, v_gone);
+  return jsonb_array_length(v_gone);
+end $$;
+
+-- الاعتماد بعد المصادقة: يُعاد فحص كل مادة، ثم تُضاف درجات القرار إلى درجتها فتصبح 50. كلها أو لا شيء
+create or replace function public.approve_decision_grants(p_decision_id uuid, p_items jsonb) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  d public.mark_decisions; s public.subjects; st public.students; g public.grades; x public.decision_grants; r record;
+  v_me text := (select full_name from public.profiles where id = auth.uid());
+  v_err text;
+  v_done jsonb := '[]';
+begin
+  if not public.is_super() then raise exception 'اعتماد درجات القرار من صلاحية مدير النظام والعميد ومعاونه' using errcode = '42501'; end if;
+  perform 1 from public.mark_decisions m where m.year_id = (select y.year_id from public.mark_decisions y where y.id = p_decision_id) order by m.id for update;
+  select * into d from public.mark_decisions where id = p_decision_id;
+  if not found then raise exception 'القرار غير موجود' using errcode = '22023'; end if;
+  if d.letter_no is null or d.letter_date is null then raise exception 'أدخل عدد الكتاب وتاريخه قبل الاعتماد' using errcode = '22023'; end if;
+  perform set_config('app.decision_rpc', 'on', true), set_config('app.change_reason', public.decision_title(d), true);
+  for r in select distinct * from jsonb_to_recordset(p_items) as i(subject_id uuid, student_id uuid) order by 2, 1 loop
+    select * into s from public.subjects where id = r.subject_id;
+    select * into st from public.students where id = r.student_id;
+    select * into x from public.decision_grants where decision_id = d.id and subject_id = r.subject_id and student_id = r.student_id and approved_at is null for update;
+    if not found then raise exception '% — %: ليست في قائمة المصادقة', st.full_name, s.name using errcode = '22023'; end if;
+    select * into g from public.grades where subject_id = r.subject_id and student_id = r.student_id for update;
+    v_err := public.decision_grant_error(d, s, st, g, x.marks, x.before, x.marks);
+    if v_err is not null then raise exception '%', v_err using errcode = '22023'; end if;
+    update public.grades set decision = case when d.round = 1 then x.marks else decision end, r2_decision = case when d.round = 2 then x.marks else r2_decision end
+     where subject_id = s.id and student_id = st.id returning * into g;
+    if not coalesce(case d.round when 1 then public.grade_passed(s, g) and public.grade_total(s, g) = x.after else public.grade_r2_passed(s, g) and public.grade_r2_total(s, g) = x.after end, false) then
+      raise exception '% — %: لم تبلغ الدرجة % بعد القرار', st.full_name, s.name, x.after using errcode = '22023';
+    end if;
+    update public.decision_grants set approved_at = now(), approved_by_name = v_me where subject_id = s.id and student_id = st.id and round = d.round;
+    v_done := v_done || jsonb_build_object('subject_id', s.id, 'student_id', st.id, 'marks', x.marks, 'before', x.before);
+  end loop;
+  perform set_config('app.decision_rpc', '', true), set_config('app.change_reason', '', true);
+  perform public.decision_audit('decision.approve', d, v_done);
+  return jsonb_array_length(v_done);
+end $$;
+
+-- إلغاء درجات معتمدة مع ذكر السبب: تعود الدرجة كما كانت قبل القرار، ويعود الطالب إلى المرشحين
+create or replace function public.revoke_decision_grants(p_decision_id uuid, p_items jsonb, p_reason text) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  d public.mark_decisions; x public.decision_grants; r record;
+  v_reason text := nullif(trim(coalesce(p_reason, '')), '');
+  v_done jsonb := '[]';
+begin
+  if not public.is_super() then raise exception 'إلغاء درجات القرار من صلاحية مدير النظام والعميد ومعاونه' using errcode = '42501'; end if;
+  if v_reason is null then raise exception 'اكتب سبب الإلغاء' using errcode = '22023'; end if;
+  select * into d from public.mark_decisions where id = p_decision_id for update;
+  if not found then raise exception 'القرار غير موجود' using errcode = '22023'; end if;
+  perform set_config('app.decision_rpc', 'on', true), set_config('app.change_reason', 'إلغاء ' || public.decision_title(d) || ': ' || v_reason, true);
+  for r in select distinct * from jsonb_to_recordset(p_items) as i(subject_id uuid, student_id uuid) order by 2, 1 loop
+    delete from public.decision_grants y where y.decision_id = d.id and y.subject_id = r.subject_id and y.student_id = r.student_id and y.approved_at is not null returning * into x;
+    if not found then continue; end if;
+    update public.grades set decision = case when x.round = 1 then null else decision end, r2_decision = case when x.round = 2 then null else r2_decision end
+     where subject_id = x.subject_id and student_id = x.student_id;
+    v_done := v_done || jsonb_build_object('subject_id', x.subject_id, 'student_id', x.student_id, 'marks', x.marks, 'before', x.before);
+  end loop;
+  perform set_config('app.decision_rpc', '', true), set_config('app.change_reason', '', true);
+  if jsonb_array_length(v_done) > 0 then perform public.decision_audit('decision.revoke', d, v_done, v_reason); end if;
+  return jsonb_array_length(v_done);
+end $$;
+
 -- التحقق العام من نتيجة طالب برمز QR المطبوع على النتيجة (متاح دون تسجيل دخول).
 -- يُعيد نتائج المواد المعتمدة فقط، ولا يكشف أي درجة لم تعتمدها اللجنة الامتحانية.
 create or replace function public.verify_result(p_code text) returns jsonb
@@ -3204,6 +3562,8 @@ alter table public.portal_publications enable row level security;
 alter table public.portal_snapshots    enable row level security;
 alter table public.grade_appeals       enable row level security;
 alter table public.carried_grades      enable row level security;
+alter table public.mark_decisions      enable row level security;
+alter table public.decision_grants     enable row level security;
 drop policy if exists appeals_read on public.grade_appeals;
 create policy appeals_read on public.grade_appeals for select to authenticated using (
   (select public.can_view_all())
@@ -3308,6 +3668,15 @@ create policy carried_read on public.carried_grades for select to authenticated 
     select 1 from public.subjects s where s.id = subject_id and s.department_id = (select public.my_department())))
 );
 
+-- درجات القرار: الإدارة واللجنة، ومقرر القسم لقسمه (الكتابة عبر الدوال فقط)
+drop policy if exists decisions_read on public.mark_decisions;
+create policy decisions_read on public.mark_decisions for select to authenticated using ((select public.can_view_all()) or (select public.my_role()) = 'head');
+drop policy if exists decision_grants_read on public.decision_grants;
+create policy decision_grants_read on public.decision_grants for select to authenticated using (
+  (select public.can_view_all()) or ((select public.my_role()) = 'head' and exists (
+    select 1 from public.subjects s where s.id = subject_id and s.department_id = (select public.my_department())))
+);
+
 drop policy if exists audit_read on public.audit_log;
 create policy audit_read on public.audit_log for select to authenticated using (
   (select public.can_view_all()) or ((select public.my_role()) = 'head' and department_id = (select public.my_department()))
@@ -3331,12 +3700,17 @@ grant select on public.grade_appeals to authenticated;
 revoke insert, update, delete on public.grade_appeals from anon, authenticated;
 grant select on public.carried_grades to authenticated;
 revoke insert, update, delete, truncate on public.carried_grades from anon, authenticated;
+grant select on public.mark_decisions, public.decision_grants to authenticated;
+revoke insert, update, delete, truncate on public.mark_decisions, public.decision_grants from anon, authenticated;
 
 revoke execute on all functions in schema public from public, anon;
 revoke execute on function public._create_user(text, text, text, text, uuid, text) from authenticated;
 revoke execute on function public.create_first_admin(text, text, text) from authenticated;
 revoke execute on function public.write_audit(text, text, text, uuid, text, jsonb) from authenticated;
 revoke execute on function public.end_sessions(uuid, uuid) from authenticated;
+revoke execute on function public.decision_left(public.mark_decisions, uuid), public.decision_title(public.mark_decisions),
+  public.decision_grant_error(public.mark_decisions, public.subjects, public.students, public.grades, numeric, numeric, numeric),
+  public.decision_audit(text, public.mark_decisions, jsonb, text) from authenticated;
 grant execute on function
   public.my_role(), public.my_department(), public.is_super(), public.can_view_all(),
   public.can_manage_department(uuid), public.is_class_teacher(uuid, uuid, smallint, text),
@@ -3356,6 +3730,8 @@ grant execute on function
   public.grade_final_passed(public.subjects, public.grades), public.carried_as_grade(public.carried_grades), public.carried_subject(public.subjects),
   public.carried_block_reason(uuid, boolean), public.save_carried_grade(uuid, uuid, uuid, jsonb, boolean),
   public.approve_carried_grades(jsonb), public.reopen_carried_grade(uuid, uuid, uuid, text), public.delete_carried_grade(uuid, uuid, uuid),
+  public.save_decision(uuid, uuid, jsonb), public.delete_decision(uuid), public.propose_decision_grants(uuid, jsonb),
+  public.remove_decision_grants(uuid, jsonb), public.approve_decision_grants(uuid, jsonb), public.revoke_decision_grants(uuid, jsonb, text),
   public.reorder_students(uuid[]),
   public.set_subject_status(uuid, text, text, smallint),
   public.set_entry_open(boolean, uuid),

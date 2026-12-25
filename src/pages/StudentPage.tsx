@@ -7,6 +7,7 @@ import { classKeyOf, useCurriculum, useGrades, useSubjects } from '../app/querie
 import { buildStudentReport, type ReportSection } from '../app/results'
 import { useSession } from '../app/session'
 import { ResultSheets, englishNames, scopeLabel, slipSheetWidth, type ResultScope, type SlipProps } from '../components/ResultSlip'
+import { StudentDecisions } from '../components/decisions/StudentDecisions'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, CardHeader, LoadingBlock, PageHeader, Segmented, cx, StatusMark, RESULT_MARK } from '../components/ui'
 import { WithholdDialog } from '../components/WithholdDialog'
@@ -160,6 +161,7 @@ export function StudentPage() {
             <SectionDetails key={sec.term} section={sec} />
           ))}
           {report.sections.length > 1 && <SummaryCard title="النتيجة السنوية (الفصلان معاً)" summary={report.annual} />}
+          <StudentDecisions student={student} report={report} />
           {report.sections.length === 0 && (
             <Card className="p-8 text-center text-sm text-muted">لا توجد مواد مسجلة لصف هذا الطالب بعد.</Card>
           )}

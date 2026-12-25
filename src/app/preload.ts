@@ -19,6 +19,7 @@ export const pages = {
   health: () => import('../pages/HealthPage'),
   round2: () => import('../pages/Round2Page'),
   carried: () => import('../pages/CarriedPage'),
+  decisions: () => import('../pages/DecisionsPage'),
   appeals: () => import('../pages/AppealsPage'),
   design: () => import('../pages/DesignPage'),
 }
@@ -38,6 +39,7 @@ const BY_PATH: Record<string, () => Promise<unknown>> = {
   '/health': pages.health,
   '/round2': pages.round2,
   '/carried': pages.carried,
+  '/decisions': pages.decisions,
   '/appeals': pages.appeals,
 }
 

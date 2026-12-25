@@ -16,15 +16,16 @@ import {
   Settings as SettingsIcon,
   ShieldCheck,
   Smartphone,
+  Stamp,
   UserSearch,
   Users,
   UsersRound,
   type LucideIcon,
 } from 'lucide-react'
 import { backend } from '../../data'
-import { canEditSettings, canManageUsers, canReview, canSeeAudit, canToggleEntry, canViewAll } from '../../lib/perm'
+import { canApproveDecisions, canEditSettings, canManageUsers, canReview, canSeeAudit, canToggleEntry, canViewAll } from '../../lib/perm'
 import { isActive, isForStaff, useAnnouncements, useSeenAnnouncements } from '../announcements'
-import { useSubjects } from '../queries'
+import { useDecisions, useSubjects } from '../queries'
 import { useSession } from '../session'
 
 export interface NavItem {
@@ -58,6 +59,10 @@ export function useNavItems() {
   const appealsQ = useQuery({ queryKey: ['appeals', s.yearId], queryFn: () => backend.listAppeals(s.yearId), enabled: !!s.yearId && canViewAll(profile), staleTime: 60_000 })
   const newAppeals = appealsQ.data?.filter((a) => a.status === 'pending').length ?? 0
 
+  // طلبة في قوائم قرار تنتظر اعتماد الإدارة
+  const decisionsQ = useDecisions(s.yearId, canApproveDecisions(profile))
+  const waitingDecision = new Set(decisionsQ.data?.grants.filter((g) => !g.approved_at).map((g) => g.student_id)).size
+
   // القائمة مقسمة إلى مجموعات بعناوين حتى يسهل الوصول إلى الصفحات مع كثرتها
   const staff = canViewAll(profile) || profile.role === 'head'
   const items: NavItem[] = [{ to: '/', label: 'لوحة المتابعة', icon: LayoutDashboard, end: true }]
@@ -71,6 +76,7 @@ export function useNavItems() {
   if (canReview(profile)) items.push({ section: R, to: '/review', label: 'التدقيق والاعتماد', icon: ClipboardCheck, badge: pendingReview })
   if (canSeeAudit(profile)) items.push({ section: R, to: '/results', label: 'النتائج', icon: Award })
   if (staff) items.push({ section: R, to: '/carried', label: 'الطلبة المحمّلون', icon: UsersRound })
+  if (staff) items.push({ section: R, to: '/decisions', label: 'درجات القرار', icon: Stamp, badge: waitingDecision })
   if (staff) items.push({ section: R, to: '/appeals', label: 'طلبات إعادة النظر', icon: MessageSquareWarning, badge: newAppeals })
   if (canSeeAudit(profile)) items.push({ section: R, to: '/students', label: 'البحث عن طالب', icon: UserSearch })
   const T = 'التقارير والتدقيق'

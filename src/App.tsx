@@ -38,6 +38,7 @@ const VerifyPage = lazy(() => pages.verify().then((m) => ({ default: m.VerifyPag
 const HealthPage = lazy(() => pages.health().then((m) => ({ default: m.HealthPage })))
 const Round2Page = lazy(() => pages.round2().then((m) => ({ default: m.Round2Page })))
 const CarriedPage = lazy(() => pages.carried().then((m) => ({ default: m.CarriedPage })))
+const DecisionsPage = lazy(() => pages.decisions().then((m) => ({ default: m.DecisionsPage })))
 const AppealsPage = lazy(() => pages.appeals().then((m) => ({ default: m.AppealsPage })))
 const DesignPage = lazy(() => pages.design().then((m) => ({ default: m.DesignPage })))
 
@@ -77,6 +78,7 @@ const router = createHashRouter([
           { path: 'health', element: <HealthPage /> },
           { path: 'round2', element: <Round2Page /> },
           { path: 'carried', element: <CarriedPage /> },
+          { path: 'decisions', element: <DecisionsPage /> },
           { path: 'appeals', element: <AppealsPage /> },
           { path: 'control', element: <ControlPage /> },
           { path: 'users', element: <UsersPage /> },

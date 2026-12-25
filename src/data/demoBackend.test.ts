@@ -418,3 +418,98 @@ describe('امتحان المواد المحمل بها (كما في قاعدة 
     expect(await b.listCarried(['sb-prev-1'])).toHaveLength(0)
   })
 })
+
+describe('درجات القرار (كما في قاعدة البيانات)', () => {
+  /** الطالب الثالث في صف الأسنان: 47 و48 و48 (مثال القواعد) */
+  const student_id = 'st-den-3'
+  const values = { year_id: 'y-2026', marks: 10, basis: 'student', round: 1, scope: 'all', stages: null, only_change: false, adds_to: null, authority: 'وزارة التعليم العالي والبحث العلمي', letter_no: '1234', letter_date: '2027-06-30', council_ref: null, notes: null } as const
+  const lacking = async () => {
+    const { computeRow } = await import('../lib/calc')
+    const subjects = await b.listSubjects({ year_id: 'y-2026', department_id: 'd-den', stage: 1 })
+    const settings = await b.getSettings()
+    return (await b.getGrades(subjects.map((x) => x.id)))
+      .filter((g) => g.student_id === student_id)
+      .flatMap((g) => {
+        const total = computeRow(subjects.find((x) => x.id === g.subject_id)!, g, settings).total!
+        return total < 50 ? [{ subject_id: g.subject_id, student_id, before: total, marks: 50 - total }] : []
+      })
+  }
+  const gradeOf = async (subject_id: string) => (await b.getGrades([subject_id])).find((g) => g.student_id === student_id)!
+
+  it('T51: المقترح لا أثر له، والاعتماد يجعل المواد الثلاث 50 بسبع درجات من عشر', async () => {
+    await login('committee')
+    const items = await lacking()
+    expect(items.map((x) => x.before).sort()).toEqual([47, 48, 48])
+    const id = await b.saveDecision({ ...values, letter_no: null, letter_date: null })
+    expect(await b.proposeGrants(id, items)).toBe(3)
+    expect((await gradeOf(items[0].subject_id)).decision ?? null).toBeNull()
+    await expect(b.approveGrants(id, items)).rejects.toThrow(/مدير النظام والعميد/)
+    await login('dean')
+    await expect(b.approveGrants(id, items)).rejects.toThrow(/عدد الكتاب وتاريخه/)
+    await b.saveDecision({ ...values, id })
+    expect(await b.approveGrants(id, items)).toBe(3)
+    expect(await lacking()).toEqual([])
+    const { grants } = await b.listDecisions('y-2026')
+    const mine = grants.filter((g) => g.student_id === student_id)
+    expect([mine.reduce((a, g) => a + g.marks, 0), mine.every((g) => g.approved_at && g.after === 50 && g.approved_by_name)]).toEqual([7, true])
+    const [log] = await b.listAudit({ action_prefix: 'decision.approve' })
+    expect(log.details).toMatchObject({ students: 1, subjects: 3, marks: 7 })
+    expect((log.details as { items: { before: number }[] }).items.map((x) => x.before).sort()).toEqual([47, 48, 48])
+  })
+
+  it('T56: لا تُعدَّل درجة لها قرار قبل إلغائه، والإلغاء بسبب يعيد الدرجة', async () => {
+    await login('admin')
+    const items = await lacking()
+    const id = await b.saveDecision(values)
+    await b.proposeGrants(id, items)
+    await b.approveGrants(id, items)
+    const edit = [{ student_id, final_theory: 20 }]
+    await expect(b.saveGrades(items[0].subject_id, edit, 'تصحيح')).rejects.toThrow(/درجة قرار معتمدة/)
+    await expect(b.saveGrades(items[0].subject_id, [{ student_id, note: 'ملاحظة' }], 'تصحيح')).resolves.toBeTruthy()
+    await expect(b.deleteDecision(id)).rejects.toThrow(/درجات معتمدة/)
+    await expect(b.saveDecision({ ...values, id, marks: 5 })).rejects.toThrow(/فلا تتغير شروطه/)
+    await expect(b.saveDecision({ ...values, id, letter_no: ' ' })).rejects.toThrow(/فلا يُحذف عدد الكتاب/)
+    await expect(b.revokeGrants(id, items, ' ')).rejects.toThrow(/سبب/)
+    expect(await b.revokeGrants(id, items, 'خطأ')).toBe(3)
+    expect((await lacking()).length).toBe(3)
+    await expect(b.saveGrades(items[0].subject_id, edit, 'تصحيح')).resolves.toBeTruthy()
+    // ما تغيّرت درجته بعد إعداده لا يُعتمد
+    await b.proposeGrants(id, [items[1]])
+    await b.saveGrades(items[1].subject_id, [{ student_id, final_theory: 1 }], 'تصحيح')
+    await expect(b.approveGrants(id, [items[1]])).rejects.toThrow(/تغيّرت الدرجة/)
+    expect(await b.removeGrants(id, items)).toBe(1)
+    await b.deleteDecision(id)
+  })
+
+  it('القائمة كلها أو لا شيء، ولا تتجاوز حد الطالب، والجمع مع قرار سابق', async () => {
+    await login('committee')
+    const items = await lacking()
+    const five = await b.saveDecision({ ...values, marks: 5 })
+    await expect(b.proposeGrants(five, items)).rejects.toThrow(/والمتاح/)
+    expect((await b.listDecisions('y-2026')).grants.some((g) => g.decision_id === five)).toBe(false)
+    const small = items.filter((x) => x.marks === 2)
+    await b.proposeGrants(five, small)
+    // 4 من 5، والثالثة تحتاج 3: يسعها قرار ثانٍ بخمس درجات مجموع مع الأول
+    const rest = items.filter((x) => x.marks === 3)
+    const next = await b.saveDecision({ ...values, marks: 5, letter_no: '2', adds_to: five })
+    expect(await b.proposeGrants(next, rest)).toBe(1)
+    await expect(b.proposeGrants(next, small)).rejects.toThrow(/لها درجة قرار مسجلة/)
+    await expect(b.deleteDecision(five)).rejects.toThrow(/يُجمع مع هذا القرار/)
+    await expect(b.saveDecision({ ...values, id: five, marks: 5, adds_to: next })).rejects.toThrow(/مع نفسه/)
+    await expect(b.saveDecision({ ...values, marks: 0 })).rejects.toThrow(/بين 1 و50/)
+  })
+
+  it('الاطلاع والصلاحيات: مقرر القسم لقسمه وحده ولا يُعدّ، والتدريسي لا شيء', async () => {
+    await login('cht.head')
+    const cht = await b.listDecisions('y-2026')
+    expect([cht.decisions.length, cht.grants.length]).toEqual([1, 3])
+    await expect(b.saveDecision(values)).rejects.toThrow(/اللجنة الامتحانية/)
+    await login('den.head')
+    expect((await b.listDecisions('y-2026')).grants).toEqual([])
+    await login('rad01')
+    expect((await b.listDecisions('y-2026')).decisions).toEqual([])
+    await login('admin')
+    const snap = await b.exportSnapshot()
+    expect([(snap.mark_decisions as unknown[]).length, (snap.decision_grants as unknown[]).length]).toEqual([1, 3])
+  })
+})

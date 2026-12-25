@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 14, 'schema version');
+select t.ok(public.schema_version() = 15, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -288,7 +288,7 @@ select public.set_entry_open(false);
 select public.save_grades(:'sc', format('[{"student_id":"%s","final_theory":50}]', :'st1')::jsonb);
 select t.ok((select count(*) = 1 from public.grades where subject_id = :'sc' and final_theory = 50), 'committee enters the final exam even when entry is closed');
 select t.expect_error(format($$select public.save_grades(%L, '[{"student_id":"%s","cw_theory":20}]')$$, :'sc', :'st1'), '%التدريسي%');
-select t.expect_error(format($$update public.grades set decision = 5 where subject_id = %L$$, :'sc'), '%الإدارة فقط%');
+select t.expect_error(format($$update public.grades set decision = 5 where subject_id = %L$$, :'sc'), '%صفحة «درجات القرار» فقط%');
 select public.set_subject_status(:'sc', 'approved');
 select t.ok((select status = 'approved' from public.subjects where id = :'sc'), 'committee approves a list it entered without a separate submission');
 :as_asst
@@ -537,7 +537,7 @@ select t.ok((select public.grade_r2_total(s, g) = 50 from public.subjects s join
 -- حماية البيانات المرحَّلة
 :as_radhead
 select t.ok((select count(*) = 0 from public.legacy_imports), 'department heads cannot read the migration log');
-select t.expect_error(format($$update public.grades set decision = 9 where subject_id = %L$$, :'lsa'), '%الإدارة فقط%');
+select t.expect_error(format($$update public.grades set decision = 9 where subject_id = %L$$, :'lsa'), '%صفحة «درجات القرار» فقط%');
 insert into public.subjects (year_id, department_id, stage, shift, term, name, legacy) values (:'ly', :'rad', 1, 'morning', 2, 'مادة جديدة', true) returning id as lnew \gset
 select t.ok((select not legacy and legacy_import_id is null from public.subjects where id = :'lnew'), 'the legacy flag cannot be set from the application');
 :as_admin
@@ -1107,6 +1107,134 @@ select t.ok((select (cw_theory, final_theory, r2_final_theory) = (18::numeric, 1
 update public.settings set second_round_deduction = 0 where id = 1;
 delete from public.subjects where id in (:'csub', :'csub2');
 select t.ok((select count(*) from public.carried_grades) = 0, 'deleting the subject removes its carried exams');
+
+-- ===== درجات القرار (الإصدار 15، CLAUDE.md القسم 3-ج) =====
+reset role;
+alter table public.subjects disable trigger user; alter table public.students disable trigger user; alter table public.grades disable trigger user;
+insert into public.students (year_id, department_id, stage, shift, seq, full_name, verify_code, status)
+select :'y', :'rad', 3, 'evening', x.n, 'قرار طالب ' || x.n, 'DECISION0000000' || x.n, x.st from (values (1, 'active'), (2, 'active'), (3, 'active'), (4, 'withdrawn')) x(n, st);
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max, ministerial, final_min, status, cw_status, r2_status)
+select :'y', :'rad', 3, 'evening', x.term, x.name, 2, 40, 0, 0, x.fm is not null, x.fm, x.st, 'approved', x.r2
+from (values (1, 'ق أ', null::numeric, 'approved', 'draft'), (1, 'ق ب', null, 'approved', 'draft'), (2, 'ق ج', null, 'approved', 'draft'),
+             (2, 'ق وزارية', 30, 'approved', 'draft'), (2, 'ق ثانٍ', null, 'approved', 'approved'), (2, 'ق مرسلة', null, 'submitted', 'draft')) x(term, name, fm, st, r2);
+create function t.sub(p_name text) returns uuid language sql stable security definer as $$ select id from public.subjects where name = p_name $$;
+create function t.std(p_n int) returns uuid language sql stable security definer as $$ select id from public.students where full_name = 'قرار طالب ' || p_n $$;
+-- درجة واحدة لكل سطر: المادة، والطالب، والدرجة قبل القرار، وما يُضاف
+create function t.items(variadic p text[]) returns jsonb language sql stable security definer as $$
+  select jsonb_agg(jsonb_build_object('subject_id', t.sub(split_part(x, '|', 1)), 'student_id', t.std(split_part(x, '|', 2)::int), 'before', split_part(x, '|', 3)::numeric, 'marks', split_part(x, '|', 4)::numeric)) from unnest(p) x $$;
+create function t.mark(p_name text, p_n int) returns public.grades language sql stable security definer as $$ select g from public.grades g where subject_id = t.sub(p_name) and student_id = t.std(p_n) $$;
+grant execute on all functions in schema t to authenticated, anon;
+insert into public.grades (subject_id, student_id, cw_theory, final_theory, special, r2_final_theory)
+select t.sub(x.s), t.std(x.n), x.cw, x.ex, x.sp, x.r2 from (values
+  ('ق أ', 1, 20, 27, null, null), ('ق ب', 1, 20, 28, null, null), ('ق ج', 1, 18, 30, null, null), ('ق وزارية', 1, 30, 40, null, null), ('ق ثانٍ', 1, 30, 40, null, null), ('ق مرسلة', 1, 20, 28, null, null),
+  ('ق أ', 2, 20, null, 'absent', null), ('ق ب', 2, 20, 24, null, null), ('ق ج', 2, 20, 29, null, null), ('ق وزارية', 2, 20, 29, null, null),
+  ('ق أ', 3, 20, 22, null, null), ('ق ب', 3, 20, 40, null, null), ('ق وزارية', 3, 18, 30, null, null), ('ق ثانٍ', 3, 20, 20, null, 28),
+  ('ق أ', 4, 20, 28, null, null)) x(s, n, cw, ex, sp, r2);
+alter table public.subjects enable trigger user; alter table public.students enable trigger user; alter table public.grades enable trigger user;
+
+-- الإعداد للجنة والإدارة وحدهما
+:as_radhead
+select t.expect_error(format($$select public.save_decision(null, %L, '{"marks": 10, "round": 1}')$$, :'y'), '%اللجنة الامتحانية%');
+:as_t1
+select t.expect_error(format($$select public.save_decision(null, %L, '{"marks": 10, "round": 1}')$$, :'y'), '%اللجنة الامتحانية%');
+:as_cmt
+select t.expect_error(format($$select public.save_decision(null, %L, '{"marks": 0, "round": 1}')$$, :'y'), '%بين 1 و50%');
+select t.expect_error(format($$select public.save_decision(null, %L, '{"marks": 10}')$$, :'y'), '%الدور%');
+select public.save_decision(null, :'y', '{"marks": 10, "round": 1, "notes": "  "}') as dq \gset
+select t.ok((select (basis, scope, only_change, stages, notes, created_by_name) is not distinct from ('student', 'all', false, null::smallint[], null::text, 'عضو اللجنة') from public.mark_decisions where id = :'dq'), 'decision defaults');
+\set propose 'public.propose_decision_grants(:''dq'', '
+-- T46: 47 و48 و48 ← 3 + 2 + 2 = 7 من 10؛ وT51: المقترح لا أثر له
+select t.ok(:propose t.items('ق أ|1|47|3', 'ق ب|1|48|2', 'ق ج|1|48|2')) = 3, 'three subjects proposed');
+select t.ok((t.mark('ق أ', 1)).decision is null and (select not public.grade_passed(s, t.mark('ق أ', 1)) from public.subjects s where s.id = t.sub('ق أ')), 'a proposal changes no grade');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ب|1|48|3'))$$, :'dq'), '%50 بالضبط%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ب|1|47|3'))$$, :'dq'), '%تغيّرت الدرجة من 47 إلى 48%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق أ|2|48|2'))$$, :'dq'), '%غائب%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق وزارية|2|49|1'))$$, :'dq'), '%الامتحان التقويمي 29 أقل من 30%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ثانٍ|2|48|2'))$$, :'dq'), '%درجة غير مُدخلة%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق مرسلة|1|48|2'))$$, :'dq'), '%القائمة غير معتمدة%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق أ|4|48|2'))$$, :'dq'), '%غير مستمر%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ب|3|60|0'))$$, :'dq'), '%مجتازة%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ثانٍ|3|48|2'))$$, :'dq'), '%أدى فيها الدور الثاني%');
+select t.ok((select count(*) from public.decision_grants) = 3, 'a rejected list leaves nothing behind');
+-- إعادة الاقتراح للمادة نفسها تحل محل السابقة
+select t.ok(:propose t.items('ق ب|1|48|2')) = 1 and (select count(*) from public.decision_grants) = 3, 'proposing again replaces');
+-- الشروط تُقفل بعد التسجيل، والكتاب يُعدَّل
+select t.expect_error(format($$select public.save_decision(%L, null, '{"marks": 5}')$$, :'dq'), '%فلا تتغير شروطه%');
+select t.expect_error(format($$select public.approve_decision_grants(%L, t.items('ق أ|1|47|3'))$$, :'dq'), '%مدير النظام والعميد%');
+:as_dean
+select t.expect_error(format($$select public.approve_decision_grants(%L, t.items('ق أ|1|47|3'))$$, :'dq'), '%عدد الكتاب وتاريخه%');
+select public.save_decision(:'dq', null, '{"letter_no": " و/1234 ", "letter_date": "2027-06-30", "authority": "وزارة التعليم العالي والبحث العلمي"}');
+select t.expect_error(format($$select public.approve_decision_grants(%L, t.items('ق ج|2|49|1'))$$, :'dq'), '%ليست في قائمة المصادقة%');
+select t.ok(public.approve_decision_grants(:'dq', t.items('ق أ|1|47|3', 'ق ب|1|48|2', 'ق ج|1|48|2')) = 3, 'dean approves');
+select t.ok((select string_agg(concat_ws('/', trim_scale(public.grade_total(s, g)), trim_scale(g.decision), public.grade_passed(s, g)::text), ' ' order by s.name) from public.subjects s join public.grades g on g.subject_id = s.id where g.student_id = t.std(1) and s.name in ('ق أ', 'ق ب', 'ق ج'))
+            = '50/3/true 50/2/true 50/2/true', 'T46: each subject becomes exactly 50');
+select t.ok((select sum(marks) = 7 and bool_and(approved_at is not null and approved_by_name = 'العميد' and after = 50) from public.decision_grants), '7 of 10 used and documented');
+select t.ok((select (x ->> 'by_decision')::boolean and (x ->> 'total')::numeric = 50 from jsonb_array_elements(public.verify_result('DECISION00000001') -> 'subjects') x where x ->> 'name' = 'ق أ'), 'verify page shows a pass by decision');
+select t.ok((select (details ->> 'marks')::int = 7 and (details ->> 'students')::int = 1 and details -> 'items' -> 0 ->> 'before' = '47' from public.audit_log where action = 'decision.approve' order by id desc limit 1), 'approval audited with each grade before the decision');
+select t.ok((select details ->> 'reason' like '%و/1234%' and (details -> 'new' ->> 'decision')::numeric = 3 from public.audit_log where action = 'grade.update' and summary like 'ق أ — %' order by id desc limit 1), 'each grade change carries the letter number');
+-- T56: لا تُعدَّل درجة مادة لها قرار، ولا درجات القرار من خارج دوالها، ولا يُحذف الكتاب
+select t.expect_error(format($$select public.save_grades(%L, jsonb_build_array(jsonb_build_object('student_id', %L::text, 'final_theory', 30)), 'تصحيح')$$, t.sub('ق أ'), t.std(1)), '%درجة قرار معتمدة%');
+select t.expect_error(format($$update public.grades set decision = null where subject_id = %L$$, t.sub('ق أ')), '%صفحة «درجات القرار» فقط%');
+select t.expect_error(format($$delete from public.grades where subject_id = %L and student_id = %L$$, t.sub('ق أ'), t.std(1)), '%درجة قرار معتمدة%');
+select t.ok(public.save_grades(t.sub('ق أ'), jsonb_build_array(jsonb_build_object('student_id', t.std(1)::text, 'note', 'ملاحظة')), 'ملاحظة') is not null, 'a note may still be written');
+select t.expect_error(format($$select public.save_decision(%L, null, '{"letter_no": ""}')$$, :'dq'), '%فلا يُحذف عدد الكتاب%');
+select t.expect_error(format($$select public.delete_decision(%L)$$, :'dq'), '%درجات معتمدة%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق أ|1|47|3'))$$, :'dq'), '%لها درجة قرار%');
+select t.expect_error('insert into public.decision_grants select * from public.decision_grants', '%permission denied%');
+select t.expect_error(format($$select public.decision_left(d, %L) from public.mark_decisions d$$, t.std(1)), '%permission denied%');
+-- الاطلاع: مقرر القسم لقسمه، والتدريسي لا شيء
+:as_radhead
+select t.ok((select count(*) from public.decision_grants) = 3 and (select count(*) from public.mark_decisions) = 1, 'the head sees the grants of the department');
+:as_anshead
+select t.ok((select count(*) from public.decision_grants) = 0, 'but not of another department');
+reset role; select set_config('request.jwt.claims', json_build_object('sub', :'t3_id')::text, false); set role authenticated;
+select t.ok((select count(*) from public.decision_grants) = 0 and (select count(*) from public.mark_decisions) = 0, 'teachers see nothing');
+-- الإلغاء: بسبب، وتعود الدرجة كما كانت
+:as_cmt
+select t.expect_error(format($$select public.revoke_decision_grants(%L, t.items('ق ج|1|48|2'), 'سبب')$$, :'dq'), '%مدير النظام والعميد%');
+:as_admin
+select t.expect_error(format($$select public.revoke_decision_grants(%L, t.items('ق ج|1|48|2'), ' ')$$, :'dq'), '%سبب%');
+select t.ok(public.revoke_decision_grants(:'dq', t.items('ق ج|1|48|2'), 'خطأ في الكتاب') = 1, 'revoked');
+select t.ok((t.mark('ق ج', 1)).decision is null and (select count(*) from public.decision_grants) = 2, 'the grade is back to 48');
+select t.ok((select details ->> 'reason' = 'خطأ في الكتاب' from public.audit_log where action = 'decision.revoke' order by id desc limit 1), 'with its reason');
+-- المقترح الذي تغيّرت درجته بعد إعداده لا يُعتمد
+select t.ok(:propose t.items('ق ج|2|49|1')) = 1, 'proposed at 49');
+select public.save_grades(t.sub('ق ج'), jsonb_build_array(jsonb_build_object('student_id', t.std(2)::text, 'final_theory', 28)), 'تصحيح');
+select t.expect_error(format($$select public.approve_decision_grants(%L, t.items('ق ج|2|49|1'))$$, :'dq'), '%تغيّرت الدرجة من 49 إلى 48%');
+select t.ok(public.remove_decision_grants(:'dq', t.items('ق ج|2|49|1', 'ق أ|1|47|3')) = 1, 'only what is not approved is removed');
+
+-- T50: 5 ثم 5
+select public.save_decision(null, :'y', '{"marks": 5, "round": 1, "letter_no": "1", "letter_date": "2027-06-01"}') as d5 \gset
+select public.save_decision(null, :'y', '{"marks": 5, "round": 1, "letter_no": "2", "letter_date": "2027-06-20"}') as d6 \gset
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق أ|3|42|8'))$$, :'d5'), '%تحتاج 8 والمتاح 5%');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق أ|3|42|8'))$$, :'d6'), '%تحتاج 8 والمتاح 5%');
+select t.expect_error(format($$select public.save_decision(%L, null, jsonb_build_object('adds_to', %L::uuid))$$, :'d5', :'d5'), '%مع نفسه%');
+select public.save_decision(:'d6', null, jsonb_build_object('adds_to', :'d5'));
+select t.expect_error(format($$select public.save_decision(%L, null, jsonb_build_object('adds_to', %L::uuid))$$, :'d5', :'d6'), '%مع نفسه%');
+select t.expect_error(format($$select public.save_decision(null, %L, jsonb_build_object('marks', 5, 'round', 1, 'adds_to', %L::uuid))$$, :'y', :'d5'), '%مجموع مع قرار آخر%');
+select t.expect_error(format($$select public.save_decision(null, %L, jsonb_build_object('marks', 5, 'round', 2, 'adds_to', %L::uuid))$$, :'y', :'d6'), '%في السنة والدور نفسيهما%');
+select t.ok(public.propose_decision_grants(:'d6', t.items('ق أ|3|42|8')) = 1, 'T50: joined, 8 of 10');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق وزارية|3|48|2', 'ق أ|3|42|8'))$$, :'d5'), '%');
+select t.ok(public.propose_decision_grants(:'d5', t.items('ق وزارية|3|48|2')) = 1, 'the ministerial subject with 30 in the exam takes the last two of the ten');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ب|1|48|2'))$$, :'d5'), '%لها درجة قرار مسجلة%');
+select t.expect_error(format($$select public.delete_decision(%L)$$, :'d5'), '%يُجمع مع هذا القرار%');
+select t.expect_error(format($$select public.save_decision(%L, null, '{"marks": 4}')$$, :'d5'), '%فلا تتغير شروطه%');
+select t.ok(public.approve_decision_grants(:'d6', t.items('ق أ|3|42|8')) = 1, 'approved with the earlier decision counted in');
+select t.ok((t.mark('ق أ', 3)).decision = 8, '8 marks written to the grade');
+-- T52: الدور الثاني، وT54: لكل مادة
+select public.save_decision(null, :'y', '{"marks": 5, "round": 2, "basis": "subject", "letter_no": "3", "letter_date": "2027-09-25"}') as d2 \gset
+select t.ok(public.propose_decision_grants(:'d2', t.items('ق ثانٍ|3|48|2')) = 1 and public.approve_decision_grants(:'d2', t.items('ق ثانٍ|3|48|2')) = 1, 'round two');
+select t.ok((select public.grade_r2_total(s, g) = 50 and public.grade_r2_passed(s, g) and g.decision is null and g.r2_decision = 2 from public.subjects s, lateral (select (t.mark('ق ثانٍ', 3)).*) g where s.id = t.sub('ق ثانٍ')), 'T52: 48 + 2 = 50 without deduction');
+-- مراحل ومواد بعينها
+select public.save_decision(null, :'y', '{"marks": 5, "round": 1, "stages": [4, 4, 2]}') as d4 \gset
+select t.ok((select stages = array[2, 4]::smallint[] from public.mark_decisions where id = :'d4'), 'stages tidied');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ج|2|48|2'))$$, :'d4'), '%المرحلة غير مشمولة%');
+select public.save_decision(:'d4', null, '{"stages": null, "scope": "ministerial"}');
+select t.expect_error(format($$select public.propose_decision_grants(%L, t.items('ق ج|2|48|2'))$$, :'d4'), '%خارج المواد المشمولة%');
+select public.delete_decision(:'d4');
+select t.ok((select count(*) from public.mark_decisions where id = :'d4') = 0 and (select count(*) = 1 from public.audit_log where action = 'decision.delete'), 'an unused decision is deleted');
+reset role;
+drop function t.items(text[]), t.mark(text, int), t.sub(text), t.std(int);
 
 -- ===== حذف السنة (تسلسلي) =====
 :as_dean

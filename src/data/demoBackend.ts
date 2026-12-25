@@ -6,6 +6,10 @@ import { arabicPattern, cleanName, normalizeArabic, toLatinDigits } from '../lib
 import { USERNAME_RE } from '../lib/password'
 import {
   CARRIED_APPROVE_BLOCK,
+  DECISION_APPROVE_BLOCK,
+  DECISION_PREPARE_BLOCK,
+  canApproveDecisions,
+  canPrepareDecisions,
   canApproveCarried,
   canManageDepartment,
   canManageRole,
@@ -50,10 +54,16 @@ import type {
   ClassKey,
   CurriculumInput,
   CurriculumItem,
+  DecisionBook,
+  DecisionGrant,
+  DecisionInput,
   Department,
   Grade,
   GradeInputKey,
   GradeRowInput,
+  GrantInput,
+  GrantKey,
+  MarkDecision,
   Profile,
   Round,
   Settings,
@@ -66,6 +76,7 @@ import type {
   YearCarried,
 } from '../lib/types'
 import { attachCarried, carriedAtYearEnd, carriedKey, carriedResult, carriedValues, approvedCarried, latestApproved, nextCarried, sameCarried } from '../lib/carried'
+import { chainOf, grantError } from '../lib/decisions'
 import { AppError, SCHEMA_VERSION, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
 import { createDemoDB, DEMO_VERSION, demoId, demoVerifyCode, type DemoDB, type DemoProfile } from './demoSeed'
 
@@ -327,6 +338,7 @@ export class DemoBackend implements Backend {
     const stIds = new Set(this.db.students.filter(studentPred).map((s) => s.id))
     this.db.grades = this.db.grades.filter((g) => !sIds.has(g.subject_id) && !stIds.has(g.student_id))
     this.db.carried = this.db.carried.filter((c) => !sIds.has(c.subject_id) && !stIds.has(c.student_id))
+    this.db.grants = this.db.grants.filter((g) => !sIds.has(g.subject_id) && !stIds.has(g.student_id))
     this.db.subjects = this.db.subjects.filter((s) => !sIds.has(s.id))
     this.db.students = this.db.students.filter((s) => !stIds.has(s.id))
   }
@@ -364,6 +376,7 @@ export class DemoBackend implements Backend {
     if (!isSuper(this.me())) fail('ليست لديك صلاحية لتنفيذ هذه العملية.')
     this.cascadeDelete((s) => s.year_id === id, (st) => st.year_id === id)
     this.db.carried = this.db.carried.filter((c) => c.exam_year_id !== id)
+    this.db.decisions = this.db.decisions.filter((d) => d.year_id !== id)
     this.db.years = this.db.years.filter((y) => y.id !== id)
     if (this.db.settings.current_year_id === id) this.db.settings.current_year_id = this.db.years[this.db.years.length - 1]?.id ?? null
     this.persist()
@@ -955,6 +968,7 @@ export class DemoBackend implements Backend {
       fail('لا يمكن حذف طالب لديه درجات مسجلة. يمكنك تغيير حالته إلى منسحب أو مؤجل.')
     }
     this.db.grades = this.db.grades.filter((g) => g.student_id !== id)
+    this.db.grants = this.db.grants.filter((g) => g.student_id !== id)
     this.db.students = this.db.students.filter((s) => s.id !== id)
     this.audit('student.delete', 'student', id, st.department_id, st.full_name)
     this.persist()
@@ -1083,6 +1097,7 @@ export class DemoBackend implements Backend {
     }
     this.db.grades = this.db.grades.filter((g) => g.subject_id !== id)
     this.db.carried = this.db.carried.filter((c) => c.subject_id !== id)
+    this.db.grants = this.db.grants.filter((g) => g.subject_id !== id)
     this.db.subjects = this.db.subjects.filter((x) => x.id !== id)
     this.audit('subject.delete', 'subject', id, s.department_id, s.name)
     this.persist()
@@ -1359,6 +1374,193 @@ export class DemoBackend implements Backend {
     this.persist()
   }
 
+  // ---------- درجات القرار (بقواعد الدوال save_decision وpropose_decision_grants وما بعدها) ----------
+  async listDecisions(yearId: string): Promise<DecisionBook> {
+    await wait(20)
+    const me = this.me()
+    if (!canViewAll(me) && me.role !== 'head') return { decisions: [], grants: [] }
+    const decisions = this.db.decisions.filter((d) => d.year_id === yearId).sort((a, b) => a.created_at.localeCompare(b.created_at))
+    const ids = new Set(decisions.map((d) => d.id))
+    const mine = new Set(this.db.subjects.filter((s) => canViewAll(me) || s.department_id === me.department_id).map((s) => s.id))
+    return clone({ decisions, grants: this.db.grants.filter((g) => ids.has(g.decision_id) && mine.has(g.subject_id)) })
+  }
+
+  private decisionTitle(d: MarkDecision) {
+    const letter = [d.letter_no && ` — الكتاب ${d.letter_no}`, d.letter_date && ` في ${d.letter_date.replace(/-/g, '/')}`].filter(Boolean).join('')
+    return `قرار ${d.marks} ${d.marks >= 3 && d.marks <= 10 ? 'درجات' : 'درجة'} (الدور ${d.round === 1 ? 'الأول' : 'الثاني'})${letter}`
+  }
+
+  async saveDecision(input: DecisionInput): Promise<string> {
+    await wait(80)
+    const me = this.me()
+    if (!canPrepareDecisions(me)) fail(DECISION_PREPARE_BLOCK)
+    const old = input.id ? (this.db.decisions.find((d) => d.id === input.id) ?? fail('القرار غير موجود')) : null
+    const text = (v: string | null | undefined) => v?.trim() || null
+    const now = new Date().toISOString()
+    const d: MarkDecision = {
+      id: old?.id ?? demoId('dec'),
+      year_id: old?.year_id ?? input.year_id,
+      marks: input.marks,
+      basis: input.basis,
+      round: input.round,
+      scope: input.scope,
+      stages: input.stages?.length ? [...new Set(input.stages)].sort() : null,
+      only_change: input.only_change,
+      adds_to: input.adds_to || null,
+      authority: text(input.authority),
+      letter_no: text(input.letter_no),
+      letter_date: input.letter_date || null,
+      council_ref: text(input.council_ref),
+      notes: text(input.notes),
+      created_at: old?.created_at ?? now,
+      created_by_name: old ? old.created_by_name : me.full_name,
+      updated_at: now,
+      updated_by_name: me.full_name,
+    }
+    if (!Number.isInteger(d.marks) || d.marks < 1 || d.marks > 50) fail('درجات القرار عدد صحيح بين 1 و50')
+    if (d.round !== 1 && d.round !== 2) fail('حدد الدور الذي يشمله القرار')
+    if (d.adds_to) {
+      const prev = this.db.decisions.find((x) => x.id === d.adds_to)
+      if (!prev || prev.year_id !== d.year_id || prev.round !== d.round || prev.basis !== d.basis) return fail('يُجمع القرار مع قرار سابق في السنة والدور نفسيهما وبطريقة الاحتساب نفسها')
+      if (this.db.decisions.some((x) => x.adds_to === d.adds_to && x.id !== d.id)) fail('القرار السابق مجموع مع قرار آخر')
+      if (chainOf(prev, this.db.decisions).some((x) => x.id === d.id)) fail('لا يُجمع القرار مع نفسه')
+    }
+    if (old) {
+      const rules = (x: MarkDecision) => JSON.stringify([x.marks, x.basis, x.round, x.scope, x.stages, x.only_change, x.adds_to])
+      const linked = new Set([old.id, ...this.db.decisions.filter((x) => x.adds_to === old.id).map((x) => x.id)])
+      if (rules(old) !== rules(d) && this.db.grants.some((g) => linked.has(g.decision_id))) fail('سُجلت درجات بهذا القرار فلا تتغير شروطه. أزلها أولاً (الكتاب والملاحظات تُعدَّل في أي وقت)')
+      if ((!d.letter_no || !d.letter_date) && this.db.grants.some((g) => g.decision_id === old.id && g.approved_at)) fail('للقرار درجات معتمدة، فلا يُحذف عدد الكتاب أو تاريخه')
+    }
+    const facts = ({ marks, basis, round, scope, stages, only_change, adds_to, authority, letter_no, letter_date, council_ref, notes }: MarkDecision) => ({ marks, basis, round, scope, stages, only_change, adds_to, authority, letter_no, letter_date, council_ref, notes })
+    const before = old && facts(old)
+    if (old) Object.assign(old, d)
+    else this.db.decisions.push(d)
+    this.audit('decision.save', 'decision', d.id, null, this.decisionTitle(d), { old: before, new: facts(d) })
+    this.persist()
+    return d.id
+  }
+
+  async deleteDecision(id: string): Promise<void> {
+    await wait()
+    if (!canPrepareDecisions(this.me())) fail(DECISION_PREPARE_BLOCK)
+    const d = this.db.decisions.find((x) => x.id === id)
+    if (!d) return
+    if (this.db.grants.some((g) => g.decision_id === id && g.approved_at)) fail('لا يُحذف قرار له درجات معتمدة. ألغِها أولاً')
+    if (this.db.decisions.some((x) => x.adds_to === id)) fail('قرار آخر يُجمع مع هذا القرار. عدّله أولاً')
+    this.db.decisions = this.db.decisions.filter((x) => x.id !== id)
+    this.db.grants = this.db.grants.filter((g) => g.decision_id !== id)
+    this.audit('decision.delete', 'decision', id, null, this.decisionTitle(d), { old: d })
+    this.persist()
+  }
+
+  private decisionOf = (id: string) => this.db.decisions.find((x) => x.id === id) ?? fail('القرار غير موجود')
+
+  /** سطر واحد في سجل العمليات لكل قسم شملته العملية */
+  private auditGrants(action: string, d: MarkDecision, items: GrantInput[], reason?: string) {
+    const byDept = new Map<string, GrantInput[]>()
+    for (const x of items) {
+      const dept = this.db.subjects.find((s) => s.id === x.subject_id)?.department_id ?? ''
+      byDept.set(dept, [...(byDept.get(dept) ?? []), x])
+    }
+    for (const [dept, list] of byDept)
+      this.audit(action, 'decision', d.id, dept, this.decisionTitle(d), {
+        students: new Set(list.map((x) => x.student_id)).size,
+        subjects: list.length,
+        marks: list.reduce((a, x) => a + x.marks, 0),
+        ...(reason ? { reason } : {}),
+        items: list.map((x) => ({ student: this.db.students.find((s) => s.id === x.student_id)?.full_name, subject: this.db.subjects.find((s) => s.id === x.subject_id)?.name, before: x.before, marks: x.marks, after: x.before + x.marks })),
+      })
+  }
+
+  /** فحص مادة بقواعد decision_grant_error. grants = ما سُجل من قرارات عداها */
+  private checkGrant(d: MarkDecision, x: GrantInput, grants: DecisionGrant[]) {
+    const subject = this.db.subjects.find((s) => s.id === x.subject_id) ?? fail('المادة غير موجودة')
+    const student = this.db.students.find((s) => s.id === x.student_id) ?? fail('الطالب غير موجود')
+    const grade = this.db.grades.find((g) => g.subject_id === x.subject_id && g.student_id === x.student_id)
+    const error = grantError({ decision: d, all: this.db.decisions, grants, subject, student, grade, item: x, settings: this.db.settings })
+    if (error) fail(error)
+    return { grade: grade!, subject, student }
+  }
+
+  async proposeGrants(decisionId: string, items: GrantInput[]): Promise<number> {
+    await wait(80)
+    const me = this.me()
+    if (!canPrepareDecisions(me)) fail(DECISION_PREPARE_BLOCK)
+    const d = this.decisionOf(decisionId)
+    const same = (g: DecisionGrant) => items.some((x) => x.subject_id === g.subject_id && x.student_id === g.student_id)
+    // تُبنى القائمة الجديدة كاملة ثم تُكتب (كلها أو لا شيء). مادة مقترحة من قبل بهذا القرار: يحل الجديد محلها
+    const next = this.db.grants.filter((g) => !(g.decision_id === d.id && !g.approved_at && same(g)))
+    const now = new Date().toISOString()
+    for (const x of items) {
+      this.checkGrant(d, x, next)
+      next.push({ decision_id: d.id, subject_id: x.subject_id, student_id: x.student_id, round: d.round, marks: x.marks, before: x.before, after: x.before + x.marks, created_at: now, created_by_name: me.full_name, approved_at: null, approved_by_name: null })
+    }
+    this.db.grants = next
+    this.auditGrants('decision.propose', d, items)
+    this.persist()
+    return items.length
+  }
+
+  async removeGrants(decisionId: string, items: GrantKey[]): Promise<number> {
+    await wait()
+    if (!canPrepareDecisions(this.me())) fail(DECISION_PREPARE_BLOCK)
+    const d = this.decisionOf(decisionId)
+    const gone = this.db.grants.filter((g) => g.decision_id === d.id && !g.approved_at && items.some((x) => x.subject_id === g.subject_id && x.student_id === g.student_id))
+    if (!gone.length) return 0
+    this.db.grants = this.db.grants.filter((g) => !gone.includes(g))
+    this.auditGrants('decision.remove', d, gone)
+    this.persist()
+    return gone.length
+  }
+
+  /** يكتب درجات القرار في سجل الدرجة، أو يمحوها عند الإلغاء */
+  private writeDecision(d: MarkDecision, x: DecisionGrant, marks: number | null, reason: string) {
+    const g = this.db.grades.find((y) => y.subject_id === x.subject_id && y.student_id === x.student_id)
+    const s = this.db.subjects.find((y) => y.id === x.subject_id)
+    const st = this.db.students.find((y) => y.id === x.student_id)
+    if (!g || !s) return
+    const field = d.round === 2 ? 'r2_decision' : 'decision'
+    const old = g[field] ?? null
+    Object.assign(g, { [field]: marks, updated_at: new Date().toISOString(), updated_by: this.me().id })
+    this.audit('grade.update', 'grade', s.id, s.department_id, `${s.name} — ${st?.full_name ?? ''}`, { subject_id: s.id, student_id: x.student_id, old: { [field]: old }, new: { [field]: marks }, reason })
+  }
+
+  async approveGrants(decisionId: string, items: GrantKey[]): Promise<number> {
+    await wait(100)
+    const me = this.me()
+    if (!canApproveDecisions(me)) fail(DECISION_APPROVE_BLOCK)
+    const d = this.decisionOf(decisionId)
+    if (!d.letter_no || !d.letter_date) fail('أدخل عدد الكتاب وتاريخه قبل الاعتماد')
+    const list = items.map((k) => {
+      const x = this.db.grants.find((g) => g.decision_id === d.id && !g.approved_at && g.subject_id === k.subject_id && g.student_id === k.student_id)
+      if (!x) return fail(`${this.db.students.find((s) => s.id === k.student_id)?.full_name ?? ''}: ليست في قائمة المصادقة`)
+      this.checkGrant(d, x, this.db.grants.filter((g) => g !== x))
+      return x
+    })
+    const now = new Date().toISOString()
+    for (const x of list) {
+      this.writeDecision(d, x, x.marks, this.decisionTitle(d))
+      Object.assign(x, { approved_at: now, approved_by_name: me.full_name })
+    }
+    this.auditGrants('decision.approve', d, list)
+    this.persist()
+    return list.length
+  }
+
+  async revokeGrants(decisionId: string, items: GrantKey[], reason: string): Promise<number> {
+    await wait(80)
+    if (!canApproveDecisions(this.me())) fail(DECISION_APPROVE_BLOCK)
+    const why = reason.trim()
+    if (!why) fail('اكتب سبب الإلغاء')
+    const d = this.decisionOf(decisionId)
+    const gone = this.db.grants.filter((g) => g.decision_id === d.id && g.approved_at && items.some((x) => x.subject_id === g.subject_id && x.student_id === g.student_id))
+    for (const x of gone) this.writeDecision(d, x, null, `إلغاء ${this.decisionTitle(d)}: ${why}`)
+    this.db.grants = this.db.grants.filter((g) => !gone.includes(g))
+    if (gone.length) this.auditGrants('decision.revoke', d, gone, why)
+    this.persist()
+    return gone.length
+  }
+
   async saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string> {
     await wait(120)
     const me = this.me()
@@ -1411,6 +1613,9 @@ export class DemoBackend implements Backend {
       const r1Changed = cur ? R1.some((f) => (cur[f] ?? null) !== v[f]) : R1.some((f) => v[f] != null)
       const r2Changed = cur ? R2.some((f) => (cur[f] ?? null) !== v[f]) : R2.some((f) => v[f] != null)
       if (!cur && !cwChanged && !snChanged && !r1Changed && !r2Changed && cwBlock && r1Block) fail(cwBlock)
+      // مادة لها قرار معتمد: لا تتغير درجتها قبل إلغائه (الملاحظة وحدها تُكتب)
+      if ((cwChanged || r1Changed || r2Changed || (cur?.special ?? null) !== v.special) && this.db.grants.some((g) => g.approved_at && g.subject_id === s.id && g.student_id === st!.id))
+        fail(`لـ ${st!.full_name} درجة قرار معتمدة في هذه المادة. ألغِها من صفحة «درجات القرار» قبل تعديل درجته`)
       if (cwChanged) {
         if (cwBlock) fail(cwBlock)
         if ((s.cw_status === 'approved' || s.status === 'approved') && !why) fail('تعديل سعي معتمد يتطلب ذكر سبب التعديل')
@@ -1666,6 +1871,8 @@ export class DemoBackend implements Backend {
       subjects: clone(this.db.subjects),
       grades: clone(this.db.grades),
       carried_grades: clone(this.db.carried),
+      mark_decisions: clone(this.db.decisions),
+      decision_grants: clone(this.db.grants),
       curriculum: clone(this.db.curriculum),
       announcements: clone(this.db.announcements),
       grade_appeals: clone(this.db.portal.appeals ?? []),

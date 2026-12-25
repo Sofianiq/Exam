@@ -20,9 +20,15 @@ import type { AppealStatus, GradeAppeal,
   ClassKey,
   CurriculumInput,
   CurriculumItem,
+  DecisionBook,
+  DecisionGrant,
+  DecisionInput,
   Department,
   Grade,
   GradeRowInput,
+  GrantInput,
+  GrantKey,
+  MarkDecision,
   Profile,
   Round,
   Settings,
@@ -708,6 +714,39 @@ export class SupabaseBackend implements Backend {
     await this.rpc('delete_carried_grade', { p_subject_id: k.subject_id, p_student_id: k.student_id, p_exam_year_id: k.exam_year_id })
   }
 
+  // ---------- درجات القرار ----------
+  async listDecisions(yearId: string): Promise<DecisionBook> {
+    const decisions = await fetchAll<MarkDecision>((a, b) => this.sb.from('mark_decisions').select('*').eq('year_id', yearId).order('created_at').order('id').range(a, b))
+    if (!decisions.length) return { decisions, grants: [] }
+    const ids = decisions.map((d) => d.id)
+    const grants = await fetchAll<DecisionGrant>((a, b) => this.sb.from('decision_grants').select('*').in('decision_id', ids).order('subject_id').order('student_id').order('round').range(a, b))
+    return { decisions, grants }
+  }
+
+  async saveDecision({ id, year_id, ...values }: DecisionInput): Promise<string> {
+    return this.rpc<string>('save_decision', { p_id: id ?? null, p_year_id: year_id, p_values: values })
+  }
+
+  async deleteDecision(id: string): Promise<void> {
+    await this.rpc('delete_decision', { p_id: id })
+  }
+
+  async proposeGrants(decisionId: string, items: GrantInput[]): Promise<number> {
+    return this.rpc<number>('propose_decision_grants', { p_decision_id: decisionId, p_items: items.map(({ subject_id, student_id, marks, before }) => ({ subject_id, student_id, marks, before })) })
+  }
+
+  async removeGrants(decisionId: string, items: GrantKey[]): Promise<number> {
+    return this.rpc<number>('remove_decision_grants', { p_decision_id: decisionId, p_items: grantKeys(items) })
+  }
+
+  async approveGrants(decisionId: string, items: GrantKey[]): Promise<number> {
+    return this.rpc<number>('approve_decision_grants', { p_decision_id: decisionId, p_items: grantKeys(items) })
+  }
+
+  async revokeGrants(decisionId: string, items: GrantKey[], reason: string): Promise<number> {
+    return this.rpc<number>('revoke_decision_grants', { p_decision_id: decisionId, p_items: grantKeys(items), p_reason: reason })
+  }
+
   async saveGrades(subjectId: string, rows: GradeRowInput[], reason?: string | null): Promise<string> {
     return this.rpc<string>('save_grades', { p_subject_id: subjectId, p_rows: rows, p_reason: reason ?? null })
   }
@@ -784,6 +823,8 @@ const SNAPSHOT_TABLES: [table: string, order: string[], optional?: boolean][] = 
   ['subjects', ['id']],
   ['grades', ['subject_id', 'student_id']],
   ['carried_grades', ['subject_id', 'student_id', 'exam_year_id'], true],
+  ['mark_decisions', ['created_at', 'id'], true],
+  ['decision_grants', ['subject_id', 'student_id', 'round'], true],
   ['curriculum', ['id']],
   ['legacy_imports', ['id']],
   ['announcements', ['id'], true],
@@ -791,6 +832,7 @@ const SNAPSHOT_TABLES: [table: string, order: string[], optional?: boolean][] = 
 ]
 
 const num = (v: unknown) => (v == null ? null : Number(v))
+const grantKeys = (items: GrantKey[]) => items.map(({ subject_id, student_id }) => ({ subject_id, student_id }))
 
 function normalizeSubject(s: Subject): Subject {
   return {

@@ -248,6 +248,60 @@ export type CarriedValues = Pick<CarriedGrade, 'cw_theory' | 'cw_practical' | 'f
 /** مع تسمية سنة الامتحان (مثل 2026-2027) */
 export type YearCarried = CarriedGrade & { exam_year: string }
 
+/** قرار درجات صدر به كتاب رسمي (CLAUDE.md القسم 3-ج). شروطه من الكتاب نفسه */
+export interface MarkDecision {
+  id: string
+  year_id: string
+  /** الحد الأعلى: للطالب في مواده كلها، أو لكل مادة */
+  marks: number
+  basis: 'student' | 'subject'
+  round: Round
+  /** المواد المشمولة: كلها، أو الوزارية وحدها، أو غير الوزارية */
+  scope: 'all' | 'ministerial' | 'regular'
+  /** المراحل المشمولة؛ null = كلها */
+  stages: number[] | null
+  /** يشترط الكتاب أن تتغير نتيجة الطالب، فلا يكفي أن يقل عدد مواده */
+  only_change: boolean
+  /** يُجمع مع المتبقي من قرار سابق في السنة والدور نفسيهما */
+  adds_to: string | null
+  /** الجهة المصدرة، وعدد الكتاب وتاريخه: مرجع إلزامي قبل الاعتماد */
+  authority: string | null
+  letter_no: string | null
+  letter_date: string | null
+  /** محضر مصادقة مجلس الكلية */
+  council_ref: string | null
+  notes: string | null
+  created_at: string
+  created_by_name: string | null
+  updated_at: string
+  updated_by_name: string | null
+}
+export type DecisionInput = Omit<MarkDecision, 'id' | 'created_at' | 'created_by_name' | 'updated_at' | 'updated_by_name'> & { id?: string }
+
+/** درجات قرار لطالب في مادة: مقترحة لا أثر لها حتى تُعتمد، ثم تُضاف إلى درجته */
+export interface DecisionGrant {
+  decision_id: string
+  subject_id: string
+  student_id: string
+  round: Round
+  marks: number
+  /** الدرجة قبل القرار وبعده */
+  before: number
+  after: number
+  created_at: string
+  created_by_name: string | null
+  /** null = بانتظار المصادقة */
+  approved_at: string | null
+  approved_by_name: string | null
+}
+/** قرارات سنة وما سُجل بكل منها */
+export interface DecisionBook {
+  decisions: MarkDecision[]
+  grants: DecisionGrant[]
+}
+export type GrantKey = Pick<DecisionGrant, 'subject_id' | 'student_id'>
+export type GrantInput = GrantKey & Pick<DecisionGrant, 'marks' | 'before'>
+
 /** سجل درجة كما ورد في ملف النظام السابق */
 export interface LegacyGradeRaw {
   cw?: number | null

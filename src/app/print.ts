@@ -1,6 +1,6 @@
 // محتوى الطباعة (النتائج الرسمية، الماستر شيت، سجل الدرجات) ثقيل، فلا يُرسم إلا عند الطباعة فعلاً.
 // يُرسم بشكل متزامن في حدث beforeprint (زر الطباعة أو Ctrl+P) ويُزال بعد انتهاء الطباعة.
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 
 let printing = false
@@ -40,6 +40,20 @@ export function usePrinting(): boolean {
     if (canLoad()) void loadPrintFonts()
   }, [])
   return useSyncExternalStore(subscribe, () => printing, () => false)
+}
+
+/** وصلت خطوط المطبوعات؟ الصفحات التي تُقاس لتُقسم تنتظرها، فلا تُقاس بخط بديل ثم تُطبع بغيره (ثلاث ثوانٍ على الأكثر) */
+export function usePrintFonts(): boolean {
+  const [ready, setReady] = useState(() => !canLoad() || PRINT_FONTS.every((f) => document.fonts.check(f, SAMPLE)))
+  useEffect(() => {
+    if (ready) return
+    let on = true
+    void Promise.race([loadPrintFonts(), new Promise((r) => setTimeout(r, 3000))]).then(() => on && setReady(true))
+    return () => {
+      on = false
+    }
+  }, [ready])
+  return ready
 }
 
 /** يطبع الصفحة بعد رسم محتوى الطباعة */

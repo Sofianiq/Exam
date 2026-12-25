@@ -36,6 +36,12 @@ export function classLabel(dept: Pick<Department, 'name'> | undefined, stage: nu
 /** يعرض السنة بالترتيب الصحيح داخل النص العربي (عزل اتجاه النص) */
 export const yearLabel = (label: string | undefined) => (label ? `\u2066${label.replace('-', ' - ')}\u2069` : '')
 
+/** العدد مع المعدود بصيغة عربية سليمة: 1 ← one، 2 ← two، 3–10 ← few، وغيرها ← many */
+export const counted = (n: number, one: string, two: string, few: string, many: string) =>
+  n === 1 ? one : n === 2 ? two : `${fmtNum(n)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`
+export const marksText = (n: number) => counted(n, 'درجة واحدة', 'درجتان', 'درجات', 'درجة')
+export const studentsText = (n: number) => counted(n, 'طالب واحد', 'طالبان', 'طلبة', 'طالباً')
+
 /** عدد الوحدات بصيغة عربية سليمة: وحدة واحدة، وحدتان، 3 وحدات، 11 وحدة */
 export function unitsLabel(n: number | null | undefined): string {
   if (n == null) return ''

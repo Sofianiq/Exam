@@ -9,7 +9,7 @@
 export type Snapshot = Record<string, unknown> & { exported_at?: string }
 
 /** الجداول بترتيب الاعتماد بينها */
-const TABLES = ['departments', 'academic_years', 'profiles', 'curriculum', 'legacy_imports', 'students', 'subjects', 'grades', 'carried_grades', 'announcements', 'grade_appeals'] as const
+const TABLES = ['departments', 'academic_years', 'profiles', 'curriculum', 'legacy_imports', 'students', 'subjects', 'grades', 'carried_grades', 'mark_decisions', 'decision_grants', 'announcements', 'grade_appeals'] as const
 
 export const TABLE_LABEL: Record<(typeof TABLES)[number], string> = {
   departments: 'الأقسام',
@@ -21,6 +21,8 @@ export const TABLE_LABEL: Record<(typeof TABLES)[number], string> = {
   subjects: 'المواد',
   grades: 'سجلات الدرجات',
   carried_grades: 'امتحانات المواد المحمل بها',
+  mark_decisions: 'قرارات الدرجات',
+  decision_grants: 'درجات القرار الممنوحة',
   announcements: 'الإعلانات',
   grade_appeals: 'طلبات إعادة النظر',
 }

@@ -2,7 +2,8 @@ import { cwTheoryMax, computeRow, lackingTerm, round2 } from '../lib/calc'
 import { carriedAtYearEnd } from '../lib/carried'
 import { fmtNum } from '../lib/format'
 import { barredFromRound2 } from '../lib/round1'
-import type { Department, Grade, Settings, Student, Subject } from '../lib/types'
+import type { DecisionBook, Department, Grade, Settings, Student, Subject } from '../lib/types'
+import { approvedProblem } from './decisions'
 import { noMarks } from './results'
 
 /**
@@ -32,6 +33,7 @@ export type HealthKind =
   | 'term_absent'
   | 'single_term'
   | 'carried_orphan'
+  | 'decision_record'
   | 'short_name'
   | 'no_gender'
 
@@ -88,7 +90,7 @@ export const RULE_MINISTERIAL_MAX = 60
 /** حقول الدرجات التي قد تحمل كسراً سُجّل قبل اعتماد جبر الكسور */
 const MARK_FIELDS = ['cw_theory', 'cw_practical', 'final_practical', 'final_theory', 'r2_final_practical', 'r2_final_theory'] as const
 
-export function runHealthCheck(input: { subjects: Subject[]; students: Student[]; grades: Grade[]; settings: Settings; departments?: Department[] }): HealthReport {
+export function runHealthCheck(input: { subjects: Subject[]; students: Student[]; grades: Grade[]; settings: Settings; departments?: Department[]; decisions?: DecisionBook | null }): HealthReport {
   const { subjects, students, grades, settings } = input
   const issues: HealthIssue[] = []
   const gmap = new Map<string, Grade>()
@@ -405,6 +407,42 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       link: `/student/${orphans[0].id}`,
       names,
     })
+  }
+
+  // 3ب-2) درجات القرار: كل درجة معتمدة تطابق سجل الطالب وتُبلغ المادة 50، ولا درجة قرار بلا كتاب (من السنوات التي تُسجَّل فيها القرارات)
+  if (input.decisions) {
+    const { decisions, grants } = input.decisions
+    const byId = new Map(subjects.map((x) => [x.id, x]))
+    const nameOf = new Map(students.map((x) => [x.id, x.full_name]))
+    const documented = new Set(grants.filter((g) => g.approved_at).map((g) => `${g.subject_id}|${g.student_id}|${g.round}`))
+    const wrong = new Map<string, string[]>()
+    const add = (subjectId: string, text: string) => wrong.set(subjectId, [...(wrong.get(subjectId) ?? []), text])
+    for (const g of grants) {
+      const sub = byId.get(g.subject_id)
+      const d = decisions.find((x) => x.id === g.decision_id)
+      if (!sub || !d || !g.approved_at) continue
+      const problem = approvedProblem(d, g, sub, gmap.get(`${g.subject_id}|${g.student_id}`), settings)
+      if (problem) add(sub.id, `${nameOf.get(g.student_id) ?? ''} (${problem})`)
+    }
+    for (const g of grades) {
+      const sub = byId.get(g.subject_id)
+      if (!sub || sub.legacy || !settings.round1_rules?.[sub.year_id]) continue
+      if ((g.decision && !documented.has(`${g.subject_id}|${g.student_id}|1`)) || (g.r2_decision && !documented.has(`${g.subject_id}|${g.student_id}|2`))) add(sub.id, `${nameOf.get(g.student_id) ?? ''} (درجة قرار بلا كتاب مسجل)`)
+    }
+    for (const [id, list] of wrong) {
+      const sub = byId.get(id)!
+      issues.push({
+        kind: 'decision_record',
+        level: 'error',
+        title: `درجات قرار لا تطابق سجلها لـ ${studentsCount(list.length)}`,
+        detail: `${sub.name} — ${sub.term === 1 ? 'الفصل الأول' : 'الفصل الثاني'}. ألغِها من صفحة «درجات القرار» ثم أعد اعتمادها: ${listNames(list)}`,
+        department_id: sub.department_id,
+        stage: sub.stage,
+        shift: sub.shift,
+        link: '/decisions',
+        names: list,
+      })
+    }
   }
 
   // 3ج) الصفوف: طلبة بلا مواد، أو مواد بلا طلبة
