@@ -18,8 +18,8 @@ const STATUS_TEXT: Record<ResultStatus, string> = {
   none: 'لم تُرصد بعد',
 }
 const STATUS_CLASS: Record<ResultStatus, string> = {
-  pass: 'bg-[var(--v-navy-soft)] text-[var(--v-navy)] border-[var(--v-navy-line)]',
-  pass_r2: 'bg-[var(--v-navy-soft)] text-[var(--v-navy)] border-[var(--v-navy-line)]',
+  pass: 'bg-[var(--v-brand-soft)] text-[var(--v-brand)] border-[var(--v-brand-line)]',
+  pass_r2: 'bg-[var(--v-brand-soft)] text-[var(--v-brand)] border-[var(--v-brand-line)]',
   pass_carry: 'bg-[var(--v-warn-soft)] text-[var(--v-warn)] border-[var(--v-warn-line)]',
   carry: 'bg-[var(--v-warn-soft)] text-[var(--v-warn)] border-[var(--v-warn-line)]',
   fail: 'bg-[var(--v-bad-soft)] text-[var(--v-bad)] border-[var(--v-bad-line)]',
@@ -37,7 +37,7 @@ export function VerifyPage({ code }: { code: string }) {
 
   return (
     <div className="verify-page min-h-dvh bg-[var(--v-bg)] text-[var(--v-ink)]">
-      <header className="bg-[var(--v-navy)] text-[var(--v-paper)]">
+      <header className="bg-[var(--v-brand)] text-[var(--v-paper)]">
         <div className="mx-auto flex max-w-3xl items-center gap-4 px-4 py-5">
           <img src="./logo.png" alt="شعار الجامعة" className="size-16 shrink-0 rounded-full bg-[var(--v-paper)] p-0.5" />
           <div className="min-w-0">
@@ -49,11 +49,11 @@ export function VerifyPage({ code }: { code: string }) {
       </header>
 
       <main className="mx-auto max-w-3xl px-4 py-7">
-        <h1 className="mb-5 text-center font-display text-page font-semibold text-[var(--v-navy)]">التحقق من نتيجة الامتحانات النهائية</h1>
+        <h1 className="mb-5 text-center font-display text-page font-semibold text-[var(--v-brand)]">التحقق من نتيجة الامتحانات النهائية</h1>
 
         {q.isLoading ? (
           <div className="flex justify-center py-16">
-            <Spinner className="text-[var(--v-navy)]" />
+            <Spinner className="text-[var(--v-brand)]" />
           </div>
         ) : q.isError ? (
           <Notice tone="warn" icon={<AlertTriangle className="size-5" />} title="تعذر الاتصال بالخادم">
@@ -105,7 +105,7 @@ export function VerifyPage({ code }: { code: string }) {
 
             {report.sections.map((sec) => (
               <section key={sec.term} className="overflow-hidden rounded-xl border border-[var(--v-line)] bg-[var(--v-paper)]">
-                <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--v-navy)] px-4 py-2.5 text-[var(--v-paper)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--v-brand)] px-4 py-2.5 text-[var(--v-paper)]">
                   <h2 className="font-semibold">{TERM_LABEL[sec.term]}</h2>
                   <span className="text-sm text-[var(--v-paper)]/80">
                     التقدير العام: <b className="text-[var(--v-paper)]">{overallGrade(sec.summary) ?? '—'}</b>
@@ -126,7 +126,7 @@ export function VerifyPage({ code }: { code: string }) {
                         <tr key={subject.name} className="border-t border-[var(--v-line-soft)]">
                           <td className="px-4 py-2">{subject.name}</td>
                           <td className="px-3 py-2 text-center tabular-nums">{subject.units ?? '—'}</td>
-                          <td className="px-3 py-2 text-center font-semibold text-[var(--v-navy)]">
+                          <td className="px-3 py-2 text-center font-semibold text-[var(--v-brand)]">
                             {!subject.approved ? '—' : result.finalSpecial ? SPECIAL_LABEL[result.finalSpecial] : (result.finalLabel ?? '—')}
                           </td>
                           <td className="px-3 py-2 text-center">
@@ -144,9 +144,9 @@ export function VerifyPage({ code }: { code: string }) {
             {report.sections.length > 1 && (
               <section className="rounded-xl border border-[var(--v-line)] bg-[var(--v-paper)] p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="font-semibold text-[var(--v-navy)]">النتيجة السنوية</h2>
+                  <h2 className="font-semibold text-[var(--v-brand)]">النتيجة السنوية</h2>
                   <span className="text-sm">
-                    التقدير العام السنوي: <b className="text-[var(--v-navy)]">{overallGrade(report.annual) ?? '—'}</b>
+                    التقدير العام السنوي: <b className="text-[var(--v-brand)]">{overallGrade(report.annual) ?? '—'}</b>
                   </span>
                 </div>
                 <div className="mt-3">
@@ -216,7 +216,7 @@ function Info({ label, value, wide }: { label: string; value: string; wide?: boo
   return (
     <div className={cx('flex gap-2', wide && 'sm:col-span-2')}>
       <dt className="text-[var(--v-muted)]">{label}:</dt>
-      <dd className={cx('font-semibold', wide && 'text-lead text-[var(--v-navy)]')}>{value}</dd>
+      <dd className={cx('font-semibold', wide && 'text-lead text-[var(--v-brand)]')}>{value}</dd>
     </div>
   )
 }

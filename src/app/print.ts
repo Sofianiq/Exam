@@ -27,23 +27,18 @@ const subscribe = (l: () => void) => {
   return () => listeners.delete(l)
 }
 
-/** أوزان لا تستعملها الشاشة وتحتاجها المطبوعات: إن لم تُحمَّل مسبقاً خرجت أول ورقة بخط بديل */
-const PRINT_FONTS = ['700 12pt "IBM Plex Sans Arabic"', '500 12pt "Markazi Text"', '600 12pt "Markazi Text"']
-let fontsReady = false
-let fonts: Promise<void> | null = null
-function loadPrintFonts(): Promise<void> {
-  if (typeof document === 'undefined' || !document.fonts) return Promise.resolve()
-  // النص يحدد الملفات المطلوبة: العربية والأرقام في ملفين
-  fonts ??= Promise.all(PRINT_FONTS.map((f) => document.fonts.load(f, 'نتيجة 123'))).then(
-    () => void (fontsReady = true),
-    () => void (fonts = null),
-  )
-  return fonts
-}
+/** خطوط وأوزان لا تستعملها الشاشة وتحتاجها المطبوعات: إن لم تُحمَّل مسبقاً خرجت أول ورقة بخط بديل */
+const PRINT_FONTS = ['700 12pt "IBM Plex Sans Arabic"', '500 12pt "Markazi Text"', '600 12pt "Markazi Text"', '400 12pt "Amiri"', '700 12pt "Amiri"']
+/** النص يحدد الملفات المطلوبة: العربية والأرقام في ملفين */
+const SAMPLE = 'نتيجة 123'
+const canLoad = () => typeof document !== 'undefined' && !!document.fonts
+const loadPrintFonts = () => Promise.all(PRINT_FONTS.map((f) => document.fonts.load(f, SAMPLE))).catch(() => undefined)
 
 /** true أثناء الطباعة فقط. وتُحمَّل خطوط المطبوعات عند فتح أي صفحة تُطبع */
 export function usePrinting(): boolean {
-  useEffect(() => void loadPrintFonts(), [])
+  useEffect(() => {
+    if (canLoad()) void loadPrintFonts()
+  }, [])
   return useSyncExternalStore(subscribe, () => printing, () => false)
 }
 
@@ -51,7 +46,7 @@ export function usePrinting(): boolean {
 export function printPage() {
   install()
   flushSync(() => set(true))
-  if (fontsReady || typeof document === 'undefined' || !document.fonts) return window.print()
+  if (!canLoad() || PRINT_FONTS.every((f) => document.fonts.check(f, SAMPLE))) return window.print()
   // اتصال بطيء ولم يصل خط المطبوعات بعد: يُنتظر ثانيتين على الأكثر
   void Promise.race([loadPrintFonts(), new Promise((r) => setTimeout(r, 2000))]).then(() => window.print())
 }

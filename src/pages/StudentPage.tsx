@@ -3,10 +3,10 @@ import { printPage, usePrinting } from '../app/print'
 import { ChevronLeft, Eye, EyeOff, History, Printer } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { classKeyOf, useGrades, useSubjects } from '../app/queries'
+import { classKeyOf, useCurriculum, useGrades, useSubjects } from '../app/queries'
 import { buildStudentReport, type ReportSection } from '../app/results'
 import { useSession } from '../app/session'
-import { ResultSheets, scopeLabel, type ResultScope, type SlipProps } from '../components/ResultSlip'
+import { ResultSheets, englishNames, scopeLabel, slipSheetWidth, type ResultScope, type SlipProps } from '../components/ResultSlip'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, CardHeader, LoadingBlock, PageHeader, Segmented, cx, StatusMark, RESULT_MARK } from '../components/ui'
 import { WithholdDialog } from '../components/WithholdDialog'
@@ -17,7 +17,7 @@ import { fmtDateTime, fmtNum, unitsLabel, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, SPECIAL_LABEL, STUDENT_STATUS_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { canSeeDepartment, canViewAll } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
-import { ScaledPreview } from './ResultsPage'
+import { ScaledSheets } from '../components/ScaledSheets'
 
 export const STATUS_TONE = { pass: 'success', pass_r2: 'success', pass_carry: 'success', carry: 'warning', fail: 'danger', incomplete: 'neutral', none: 'neutral' } as const
 
@@ -26,7 +26,9 @@ export function StudentPage() {
   const { studentId } = useParams()
   const s = useSession()
   const [scope, setScope] = useState<ResultScope | null>(null)
-  const [copies, setCopies] = useState<1 | 2>(2)
+  // نسختان في ورقة A4 (للطالب وللقسم)، أو نسخة واحدة، أو ورقة A4 كاملة
+  const [form, setForm] = useState<'two' | 'one' | 'full'>('two')
+  const full = form === 'full'
   const [withholding, setWithholding] = useState(false)
   const studentQ = useQuery({ queryKey: ['student', studentId], queryFn: () => backend.getStudent(studentId!), enabled: !!studentId })
   const student = studentQ.data ?? undefined
@@ -43,6 +45,10 @@ export function StudentPage() {
     [student, subjects, gradesQ.data, s.settings],
   )
 
+  // أسماء المواد بالإنكليزية من الخطة الدراسية (زيادة في النتيجة المطبوعة؛ تعذّرها لا يمنع شيئاً)
+  const planQ = useCurriculum(student?.department_id)
+  const english = useMemo(() => englishNames(planQ.data, student?.stage ?? 0), [planQ.data, student?.stage])
+
   if (studentQ.isLoading || subjectsQ.isLoading || gradesQ.isLoading) return <LoadingBlock />
   const failed = failedQueries(studentQ, subjectsQ, gradesQ)
   if (failed.length) return <LoadError queries={failed} title="تعذر تحميل بيانات الطالب" />
@@ -58,9 +64,9 @@ export function StudentPage() {
   const defaultScope: ResultScope = withData.length > 1 ? 0 : (withData[withData.length - 1]?.term ?? scopes[0]?.value ?? 1)
   const effectiveScope = scope != null && scopes.some((x) => x.value === scope) ? scope : defaultScope
   // نسختان في الصفحة الأفقية: نسخة للطالب ونسخة لأرشيف القسم
-  const slip: SlipProps = { student, dept, yearLabel: year, settings: s.settings, report: official ?? report, scope: effectiveScope }
+  const slip: SlipProps = { student, dept, yearLabel: year, settings: s.settings, report: official ?? report, scope: effectiveScope, english }
   const unapproved = subjects.filter((x) => (effectiveScope === 0 || x.term === effectiveScope) && x.status !== 'approved').length
-  const slips: SlipProps[] = copies === 2 ? [{ ...slip, copy: 'نسخة الطالب' }, { ...slip, copy: 'نسخة القسم' }] : [slip]
+  const slips: SlipProps[] = form === 'two' ? [{ ...slip, copy: 'نسخة الطالب' }, { ...slip, copy: 'نسخة القسم' }] : [slip]
 
   return (
     <div>
@@ -109,13 +115,14 @@ export function StudentPage() {
               {scopes.length > 0 && (
               <>
                 <Segmented value={effectiveScope} onChange={setScope} options={scopes} size="sm" />
-                <Segmented<1 | 2>
-                  value={copies}
-                  onChange={setCopies}
+                <Segmented<'two' | 'one' | 'full'>
+                  value={form}
+                  onChange={setForm}
                   size="sm"
                   options={[
-                    { value: 2, label: 'نسختان' },
-                    { value: 1, label: 'نسخة واحدة' },
+                    { value: 'two', label: 'نسختان' },
+                    { value: 'one', label: 'نسخة واحدة' },
+                    { value: 'full', label: 'ورقة A4 كاملة' },
                   ]}
                 />
                 <Button
@@ -163,20 +170,20 @@ export function StudentPage() {
           <>
             <h2 className="mt-8 mb-3 font-semibold">
               معاينة النتيجة للطباعة — <span className="text-gold-text">{scopeLabel(effectiveScope)}</span>
-              <span className="ms-2 text-sm font-normal text-muted">(A4 أفقية)</span>
+              <span className="ms-2 text-sm font-normal text-muted">({full ? 'A4 عمودية' : 'A4 أفقية'})</span>
             </h2>
             {unapproved > 0 && (
               <p className="mb-3 text-sm text-warning">
                 تتضمن النتيجة الرسمية المواد المعتمدة فقط؛ {unapproved} {unapproved === 1 ? 'مادة غير معتمدة' : 'مواد غير معتمدة'} بعد وستظهر «غير مكتملة» حتى اعتمادها.
               </p>
             )}
-            <ScaledPreview>
-              <ResultSheets items={slips} className="slip-preview" />
-            </ScaledPreview>
+            <ScaledSheets width={slipSheetWidth(full)}>
+              <ResultSheets items={slips} full={full} className="slip-preview" />
+            </ScaledSheets>
           </>
         )}
       </div>
-      {printing && report.sections.length > 0 && <ResultSheets items={slips} className="print-only" />}
+      {printing && report.sections.length > 0 && <ResultSheets items={slips} full={full} className="print-only" />}
       {withholding && <WithholdDialog student={student} onClose={() => setWithholding(false)} />}
     </div>
   )

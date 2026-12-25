@@ -74,6 +74,11 @@ export function lowestLabel(scale: GradeBand[]): string | null {
   return sorted[0]?.label ?? null
 }
 
+/** حدود كل تقدير من الأعلى إلى الأدنى، لمفتاح التقديرات في النتيجة المطبوعة. from فارغ = ما دون أدنى تقدير نجاح */
+export function gradeRanges(scale: GradeBand[]): { label: string; from: number | null; to: number }[] {
+  return [...scale].sort((a, b) => b.min - a.min).map((b, i, all) => ({ label: b.label, from: b.min > 0 ? b.min : null, to: i ? all[i - 1].min - 1 : 100 }))
+}
+
 /** مكوّن الدور الثاني المقابل لكل مكوّن من الامتحان النهائي */
 export const R2_OF: Partial<Record<GradeComponent, R2Component>> = {
   final_practical: 'r2_final_practical',

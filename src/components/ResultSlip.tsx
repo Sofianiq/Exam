@@ -1,10 +1,14 @@
 import qrcode from 'qrcode-generator'
-import { useMemo } from 'react'
+import { useMemo, type CSSProperties } from 'react'
+import { fitText } from '../app/masterPages'
 import { overallGrade, type ReportSection, type StudentReport } from '../app/results'
-import type { ResultStatus, RowResult, StudentSummary } from '../lib/calc'
+import { gradeRanges, type ResultStatus, type Round1Bar, type RowResult, type StudentSummary } from '../lib/calc'
 import { fmtDate, yearLabel as isolatedYear } from '../lib/format'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
-import type { Department, Settings, Student, Term } from '../lib/types'
+import { normalizeArabic } from '../lib/parse'
+import type { CurriculumItem, Department, Settings, Student, Term } from '../lib/types'
+import { cx } from './ui'
+import './result-slip.css'
 
 export type ResultScope = Term | 0
 
@@ -49,6 +53,8 @@ export interface SlipModel {
   round: string
   /** مواد كان محملاً بها واجتازها في امتحان لاحق، وسنة الامتحان */
   cleared: { names: string[]; year: string } | null
+  /** راسب في الدور الأول وسببه: لا دور ثانياً له */
+  bar: Round1Bar | null
 }
 
 const STATUS_TEXT: Record<ResultStatus, string> = {
@@ -131,11 +137,12 @@ export function slipModel(student: Pick<Student, 'status'>, report: StudentRepor
     failed: inactive ? [] : failed,
     round: anyR2 ? 'الأول والثاني' : 'الأول',
     cleared,
+    bar: inactive ? null : (summary?.bar ?? null),
   }
 }
 
-/** رمز QR بصيغة SVG (بالكحلي على أبيض) */
-export function QrCode({ value, className }: { value: string; className?: string }) {
+/** رمز QR بصيغة SVG على أبيض (كحلي في بطاقات البوابة، وزمردي داكن في النتيجة) */
+export function QrCode({ value, className, color = '#14284b' }: { value: string; className?: string; color?: string }) {
   const { n, d } = useMemo(() => {
     const qr = qrcode(0, 'M')
     qr.addData(value)
@@ -148,7 +155,7 @@ export function QrCode({ value, className }: { value: string; className?: string
   return (
     <svg className={className} viewBox={`-2 -2 ${n + 4} ${n + 4}`} shapeRendering="crispEdges" role="img" aria-label="رمز التحقق من النتيجة">
       <rect x={-2} y={-2} width={n + 4} height={n + 4} fill="#fff" />
-      <path d={d} fill="#14284b" />
+      <path d={d} fill={color} />
     </svg>
   )
 }
@@ -162,86 +169,148 @@ export interface SlipProps {
   scope: ResultScope
   /** وسم النسخة (نسخة الطالب / نسخة القسم) */
   copy?: string
+  /** أسماء المواد بالإنكليزية من الخطة الدراسية (englishNames) */
+  english?: Map<string, string>
+}
+
+const planKey = (term: Term, name: string) => `${term}|${normalizeArabic(name)}`
+
+/** أسماء مواد المرحلة بالإنكليزية من الخطة الدراسية للقسم، بالاسم العربي نفسه والفصل نفسه */
+export function englishNames(plan: CurriculumItem[] | undefined, stage: number): Map<string, string> {
+  return new Map((plan ?? []).filter((c) => c.stage === stage && c.name_en).map((c) => [planKey(c.term, c.name), c.name_en!]))
 }
 
 /**
- * كثافة جدول النتيجة حسب عدد صفوفه (المواد + عناوين الفصول) لتبقى النتيجة كاملة داخل نصف الورقة.
- * الحدود مقيسة على الإطار المطبوع: المتاح للجدول يسع نحو 12 صفاً واسعاً أو 15 متوسطاً أو 19 عادياً أو 23 مضغوطاً،
- * وسطر المواد المكمل/الراسب فيها يأخذ مكان صف.
+ * قياسات النتيجة: ارتفاع صف المادة ومقاس خطها من عدد الصفوف، لتملأ النتيجة نصف الورقة دون ازدحام أو فراغ.
+ * المتاح للصفوف مقيس على الإطار المطبوع (مليمتر): الفصل الواحد بترويسة وتذييل واسعين، والسنوية (أكثر من 12 صفاً) بمضغوطين.
+ * lines = السطور تحت الجدول (المواد المكمل فيها، والملاحظات).
  */
-export function slipDensity(rows: number, hasFailedLine = false): 'spacious' | 'roomy' | 'normal' | 'dense' | 'tight' {
-  const n = rows + (hasFailedLine ? 1 : 0)
-  return n > 22 ? 'tight' : n > 18 ? 'dense' : n > 14 ? 'normal' : n > 10 ? 'roomy' : 'spacious'
+export function slipMetrics(rows: number, lines = 0) {
+  const compact = rows > 12
+  const room = compact ? 85.5 - lines * 3.7 : 63.6 - lines * 4.6
+  const row = Math.max(3.1, Math.min(9.6, Math.floor((room / Math.max(1, rows)) * 100) / 100))
+  return { compact, row, font: Math.min(10.6, Math.floor(row * 0.66 * (72 / 25.4) * 10) / 10) }
 }
 
 /** الحالات المحسومة التي تُختم نتيجتها بختم «معتمد من اللجنة الامتحانية» */
 const SEALED_STATUSES: ReadonlySet<string> = new Set(['pass', 'pass_r2', 'pass_carry', 'carry', 'fail'])
 
+const STATUS_CLASS: Partial<Record<SlipModel['status'], string>> = { pass: 'is-pass', pass_r2: 'is-pass', pass_carry: 'is-pass', carry: 'is-carry', fail: 'is-fail' }
+
+/** ما يحتاج الطالب إلى معرفته عن نتيجته، بنص القواعد (CLAUDE.md القسمان 3 و4) */
+export function slipNotes(m: SlipModel, scope: ResultScope): string[] {
+  const open = m.sections.reduce((a, s) => a + s.rows.filter((r) => r.tone === 'muted' && r.label === '—').length, 0)
+  const out: string[] = []
+  if (m.status === 'incomplete' || m.status === 'none') out.push(`نتيجة غير نهائية${open ? `: ${open === 1 ? 'مادة واحدة لم تُعتمد' : open === 2 ? 'مادتان لم تُعتمدا' : `${open} ${open < 11 ? 'مواد' : 'مادة'} لم تُعتمد`} بعد` : ''}.`)
+  if (m.bar) out.push(`راسب في الدور الأول ولا يدخل الدور الثاني: ${m.bar === 'absence' ? 'غياب بلا عذر' : 'لم يجتز أكثر من نصف المواد'} (المادة 8 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026).`)
+  if (m.status === 'carry') out.push('تُؤدّى المواد المذكورة في امتحان الدور الثاني.')
+  if (m.status === 'pass_carry' && scope === 0) out.push('تُؤدّى المواد المحملة في العام الدراسي اللاحق.')
+  // نتيجة الفصل وصفية: لا يُفهم منها أنها النتيجة النهائية
+  if (scope !== 0 && m.status !== 'withdrawn' && m.status !== 'postponed') out.push('هذه نتيجة فصل واحد؛ والنتيجة النهائية تُحتسب من مواد الفصلين معاً.')
+  return out
+}
+
+/** عنوان بالعربية وتحته أو بجانبه بالإنكليزية */
+const Bi = ({ ar, en }: { ar: string; en: string }) => (
+  <>
+    <span>{ar}</span> <i dir="ltr">{en}</i>
+  </>
+)
+
 /** نتيجة الامتحانات النهائية لطالب واحد — نصف ورقة A4 أفقية */
-export function ResultSlip({ student, dept, yearLabel, settings, report, scope, copy }: SlipProps) {
+export function ResultSlip({ student, dept, yearLabel, settings, report, scope, copy, english }: SlipProps) {
   const m = slipModel(student, report, scope)
-  const rowsCount = m.sections.reduce((a, s) => a + s.rows.length + (m.sections.length > 1 ? 1 : 0), 0)
-  // كثافة الجدول حسب عدد المواد لتملأ النتيجة نصف الورقة دون ازدحام أو فراغ كبير
-  const density = slipDensity(rowsCount + (m.cleared && m.failed.length > 0 ? 1 : 0), m.failed.length > 0 || !!m.cleared)
-  const statusClass = m.status === 'pass' || m.status === 'pass_r2' ? 'is-pass' : m.status === 'pass_carry' ? 'is-carry' : m.status === 'carry' ? 'is-carry' : m.status === 'fail' ? 'is-fail' : 'is-muted'
+  const groups = m.sections.length > 1
+  const rowsCount = m.sections.reduce((a, s) => a + s.rows.length + (groups ? 1 : 0), 0)
+  const notes = slipNotes(m, scope)
+  const names = m.failed.join('، ')
+  const lines = (names ? Math.ceil((names.length + m.failedTitle.length) / 88) : 0) + (m.cleared ? 1 : 0) + notes.length
+  const { compact, row, font } = slipMetrics(rowsCount, lines)
+  // الأسماء الإنكليزية تظهر حين تُعرف لكل المواد ويتسع لها الصف: لا صف بلغتين وآخر بلغة
+  const en = (term: Term, name: string) => english?.get(planKey(term, name))
+  const bilingual = row >= 6.5 && m.sections.length > 0 && m.sections.every((sec) => sec.rows.every((r) => en(sec.term, r.name)))
   // الختم الإلكتروني يُطبع على النتيجة المحسومة فقط؛ غير المكتملة يبقى فيها مكان الختم فارغاً
   const sealed = SEALED_STATUSES.has(m.status)
   let n = 0
   return (
-    <article className={`slip slip-${density}`} data-result-slip>
+    <article className={cx('slip', compact && 'is-compact', bilingual && 'is-bilingual')} style={{ '--row': `${row}mm`, '--fs': `${font}pt` } as CSSProperties} data-result-slip>
       <div className="slip-frame">
-        <img src="./logo.png" alt="" className="slip-watermark" />
+        <Frame />
+        <div className="slip-ground" aria-hidden>
+          <svg viewBox="0 0 200 200">
+            <use href="#slip-rosette" />
+          </svg>
+          <img src="./logo.png" alt="" />
+        </div>
         <header className="slip-head">
-          <div className="slip-head-ar">
-            <div>جمهورية العراق</div>
-            <div>وزارة التعليم العالي والبحث العلمي</div>
-            <div className="b">{settings.university_name}</div>
-            <div>{settings.college_name}</div>
+          <div>
+            <span>جمهورية العراق</span>
+            <span>وزارة التعليم العالي والبحث العلمي</span>
+            <b>{settings.university_name}</b>
+            <span className="college">{settings.college_name}</span>
           </div>
-          <img src="./logo.png" alt="شعار الجامعة" className="slip-logo" />
-          <div className="slip-head-en" dir="ltr">
-            <div>Republic of Iraq</div>
-            <div>Ministry of Higher Education &amp; Scientific Research</div>
-            <div className="b">Al-Siraj Private University</div>
-            <div>College of Health &amp; Medical Techniques</div>
+          <img src="./logo.png" alt="شعار الجامعة" />
+          <div className="en" dir="ltr">
+            <span>Republic of Iraq</span>
+            <span>Ministry of Higher Education &amp; Scientific Research</span>
+            <b>Al-Siraj Private University</b>
+            <span className="college">College of Health &amp; Medical Techniques</span>
           </div>
         </header>
+        <div className="slip-rule" aria-hidden>
+          <Star />
+        </div>
 
         <div className="slip-title">
-          <div className="slip-title-ar">نتيجة الامتحانات النهائية</div>
-          <div className="slip-title-en" dir="ltr">
-            FINAL EXAMINATION RESULTS
-          </div>
+          <h1>نتيجة الامتحانات النهائية</h1>
+          <p className="en" dir="ltr">
+            Statement of Final Examination Results
+          </p>
+          <p className="when">
+            {scope === 0 ? 'الفصلان الأول والثاني' : `الفصل الدراسي ${scope === 1 ? 'الأول' : 'الثاني'}`} <Star /> العام الدراسي {yearLabel}
+          </p>
         </div>
 
         <dl className="slip-info">
-          <div className="wide">
-            <dt>اسم الطالب</dt>
-            <dd className="name">{student.full_name}</dd>
+          <div className="name">
+            <dt>
+              <Bi ar="اسم الطالب" en="Student" />
+            </dt>
+            <dd style={{ fontSize: `${fitText(student.full_name, student.student_no ? 74 : 100, 1, compact ? 13.5 : 15.5, 8, 0.46)}pt` }}>{student.full_name}</dd>
           </div>
-          <div>
-            <dt>القسم</dt>
-            <dd>{dept?.name}</dd>
-          </div>
-          <div>
-            <dt>المرحلة</dt>
-            <dd>{stageShort(student.stage)}</dd>
-          </div>
-          <div>
-            <dt>الدراسة</dt>
-            <dd>{SHIFT_LONG[student.shift].replace('الدراسة ', '')}</dd>
-          </div>
-          <div>
-            <dt>العام الدراسي</dt>
-            <dd>{yearLabel}</dd>
-          </div>
-          <div>
-            <dt>الفصل الدراسي</dt>
-            <dd>{scope === 0 ? 'الأول والثاني' : TERM_LABEL[scope].replace('الفصل ', '')}</dd>
-          </div>
-          <div>
-            <dt>الدور الامتحاني</dt>
-            <dd>{m.round}</dd>
+          {student.student_no && (
+            <div className="no">
+              <dt>
+                <Bi ar="الرقم الجامعي" en="ID" />
+              </dt>
+              <dd dir="ltr">{student.student_no}</dd>
+            </div>
+          )}
+          <div className="cells">
+            <div>
+              <dt>
+                <Bi ar="القسم" en="Department" />
+              </dt>
+              <dd style={{ fontSize: `${fitText(dept?.name ?? '', 40, 1, 9.6, 6.5, 0.46)}pt` }}>{dept?.name}</dd>
+            </div>
+            <div>
+              <dt>
+                <Bi ar="المرحلة" en="Stage" />
+              </dt>
+              <dd>{stageShort(student.stage)}</dd>
+            </div>
+            <div>
+              <dt>
+                <Bi ar="الدراسة" en="Study" />
+              </dt>
+              <dd>{SHIFT_LONG[student.shift].replace('الدراسة ', '')}</dd>
+            </div>
+            <div>
+              <dt>
+                <Bi ar="الدور" en="Round" />
+              </dt>
+              <dd>{m.round}</dd>
+            </div>
           </div>
         </dl>
 
@@ -249,20 +318,28 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
           <thead>
             <tr>
               <th className="c-n">ت</th>
-              <th className="c-name">المادة الدراسية</th>
-              <th className="c-u">الوحدات</th>
-              <th className="c-l">التقدير</th>
-              <th className="c-s">النتيجة</th>
+              <th className="c-name">
+                <Bi ar="المادة الدراسية" en="Course" />
+              </th>
+              <th className="c-u">
+                <Bi ar="الوحدات" en="Units" />
+              </th>
+              <th className="c-l">
+                <Bi ar="التقدير" en="Grade" />
+              </th>
+              <th className="c-s">
+                <Bi ar="النتيجة" en="Result" />
+              </th>
             </tr>
           </thead>
           <tbody>
             {m.sections.map((sec) => [
-              m.sections.length > 1 && (
+              groups && (
                 <tr key={`h${sec.term}`} className="slip-group">
                   <td colSpan={5}>
                     <span>{TERM_LABEL[sec.term]}</span>
                     <span className="meta">
-                      التقدير العام: <b>{sec.label ?? '—'}</b> · الوحدات: <b>{sec.units}</b>
+                      التقدير العام: <b>{sec.label ?? '—'}</b> <Star /> الوحدات: <b>{sec.units}</b>
                     </span>
                   </td>
                 </tr>
@@ -270,9 +347,12 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
               ...sec.rows.map((r) => (
                 <tr key={`${sec.term}-${r.name}`}>
                   <td className="c-n">{++n}</td>
-                  <td className={`c-name${r.name.length > 42 ? ' long' : ''}`}>{r.name}</td>
+                  <td className="c-name">
+                    <span style={{ fontSize: `${fitText(r.name, 53, 1, bilingual ? Math.min(font, row * 1.32) : font, 5.6, 0.41)}pt` }}>{r.name}</span>
+                    {bilingual && <i dir="ltr">{en(sec.term, r.name)}</i>}
+                  </td>
                   <td className="c-u">{r.units ?? '—'}</td>
-                  <td className={`c-l tone-${r.tone === 'fail' ? 'fail' : 'label'}`}>{r.label}</td>
+                  <td className={cx('c-l', r.tone === 'fail' && 'tone-fail')}>{r.label}</td>
                   <td className={`c-s tone-${r.tone}`}>{r.note}</td>
                 </tr>
               )),
@@ -288,35 +368,44 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
         </table>
 
         <div className="slip-summary">
+          <div className={cx('status', STATUS_CLASS[m.status] ?? 'is-open')}>
+            <span className="k">
+              <Bi ar={scope === 0 ? 'النتيجة النهائية' : 'نتيجة الفصل'} en={scope === 0 ? 'Final Result' : 'Semester Result'} />
+            </span>
+            <span className="v">
+              <StatusShape status={m.status} />
+              {m.status === 'incomplete' ? 'غير مكتملة' : m.statusText}
+            </span>
+          </div>
           <div>
-            <span className="k">{scope === 0 ? 'التقدير العام السنوي' : 'التقدير العام'}</span>
+            <span className="k">
+              <Bi ar="التقدير العام" en="Overall Grade" />
+            </span>
             <span className="v">{m.overallLabel ?? '—'}</span>
           </div>
           <div>
-            <span className="k">مجموع الوحدات</span>
-            <span className="v num">{m.units}</span>
-          </div>
-          <div className={`status ${statusClass}`}>
-            <span className="k">حالة الطالب</span>
-            <span className="v">{m.statusText}</span>
+            <span className="k">
+              <Bi ar="مجموع الوحدات" en="Total Units" />
+            </span>
+            <span className="v">{m.units}</span>
           </div>
         </div>
-        {m.failed.length > 0 && (
-          <div className={`slip-failed ${m.status === 'fail' ? 'is-fail' : 'is-carry'}`}>
-            <b>{m.failedTitle}:</b> {m.failed.join('، ')}
-          </div>
-        )}
-        {m.cleared && (
-          <div className="slip-failed is-pass">
-            <b>{CLEARED_TITLE}:</b> {m.cleared.names.join('، ')} — امتحان {isolatedYear(m.cleared.year)}
-          </div>
-        )}
 
-        {rowsCount <= 12 && (
-          <div className="slip-notes">
-            <span>ملاحظات:</span>
-          </div>
-        )}
+        <div className="slip-notes">
+          {m.failed.length > 0 && (
+            <p className={cx('list', m.status === 'fail' ? 'is-fail' : 'is-carry')}>
+              <b>{m.failedTitle}:</b> {names}
+            </p>
+          )}
+          {m.cleared && (
+            <p className="list is-pass">
+              <b>{CLEARED_TITLE}:</b> {m.cleared.names.join('، ')} — امتحان {isolatedYear(m.cleared.year)}
+            </p>
+          )}
+          {notes.map((x) => (
+            <p key={x}>{x}</p>
+          ))}
+        </div>
 
         <footer className="slip-foot">
           {sealed ? (
@@ -332,16 +421,26 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
             <Sign title="عميد الكلية" name={settings.dean_name} />
           </div>
           <div className="slip-qr">
-            <QrCode value={verifyUrl(student.verify_code)} />
+            <QrCode value={verifyUrl(student.verify_code)} color="#0a2e21" />
             <span>امسح للتحقق</span>
           </div>
         </footer>
+        <p className="slip-scale">
+          <b>سُلّم التقديرات</b>
+          {gradeRanges(settings.grade_scale).map((g) => (
+            <span key={g.label}>
+              {g.label} {g.from == null ? `دون ${g.to + 1}` : <bdi dir="ltr">{`${g.from}–${g.to}`}</bdi>}
+            </span>
+          ))}
+        </p>
         <div className="slip-meta">
           <span>
-            رمز التحقق: <b dir="ltr">{formatCode(student.verify_code)}</b>
+            رمز التحقق <b dir="ltr">{formatCode(student.verify_code)}</b>
           </span>
-          <span>تاريخ الإصدار: {fmtDate(new Date())}</span>
-          {copy && <span className="copy">{copy}</span>}
+          <span>
+            تاريخ الإصدار <bdi>{fmtDate(new Date())}</bdi>
+          </span>
+          <span className="copy">{copy}</span>
         </div>
       </div>
     </article>
@@ -351,25 +450,135 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
 function Sign({ title, name }: { title: string; name: string | null | undefined }) {
   return (
     <div className="slip-sign">
-      <div className="t">{title}</div>
-      <div className="line" />
-      <div className="n">{name || ' '}</div>
+      <b>{title}</b>
+      <i />
+      <span style={{ fontSize: `${fitText(name || ' ', 25, 1, 7.8, 5.6, 0.41)}pt` }}>{name || '\u00a0'}</span>
     </div>
   )
 }
 
-/** صفحات A4 أفقية، في كل صفحة نتيجتان متجاورتان مع خط قص بينهما */
-export function ResultSheets({ items, className }: { items: SlipProps[]; className?: string }) {
+/** الحالة بالشكل مع اللون، فتُقرأ في الطباعة بالأسود أيضاً: ناجح دائرة، ناجح بالتحميل نصفها، مكمل مثلث، راسب ×، غير مكتملة حلقة */
+function StatusShape({ status }: { status: SlipModel['status'] }) {
+  const d =
+    status === 'pass' || status === 'pass_r2'
+      ? 'M5 1a4 4 0 1 0 0 8a4 4 0 1 0 0-8z'
+      : status === 'pass_carry'
+        ? 'M5 1a4 4 0 0 1 0 8zM5 1.6a3.4 3.4 0 0 0 0 6.8v.6a4 4 0 0 1 0-8z'
+        : status === 'carry'
+          ? 'M5 1L9.4 8.8H.6z'
+          : status === 'fail'
+            ? 'M1.4 2.6L2.6 1.4L5 3.8L7.4 1.4L8.6 2.6L6.2 5L8.6 7.4L7.4 8.6L5 6.2L2.6 8.6L1.4 7.4L3.8 5z'
+            : 'M5 1a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM5 2a3 3 0 1 1 0 6a3 3 0 1 1 0-6z'
+  return (
+    <svg viewBox="0 0 10 10" aria-hidden>
+      <path d={d} fill="currentColor" fillRule="evenodd" />
+    </svg>
+  )
+}
+
+/** نجمة ثمانية (مربعان متقاطعان): زخرفة الوثيقة في الزوايا والفواصل */
+const starPath = (cx: number, cy: number, r: number) =>
+  Array.from({ length: 16 }, (_, i) => {
+    const a = (i * Math.PI) / 8
+    const k = i % 2 ? r * 0.7654 : r
+    return `${i ? 'L' : 'M'}${(cx + k * Math.sin(a)).toFixed(2)} ${(cy - k * Math.cos(a)).toFixed(2)}`
+  }).join('') + 'z'
+const STAR = starPath(5, 5, 5)
+const Star = () => (
+  <svg className="slip-star" viewBox="0 0 10 10" aria-hidden>
+    <path d={STAR} fill="currentColor" />
+  </svg>
+)
+
+/** قياس الإطار بأعشار المليمتر: نصف الورقة (148.5 × 210) عدا هوامشها */
+const FRAME = { w: 1355, h: 1980 }
+const MICRO = 'AL-SIRAJ PRIVATE UNIVERSITY · COLLEGE OF HEALTH & MEDICAL TECHNIQUES · EXAMINATION COMMITTEE · '
+
+/**
+ * إطار الوثيقة: خط زمردي، وسطر نص دقيق يُقرأ بالتكبير (يضيع عند التصوير فيكشف النسخة)، وخط ذهبي، ونجمة ثمانية في كل زاوية.
+ */
+function Frame() {
+  const { w, h } = FRAME
+  const edge = 16
+  const corners = [
+    [edge, edge],
+    [w - edge, edge],
+    [edge, h - edge],
+    [w - edge, h - edge],
+  ]
+  const micro = (len: number) => MICRO.repeat(Math.round(len / 620)).replace(/ · $/, '')
+  const side = { fontSize: 10.5, textAnchor: 'middle' as const, dominantBaseline: 'central' as const, lengthAdjust: 'spacing' as const }
+  return (
+    <svg className="slip-border" viewBox={`0 0 ${w} ${h}`} aria-hidden>
+      <rect x="3" y="3" width={w - 6} height={h - 6} className="l1" />
+      <rect x="29" y="29" width={w - 58} height={h - 58} className="l2" />
+      <g className="micro" direction="ltr">
+        <text x={w / 2} y={edge} textLength={w - 100} {...side}>
+          {micro(w)}
+        </text>
+        <text x={w / 2} y={h - edge} textLength={w - 100} {...side}>
+          {micro(w)}
+        </text>
+        <text transform={`translate(${edge} ${h / 2}) rotate(-90)`} textLength={h - 100} {...side}>
+          {micro(h)}
+        </text>
+        <text transform={`translate(${w - edge} ${h / 2}) rotate(90)`} textLength={h - 100} {...side}>
+          {micro(h)}
+        </text>
+      </g>
+      {corners.map(([x, y]) => (
+        <g key={`${x}-${y}`}>
+          <path d={starPath(x, y, 25)} className="s0" />
+          <path d={starPath(x, y, 21)} className="s1" />
+          <path d={starPath(x, y, 9)} className="s2" />
+        </g>
+      ))}
+    </svg>
+  )
+}
+
+/** وردة دقيقة خلف الجدول كما في الوثائق المؤمَّنة: تُعرَّف مرة واحدة وتستعملها كل النتائج */
+const ROSETTE = [
+  { R: 92, r: 13, d: 21 },
+  { R: 78, r: 16, d: 25 },
+  { R: 63, r: 11, d: 15 },
+].map(({ R, r, d }) => {
+  const k = (R - r) / r
+  let p = ''
+  const steps = r * 110
+  for (let i = 0; i <= steps; i++) {
+    const t = (i / steps) * Math.PI * 2 * r
+    p += `${i ? 'L' : 'M'}${(100 + (R - r) * Math.cos(t) + d * Math.cos(k * t)).toFixed(1)} ${(100 + (R - r) * Math.sin(t) - d * Math.sin(k * t)).toFixed(1)}`
+  }
+  return p
+})
+
+/** عرض صفحة النتائج بالبكسل (96 نقطة للبوصة) للمعاينة: A4 أفقية، أو عمودية للورقة الكاملة */
+export const slipSheetWidth = (full: boolean) => ((full ? 210 : 297) / 25.4) * 96
+
+/**
+ * صفحات النتائج: A4 أفقية في كل منها نتيجتان متجاورتان مع خط قص بينهما.
+ * full = ورقة A4 عمودية كاملة لكل نتيجة: التصميم نفسه مكبراً (نصف الورقة وكاملها متشابهان: ‎× √2).
+ */
+export function ResultSheets({ items, className, full = false }: { items: SlipProps[]; className?: string; full?: boolean }) {
   const pages: SlipProps[][] = []
-  for (let i = 0; i < items.length; i += 2) pages.push(items.slice(i, i + 2))
+  const per = full ? 1 : 2
+  for (let i = 0; i < items.length; i += per) pages.push(items.slice(i, i + per))
   return (
     <div className={className}>
+      <svg className="slip-defs" aria-hidden>
+        <symbol id="slip-rosette" viewBox="0 0 200 200">
+          {ROSETTE.map((d, i) => (
+            <path key={i} d={d} fill="none" stroke="currentColor" strokeWidth="0.3" />
+          ))}
+        </symbol>
+      </svg>
       {pages.map((pg, i) => (
-        <section key={i} className="slip-sheet">
+        <section key={i} className={cx('slip-sheet', full && 'is-full')}>
           {pg.map((p, j) => (
             <ResultSlip key={`${p.student.id}-${j}`} {...p} />
           ))}
-          {pg.length === 1 && <div className="slip slip-empty" />}
+          {!full && pg.length === 1 && <div className="slip slip-empty" />}
         </section>
       ))}
     </div>
