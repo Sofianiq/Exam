@@ -3,12 +3,12 @@ import { useMemo, type CSSProperties } from 'react'
 import { usePrintFonts } from '../app/print'
 import { NOTE_LINE, NOTE_SIZE, SLIP_WIDTH, slipFit, type CourseSize } from '../app/slipLayout'
 import { FONT, fitText, keepNumber, lineCount } from '../app/textFit'
-import { overallGrade, type ReportSection, type StudentReport } from '../app/results'
+import { overallGrade, type StudentReport } from '../app/results'
 import { type ResultStatus, type Round1Bar, type RowResult, type StudentSummary } from '../lib/calc'
 import { counted, fmtDate, yearLabel as isolatedYear } from '../lib/format'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { normalizeArabic } from '../lib/parse'
-import type { CurriculumItem, Department, Settings, Student, Term } from '../lib/types'
+import type { CurriculumItem, Department, Settings, Student, Subject, Term } from '../lib/types'
 import { cx } from './ui'
 import './result-slip.css'
 
@@ -74,17 +74,23 @@ export const CLEARED_TEXT = 'ناجح (كان محملاً)'
 export const CLEARED_TITLE = 'مواد كان محملاً بها واجتازها'
 
 /** المواد المجتازة بامتحان تحميل وسنة آخرها، من مواد النتيجة */
-export function clearedOf(items: { name: string; result: RowResult }[]): SlipModel['cleared'] {
+function clearedOf(items: { name: string; result: RowResult }[]): SlipModel['cleared'] {
   const list = items.filter((x) => x.result.carried && x.result.finalPassed === true)
   return list.length ? { names: list.map((x) => x.name), year: list.map((x) => x.result.carried!.year).sort().pop()! } : null
 }
 
+/** ما تحتاجه الورقة من التقرير: يكفيه تقرير الطالب (الورقة وبوابة الطالب)، ونتيجة صفحة التحقق */
+export interface SlipSource {
+  sections: { term: Term; items: { subject: Pick<Subject, 'name' | 'units'>; result: RowResult }[]; summary: StudentSummary }[]
+  annual: StudentSummary
+}
+
 /** يحوّل تقرير الطالب إلى محتوى ورقة النتيجة (التقديرات فقط، دون الدرجات) — دالة نقية قابلة للاختبار */
-export function slipModel(student: Pick<Student, 'status'>, report: StudentReport, scope: ResultScope): SlipModel {
+export function slipModel(student: Pick<Student, 'status'>, report: SlipSource, scope: ResultScope): SlipModel {
   const secs = report.sections.filter((s) => scope === 0 || s.term === scope)
   const summary: StudentSummary | undefined = scope === 0 ? report.annual : secs[0]?.summary
   const status = summary?.status ?? 'none'
-  const rowsOf = (sec: ReportSection): SlipRow[] =>
+  const rowsOf = (sec: SlipSource['sections'][number]): SlipRow[] =>
     sec.items.map(({ subject, result: r }) => {
       let note = '—'
       let tone: Tone = 'muted'
@@ -183,7 +189,7 @@ export function englishNames(plan: CurriculumItem[] | undefined, stage: number):
 }
 
 /** الحالات المحسومة التي تُختم نتيجتها بختم «معتمد من اللجنة الامتحانية» */
-const SEALED_STATUSES: ReadonlySet<string> = new Set(['pass', 'pass_r2', 'pass_carry', 'carry', 'fail'])
+export const SEALED_STATUSES: ReadonlySet<string> = new Set(['pass', 'pass_r2', 'pass_carry', 'carry', 'fail'])
 
 /** ما يحتاج الطالب إلى معرفته عن نتيجته، بنص القواعد (CLAUDE.md القسمان 3 و4) */
 export function slipNotes(m: SlipModel, scope: ResultScope): string[] {
@@ -214,9 +220,10 @@ export function resultTitle(status: SlipModel['status'], scope: ResultScope): st
 }
 
 /** «ناجح (الدور الثاني)» ← الكلمة الكبيرة وما يوضحها تحتها */
-const splitStatus = (text: string): [string, string | null] => {
-  const m = /^(.+?) \((.+)\)$/.exec(text)
-  return m ? [m[1], m[2]] : [text, null]
+export function statusWords(m: Pick<SlipModel, 'status' | 'statusText'>): [string, string | null] {
+  const text = m.status === 'incomplete' ? 'غير مكتملة' : m.statusText
+  const parts = /^(.+?) \((.+)\)$/.exec(text)
+  return parts ? [parts[1], parts[2]] : [text, null]
 }
 
 /** عرض لوحة النتيجة، وما يبقى فيها للكلمة بجانب الشكل (مم) */
@@ -244,7 +251,7 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
   const rows = Math.max(0, ...m.sections.map((x) => x.rows.length))
   // الختم الإلكتروني يُطبع على النتيجة المحسومة فقط؛ غير المكتملة يبقى فيها مكان الختم فارغاً، ولوحتها بلا لون مصمت
   const sealed = SEALED_STATUSES.has(m.status)
-  const [word, detail] = splitStatus(m.status === 'incomplete' ? 'غير مكتملة' : m.statusText)
+  const [word, detail] = statusWords(m)
   const course = (sec: SlipSection, r: SlipRow, size: CourseSize) => (
     <div className="name">
       <b style={{ fontSize: `${size.name}pt` }}>{keepNumber(r.name)}</b>

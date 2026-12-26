@@ -3,6 +3,7 @@
 const { chromium } = require('playwright')
 const path = require('path')
 const fs = require('fs')
+const { paperOf, pageOf, differences } = require('./verify-paper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://localhost:4173/'
 const OUT = process.env.SHOTS_DIR || path.join(__dirname, '..', 'test-results')
@@ -556,16 +557,22 @@ async function main() {
   assert((await page.locator('.print-only [data-result-slip]').first().innerText()).includes('المواد المكمل فيها'), 'carry result names the subject(s)')
   const code = (await page.locator('.print-only [data-result-slip] .slip-meta dd[dir="ltr"]').first().innerText()).trim()
   const carriedName = (await page.locator('.print-only [data-result-slip] .slip-info .who').first().innerText()).trim()
+  const printed = await paperOf(page.locator('.print-only [data-result-slip]').first())
   await page.emulateMedia({ media: 'screen' })
   await shot('11b-results')
   log(`results page: department/stage/term filters, ${carry} مكمل, 2 results per page`)
 
   // ===== التحقق برمز QR (صفحة عامة دون تسجيل دخول) =====
-  const vctx = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: 'ar' })
+  const vctx = await browser.newContext({ viewport: { width: 360, height: 640 }, locale: 'ar' })
   const vpage = await vctx.newPage()
   await vpage.goto(`${BASE}#/verify/${code}`)
   await vpage.waitForSelector(`text=${carriedName}`)
-  await vpage.waitForSelector('text=حالة الطالب: مكمل')
+  await vpage.waitForSelector('[data-verdict="carry"]')
+  // الحالة أول ما يُقرأ: مرة واحدة، فوق الجداول، وكاملةً في الشاشة الأولى لهاتف صغير
+  const verdict = await pageOf(vpage)
+  assert(verdict.verdicts === 1 && verdict.aboveTables && verdict.bottom <= 640, `the student's status is on the first screen, above the tables (ends at ${verdict.bottom}px)`)
+  const differs = differences(printed, verdict)
+  assert(differs.length === 0, `the verify page says exactly what the printed result says: ${differs.join(' | ')}`)
   const partial = await vpage.locator('text=نتيجة موثقة جزئياً').count()
   assert((await vpage.locator('img[alt^="ختم"]').count()) === (partial ? 0 : 1), 'committee seal only on fully approved results')
   assert((await vpage.locator('a').count()) === 0 && !(await vpage.locator('body').innerText()).includes('الدخول إلى نظام'), 'public verify page has no link into the committee system')
@@ -573,7 +580,7 @@ async function main() {
   await vpage.goto(`${BASE}#/verify/0000-0000-0000-0000`)
   await vpage.waitForSelector('text=رمز التحقق غير صحيح')
   await vctx.close()
-  log('public QR verification page shows the official result without login; a wrong code is rejected')
+  log('public QR verification page: the status first, word for word as printed, without login; a wrong code is rejected')
 
   await page.goto(`${BASE}#/students`)
   await page.fill('input[placeholder^="اكتب جزءاً من اسم الطالب"]', 'زيد كريم')
