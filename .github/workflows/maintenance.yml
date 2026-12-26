@@ -1,9 +1,8 @@
-# صيانة يومية:
-#  1) إبقاء مشروع Supabase المجاني نشطاً (يتوقف المشروع المجاني بعد أسبوع دون استخدام)
-#  2) نسخة احتياطية مشفرة لقاعدة البيانات تُحفظ 30 يوماً ضمن Artifacts
-# المتطلبات (Settings ← Secrets and variables ← Actions):
-#  Variables (أو Secrets): SUPABASE_URL, SUPABASE_ANON_KEY
-#  Secrets: SUPABASE_DB_URL (رابط Session pooler), BACKUP_PASSPHRASE (عبارة سر للتشفير)
+# إبقاء مشروع Supabase المجاني نشطاً (يتوقف المشروع المجاني بعد أسبوع دون استخدام)
+# المتطلبات (Settings ← Secrets and variables ← Actions): SUPABASE_URL وSUPABASE_ANON_KEY (Variables أو Secrets)
+#
+# النسخ الاحتياطي ليس هنا عمداً: هذا المستودع عام، وما تحفظه مهامه (Artifacts) يستطيع تنزيله أي شخص لديه حساب GitHub.
+# تُؤخذ النسخ من مستودع خاص مستقل (README، المرحلة 8). لا تضف هنا رابط قاعدة البيانات ولا عبارة التشفير.
 name: Daily maintenance
 
 on:
@@ -25,55 +24,3 @@ jobs:
           URL="${URL%/rest/v1}"
           curl -sS -o /dev/null -w "REST %{http_code}\n" "$URL/rest/v1/departments?select=id&limit=1" -H "apikey: $SUPABASE_KEY" || true
           curl -sS -o /dev/null -w "AUTH %{http_code}\n" "$URL/auth/v1/health" -H "apikey: $SUPABASE_KEY" || true
-
-  backup:
-    runs-on: ubuntu-latest
-    env:
-      DB_URL: ${{ secrets.SUPABASE_DB_URL }}
-      PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
-    steps:
-      - name: Check configuration
-        id: cfg
-        run: |
-          if [ -z "$DB_URL" ] || [ -z "$PASSPHRASE" ]; then
-            # المهمة تنتهي «ناجحة» دون نسخة: يُعلن ذلك بوضوح في صفحة التشغيل حتى لا يُظن أن النسخ يعمل
-            echo "::warning title=لا توجد نسخة احتياطية::لم تُؤخذ نسخة لأن SUPABASE_DB_URL أو BACKUP_PASSPHRASE غير مضبوط. راجع README، المرحلة 8."
-            {
-              echo "## ⚠️ لم تُؤخذ نسخة احتياطية"
-              echo "المفتاحان \`SUPABASE_DB_URL\` و\`BACKUP_PASSPHRASE\` غير مضبوطين في Settings ← Secrets and variables ← Actions."
-              echo "الخطوات في README: المرحلة 8. وحتى تُضبط، النسخة الوحيدة هي ما يُنزَّل يدوياً من **الإعدادات ← النسخ الاحتياطي**."
-            } >> "$GITHUB_STEP_SUMMARY"
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Install PostgreSQL 17 client
-        if: steps.cfg.outputs.enabled == 'true'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y -qq postgresql-client-17
-      - name: Dump and encrypt
-        if: steps.cfg.outputs.enabled == 'true'
-        run: |
-          set -euo pipefail
-          STAMP=$(date -u +%Y-%m-%d)
-          mkdir backup
-          /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" --schema=public --no-owner -Fc -f backup/public.dump
-          /usr/lib/postgresql/17/bin/pg_dump "$DB_URL" --table=auth.users --table=auth.identities --data-only --no-owner -Fc -f backup/auth.dump
-          # نسخة لا تحتوي جداول الدرجات والطلبة لا تُعد نسخة: تفشل المهمة ويصل بريد بذلك
-          for t in students subjects grades profiles; do
-            /usr/lib/postgresql/17/bin/pg_restore -l backup/public.dump | grep -q "TABLE DATA public $t " || { echo "::error::الجدول $t غير موجود في النسخة"; exit 1; }
-          done
-          tar czf "exam-backup-$STAMP.tar.gz" backup
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASSPHRASE" \
-            --symmetric --cipher-algo AES256 -o "exam-backup-$STAMP.tar.gz.gpg" "exam-backup-$STAMP.tar.gz"
-          rm -rf backup "exam-backup-$STAMP.tar.gz"
-          echo "STAMP=$STAMP" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v4
-        if: steps.cfg.outputs.enabled == 'true'
-        with:
-          name: exam-backup-${{ env.STAMP }}
-          path: exam-backup-*.gpg
-          retention-days: 30
