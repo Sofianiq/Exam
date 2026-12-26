@@ -28,11 +28,13 @@ const subscribe = (l: () => void) => {
 }
 
 /** خطوط وأوزان لا تستعملها الشاشة وتحتاجها المطبوعات: إن لم تُحمَّل مسبقاً خرجت أول ورقة بخط بديل */
-const PRINT_FONTS = ['700 12pt "IBM Plex Sans Arabic"', '500 12pt "Markazi Text"', '600 12pt "Markazi Text"', '400 12pt "Amiri"', '700 12pt "Amiri"']
+const PRINT_FONTS = ['700 12pt "IBM Plex Sans Arabic"', '500 12pt "Markazi Text"', '600 12pt "Markazi Text"', '700 12pt "Markazi Text"']
+/** بديل Times New Roman في القوائم الرسمية وقائمة القرار، للأجهزة التي لا تملكه: لا يُنزَّل لغيرها */
+const OFFICIAL_FONTS = [...PRINT_FONTS, '400 12pt "Amiri"', '700 12pt "Amiri"']
 /** النص يحدد الملفات المطلوبة: العربية والأرقام في ملفين */
 const SAMPLE = 'نتيجة 123'
 const canLoad = () => typeof document !== 'undefined' && !!document.fonts
-const loadPrintFonts = () => Promise.all(PRINT_FONTS.map((f) => document.fonts.load(f, SAMPLE))).catch(() => undefined)
+const loadPrintFonts = (fonts = PRINT_FONTS) => Promise.all(fonts.map((f) => document.fonts.load(f, SAMPLE))).catch(() => undefined)
 
 /** true أثناء الطباعة فقط. وتُحمَّل خطوط المطبوعات عند فتح أي صفحة تُطبع */
 export function usePrinting(): boolean {
@@ -43,16 +45,17 @@ export function usePrinting(): boolean {
 }
 
 /** وصلت خطوط المطبوعات؟ الصفحات التي تُقاس لتُقسم تنتظرها، فلا تُقاس بخط بديل ثم تُطبع بغيره (ثلاث ثوانٍ على الأكثر) */
-export function usePrintFonts(): boolean {
-  const [ready, setReady] = useState(() => !canLoad() || PRINT_FONTS.every((f) => document.fonts.check(f, SAMPLE)))
+export function usePrintFonts(official = false): boolean {
+  const fonts = official ? OFFICIAL_FONTS : PRINT_FONTS
+  const [ready, setReady] = useState(() => !canLoad() || fonts.every((f) => document.fonts.check(f, SAMPLE)))
   useEffect(() => {
     if (ready) return
     let on = true
-    void Promise.race([loadPrintFonts(), new Promise((r) => setTimeout(r, 3000))]).then(() => on && setReady(true))
+    void Promise.race([loadPrintFonts(fonts), new Promise((r) => setTimeout(r, 3000))]).then(() => on && setReady(true))
     return () => {
       on = false
     }
-  }, [ready])
+  }, [ready, fonts])
   return ready
 }
 

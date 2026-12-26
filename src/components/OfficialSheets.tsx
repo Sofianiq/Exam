@@ -245,7 +245,7 @@ interface Props {
 export function OfficialSheets({ groups, meta, show, departments, onReady }: Props) {
   const [laid, setLaid] = useState<{ groups: OfficialGroup[]; pages: SheetPage[] } | null>(null)
   const root = useRef<HTMLDivElement>(null)
-  const fonts = usePrintFonts()
+  const fonts = usePrintFonts(true)
   const pages = laid?.groups === groups ? laid.pages : null
   const colorOf = (g: OfficialGroup) => deptColor(departments, g.department.id)
 

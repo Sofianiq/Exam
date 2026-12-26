@@ -70,7 +70,7 @@ async function main() {
   await page.locator('[data-carried-exam] a', { hasText: examName }).first().click()
   await page.waitForSelector('[data-carried-note]')
   assert((await page.locator('[data-carried-note]').count()) === 2 && (await page.locator('main').innerText()).includes('درجته السابقة 38، وحُدّثت بامتحان التحميل في 2026-2027'), 'the student record shows the new grade, the old one and the exam year')
-  assert((await page.locator('[data-result-slip]').first().innerText()).includes('ناجح (كان محملاً)'), 'the printed result says the student had been carried')
+  assert((await page.locator('[data-result-slip]').first().textContent()).includes('ناجح (كان محملاً)'), 'the printed result says the student had been carried')
   await pickYear('y-2025')
   await page.goto(BASE + '#/class/d-cht/1/morning?tab=master&term=0')
   await page.waitForSelector('table.ms')

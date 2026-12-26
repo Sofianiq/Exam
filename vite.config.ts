@@ -33,7 +33,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
         // أيقونات التثبيت يجلبها نظام التشغيل عند الحاجة، فلا تُنزَّل مع كل إصدار على كل جهاز؛
-        // وخط نتيجة الطالب (Amiri) يُنزَّل عند أول فتح لصفحة تطبعها ثم يُحفظ
+        // وخط القوائم الرسمية البديل (Amiri) يُنزَّل عند أول فتح لها ثم يُحفظ
         globIgnores: ['**/icon-*.png', '**/amiri-*.woff2'],
         runtimeCaching: [
           {

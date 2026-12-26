@@ -7,29 +7,29 @@ export const FONT = {
   plexBold: '700 100px "IBM Plex Sans Arabic"',
   plexSemi: '600 100px "IBM Plex Sans Arabic"',
   plex: '500 100px "IBM Plex Sans Arabic"',
-  amiri: '400 100px "Amiri"',
-  amiriBold: '700 100px "Amiri"',
+  markazi: '500 100px "Markazi Text"',
+  markaziBold: '700 100px "Markazi Text"',
 } as const
 export type FitFont = (typeof FONT)[keyof typeof FONT]
 
 let ctx: CanvasRenderingContext2D | null | undefined
 const cache = new Map<string, number>()
 
-/** تقدير بلا متصفح: حروف عريضة (ص س ط…)، وضيقة (ا ل ر د…)، وما بينهما */
-const estimate = (text: string) => [...text].reduce((w, ch) => w + (/[صضطظسش]/.test(ch) ? 0.95 : /[الأإآرزدذوةه\s.،:()]/.test(ch) ? 0.36 : 0.6), 0)
+/** تقدير بلا متصفح: حروف عريضة (ص س ط…)، وضيقة (ا ل ر د…)، وما بينهما. خط Markazi أضيق */
+const estimate = (text: string, font: FitFont) => (font.includes('Markazi') ? 0.84 : 1) * [...text].reduce((w, ch) => w + (/[صضطظسش]/.test(ch) ? 0.95 : /[الأإآرزدذوةه\s.،:()]/.test(ch) ? 0.36 : 0.6), 0)
 
 /** عرض النص نسبةً إلى مقاس الخط */
 export function textWidth(text: string, font: FitFont): number {
-  if (typeof document === 'undefined' || !document.fonts?.check(font, text)) return estimate(text)
+  // المحفوظ مقيس بالخط نفسه، فلا يُسأل عن الخط ثانية (السؤال أبطأ من القياس)
   const key = `${font}|${text}`
-  let w = cache.get(key)
-  if (w == null) {
-    ctx ??= document.createElement('canvas').getContext('2d')
-    if (!ctx) return estimate(text)
-    ctx.font = font
-    w = ctx.measureText(text).width / 100
-    cache.set(key, w)
-  }
+  const known = cache.get(key)
+  if (known != null) return known
+  if (typeof document === 'undefined' || !document.fonts?.check(font, text)) return estimate(text, font)
+  ctx ??= document.createElement('canvas').getContext('2d')
+  if (!ctx) return estimate(text, font)
+  ctx.font = font
+  const w = ctx.measureText(text).width / 100
+  cache.set(key, w)
   return w
 }
 
@@ -48,10 +48,24 @@ function wrapped(words: number[], space: number, width: number): number {
   return lines
 }
 
-export function fitText(text: string, width: number, lines: number, max: number, font: FitFont = FONT.plexBold, min = 5.5): number {
+const split = (text: string, font: FitFont) => ({
   // المسافة غير القابلة للكسر جزء من كلمتها
-  const words = text.split(/[ \n]+/).filter(Boolean).map((w) => textWidth(w, font))
-  const space = textWidth(' ', font)
+  words: text.split(/[ \n]+/).filter(Boolean).map((w) => textWidth(w, font)),
+  space: textWidth(' ', font),
+})
+
+/** أضيق عرض يتسع به النص في سطر واحد، ثم في سطرين (نسبةً إلى مقاس الخط) */
+export function spans(text: string, font: FitFont): [one: number, two: number] {
+  const { words, space } = split(text, font)
+  const line = (from: number, to: number) => words.slice(from, to).reduce((a, w) => a + w, 0) + space * Math.max(0, to - from - 1)
+  const one = line(0, words.length)
+  let two = one
+  for (let i = 1; i < words.length; i++) two = Math.min(two, Math.max(line(0, i), line(i, words.length)))
+  return [one, two]
+}
+
+export function fitText(text: string, width: number, lines: number, max: number, font: FitFont = FONT.plexBold, min = 5.5): number {
+  const { words, space } = split(text, font)
   for (let size = max; size > min; size = Math.round((size - 0.1) * 10) / 10) {
     // هامش أمان 3% لاختلاف القياس بين الشاشة والطابعة
     if (wrapped(words, space, width / (size * PT * 1.03)) <= lines) return size
