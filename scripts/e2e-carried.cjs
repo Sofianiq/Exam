@@ -2,6 +2,7 @@
 const { chromium } = require('playwright')
 const path = require('path')
 const fs = require('fs')
+const { paperOf, pageOf, differences } = require('./verify-paper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://localhost:4173/'
 const OUT = process.env.SHOTS_DIR || path.join(__dirname, '..', 'test-results')
@@ -71,6 +72,15 @@ async function main() {
   await page.waitForSelector('[data-carried-note]')
   assert((await page.locator('[data-carried-note]').count()) === 2 && (await page.locator('main').innerText()).includes('درجته السابقة 38، وحُدّثت بامتحان التحميل في 2026-2027'), 'the student record shows the new grade, the old one and the exam year')
   assert((await page.locator('[data-result-slip]').first().textContent()).includes('ناجح (كان محملاً)'), 'the printed result says the student had been carried')
+  // وصفحة التحقق تقول ما تقوله الورقة (في تبويب من المتصفح نفسه: بيانات الوضع التجريبي محفوظة فيه)
+  const paper = await paperOf(page.locator('[data-result-slip]').first())
+  const vpage = await page.context().newPage()
+  await vpage.goto(`${BASE}#/verify/${paper.code}`)
+  await vpage.waitForSelector('[data-verdict]')
+  const verified = await pageOf(vpage)
+  const differs = differences(paper, verified)
+  assert(verified.status === 'ناجح (كان محملاً)' && differs.length === 0, `the verify page says the same (${verified.status}): ${differs.join(' | ')}`)
+  await vpage.close()
   await pickYear('y-2025')
   await page.goto(BASE + '#/class/d-cht/1/morning?tab=master&term=0')
   await page.waitForSelector('table.ms')

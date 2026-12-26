@@ -176,7 +176,8 @@ function verifiedRow(x: VerifiedSubject, settings: VerifiedResult['settings']): 
   const finalSpecial = override != null ? null : useR2 ? x.r2_special : x.special
   const finalPassed =
     override != null ? override >= pass : finalTotal != null ? (useR2 ? x.r2_passed : x.passed) : finalSpecial != null ? false : null
-  const byDecision = finalPassed === true && override == null && (useR2 ? !!x.r2_by_decision : !!x.by_decision)
+  // كما في computeRow: ولو كانت الدرجة مثبتة (بيانات النظام السابق)، فتقول الصفحة ما تقوله الورقة
+  const byDecision = finalPassed === true && (useR2 ? !!x.r2_by_decision : !!x.by_decision)
   return {
     coursework: null,
     finalSum: null,

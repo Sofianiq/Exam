@@ -2,6 +2,7 @@
 const { chromium } = require('playwright')
 const path = require('path')
 const fs = require('fs')
+const { paperOf, pageOf, differences } = require('./verify-paper.cjs')
 
 const BASE = process.env.BASE_URL || 'http://localhost:4173/'
 const OUT = process.env.SHOTS_DIR || path.join(__dirname, '..', 'test-results')
@@ -153,6 +154,15 @@ async function main() {
   const card = await text(page.locator('[data-student-decisions]'))
   assert(card.includes('استخدم 7 من 10') && card.includes('الكتاب ت م 3/8120 في 2027/06/30') && card.includes('اعتمدها'), `documented in the student record (${card.slice(0, 200)})`)
   assert((await page.locator('[data-result-slip]').first().innerText()).includes('ناجح بقرار'), 'the printed result says passed by decision')
+  // وصفحة التحقق تقول ما تقوله الورقة (في تبويب من المتصفح نفسه: بيانات الوضع التجريبي محفوظة فيه)
+  const paper = await paperOf(page.locator('[data-result-slip]').first())
+  const vpage = await page.context().newPage()
+  await vpage.goto(`${BASE}#/verify/${paper.code}`)
+  await vpage.waitForSelector('[data-verdict]')
+  const verified = await pageOf(vpage)
+  const differs = differences(paper, verified)
+  assert(verified.status === 'ناجح بقرار' && differs.length === 0, `the verify page says the same (${verified.status}): ${differs.join(' | ')}`)
+  await vpage.close()
   await shot('33-student-decisions')
   // درجة لها قرار لا تُعدَّل قبل إلغائه
   await page.goto(BASE + '#/health')
