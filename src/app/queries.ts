@@ -77,6 +77,18 @@ export const useCarriedExams = (subjectIds: string[]) => {
   })
 }
 
+/** قرارات السنة ودرجاتها (المقترحة والمعتمدة). null = قاعدة بيانات أقدم من الإصدار 15 لا تعرفها بعد */
+export const useDecisions = (yearId: string | undefined, enabled = true) =>
+  useQuery({
+    queryKey: ['decisions', yearId],
+    queryFn: () =>
+      backend.listDecisions(yearId!).catch((e) => {
+        if (e instanceof AppError && e.outdated) return null
+        throw e
+      }),
+    enabled: enabled && !!yearId,
+  })
+
 const EMPTY_GRADE = {
   cw_theory: null,
   cw_practical: null,

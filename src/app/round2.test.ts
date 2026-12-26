@@ -70,6 +70,12 @@ describe('round 2 follow-up', () => {
     const barred = barredFromRound2(subs, students, grades, now)
     expect([...barred]).toEqual([['b', 'half'], ['c', 'absence']])
     expect(round2Roster(subs[0], students, grades, now, barred).map((x) => x.id)).toEqual(['a', 'd'])
+    // من بلغ 50 بقرار الدور الأول لا دور ثانياً له في المادة، ومن قلّت به مواده عن النصف يحق له
+    const decided = grades.map((x) => (x.subject_id === 's1' && (x.student_id === 'a' || x.student_id === 'b') ? { ...x, decision: 25 } : x))
+    const after = barredFromRound2(subs, students, decided, now)
+    expect([...after.keys()]).toEqual(['c'])
+    expect(round2Roster(subs[0], students, decided, now, after).map((x) => x.id)).toEqual(['d'])
+    expect(round2Roster(subs[1], students, decided, now, after).map((x) => x.id)).toEqual(['b'])
     // السنوات السابقة بلا أثر، والقائمة غير المعتمدة لا يُحكم منها
     expect(barredFromRound2(subs, students, grades, settings).size).toBe(0)
     expect([...barredFromRound2(subs.map((x) => (x.id === 's4' ? { ...x, status: 'submitted' as const } : x)), students, grades, now)]).toEqual([['b', 'half']])

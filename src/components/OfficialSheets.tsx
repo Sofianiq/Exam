@@ -14,10 +14,11 @@ import {
   type Printed,
   type PrintedGroup,
 } from '../app/official'
+import { usePrintFonts } from '../app/print'
 import { round1RuleText } from '../lib/labels'
 import type { Round1Rules, Settings } from '../lib/types'
+import { PaperSheet, deptColor, deptTint, layoutProblems } from './PaperSheet'
 import { ScaledSheets } from './ScaledSheets'
-import { cx } from './ui'
 
 /** ما يُطبع: خلاصة الأعداد، ثم القوائم الثلاث (كل منها كتاب مستقل بترقيم صفحاته) */
 export type OfficialSection = 'summary' | ListKind
@@ -37,11 +38,6 @@ export interface OfficialMeta {
 const GAP = 16
 const SAFE = 10
 const SHEET_W = 794
-
-/** لون هادئ لكل قسم؛ والمرحلة الأعلى أغمق في رأس القائمة (CLAUDE.md القسم 12). للمطبوعات وحدها */
-const DEPT_COLORS = ['#2f5d7c', '#3f6b4f', '#7a5a2e', '#6b4a74', '#8a4b4b', '#3d6a70', '#5c5f33', '#4d5670']
-const tint = (hex: string, strength: number) =>
-  `rgb(${[1, 3, 5].map((i) => Math.round(255 - (255 - Number.parseInt(hex.slice(i, i + 2), 16)) * strength)).join(' ')})`
 
 /** الأعمدة وعرض كل منها بالمليمتر (null = ما يتبقى من عرض الصفحة) */
 type Column = [label: string, width: number | null]
@@ -74,54 +70,26 @@ interface SheetPage {
 }
 
 function Sheet({ page, meta, hidden, children }: { page: Pick<SheetPage, 'section' | 'no' | 'of'>; meta: OfficialMeta; hidden?: boolean; children?: ReactNode }) {
-  const signs: [string, string | null][] = [
-    ['رئيس اللجنة الامتحانية', meta.settings.committee_head_name],
-    ['عضو اللجنة الامتحانية', null],
-    ['عميد الكلية', meta.settings.dean_name],
-  ]
   return (
-    <section className={cx('of-sheet', hidden && 'hidden')} data-section={page.section} data-page={page.no} aria-label={`${SECTION_NAME[page.section]} — صفحة ${page.no} من ${page.of}`}>
-      <header className="of-head">
-        <div>
-          <div>جمهورية العراق</div>
-          <div>وزارة التعليم العالي والبحث العلمي</div>
-          <div>{meta.settings.university_name}</div>
-          <div>{meta.settings.college_name}</div>
-          <div>اللجنة الامتحانية</div>
-        </div>
-        <img src="./logo.png" alt="" width={84} height={84} />
-        <div className="of-ref">
-          <div>العدد:</div>
-          <div>التاريخ:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;/</div>
-        </div>
-      </header>
-      <h2 className="of-title">{page.section === 'summary' ? 'خلاصة النتائج النهائية للطلبة' : LIST_TITLE[page.section]}</h2>
-      <p className="of-sub">للعام الدراسي {meta.year}</p>
-      <div className="of-body">{children}</div>
-      <footer>
-        <div className="of-sign">
-          {signs.map(([label, name]) => (
-            <div key={label}>
-              <div className="of-sign-name">{name}</div>
-              <div>{label}</div>
-            </div>
-          ))}
-        </div>
-        <div className="of-meta">
-          <span>
-            صفحة {page.no} من {page.of}
-          </span>
-          {page.no === page.of && <span>إعداد: م.م سفيان محمد</span>}
-        </div>
-      </footer>
-    </section>
+    <PaperSheet
+      settings={meta.settings}
+      section={page.section}
+      label={SECTION_NAME[page.section]}
+      title={page.section === 'summary' ? 'خلاصة النتائج النهائية للطلبة' : LIST_TITLE[page.section]}
+      sub={`للعام الدراسي ${meta.year}`}
+      no={page.no}
+      of={page.of}
+      hidden={hidden}
+    >
+      {children}
+    </PaperSheet>
   )
 }
 
 function GroupTable({ group, list, from, to, cont, color }: { group: OfficialGroup; list: ListKind; from: number; to: number; cont: boolean; color: string }) {
   const cols = list === 'pass' ? PASS_COLS : FAIL_COLS
   const h = groupHead(group, list)
-  const style = { '--of-ink': color, '--of-tint': tint(color, 0.1 * Math.min(group.stage, 4) + 0.02) } as CSSProperties
+  const style = { '--of-ink': color, '--of-tint': deptTint(color, group.stage) } as CSSProperties
   return (
     <table className="of-table" data-group={group.key} data-list={list} style={style}>
       <Cols of={cols} />
@@ -277,14 +245,16 @@ interface Props {
 export function OfficialSheets({ groups, meta, show, departments, onReady }: Props) {
   const [laid, setLaid] = useState<{ groups: OfficialGroup[]; pages: SheetPage[] } | null>(null)
   const root = useRef<HTMLDivElement>(null)
+  const fonts = usePrintFonts()
   const pages = laid?.groups === groups ? laid.pages : null
-  const colorOf = (g: OfficialGroup) => DEPT_COLORS[Math.max(0, departments.findIndex((d) => d.id === g.department.id)) % DEPT_COLORS.length]
+  const colorOf = (g: OfficialGroup) => deptColor(departments, g.department.id)
 
   useLayoutEffect(() => {
     if (!pages || !root.current) return
     onReady(readPrinted(root.current), layoutProblems(root.current))
   }, [pages, show, meta, onReady])
 
+  if (!fonts) return null
   if (!pages) return <Measure groups={groups} meta={meta} colorOf={colorOf} onDone={(p) => setLaid({ groups, pages: p })} />
   return (
     <ScaledSheets width={SHEET_W}>
@@ -378,18 +348,4 @@ export function readPrinted(root: HTMLElement): Printed {
     rate: text(b, 'rate'),
   }))
   return { groups, summary }
-}
-
-/** الفحص البصري آلياً: لا محتوى يغطي التواقيع أو يتجاوز حدود الصفحة، ولا نص يخرج من خانته */
-export function layoutProblems(root: HTMLElement): string[] {
-  const out: string[] = []
-  for (const sheet of root.querySelectorAll<HTMLElement>('.of-sheet')) {
-    if (sheet.offsetParent === null) continue
-    const name = `${SECTION_NAME[sheet.dataset.section as OfficialSection]} — صفحة ${sheet.dataset.page}`
-    const body = sheet.querySelector<HTMLElement>('.of-body')!
-    if (body.scrollHeight > body.clientHeight + 1 || sheet.scrollHeight > sheet.clientHeight + 1) out.push(`${name}: المحتوى يتجاوز حدود الصفحة`)
-    if (body.scrollWidth > body.clientWidth + 1) out.push(`${name}: الجدول أعرض من الصفحة`)
-    if ([...sheet.querySelectorAll<HTMLElement>('td')].some((c) => c.scrollWidth > c.clientWidth + 1)) out.push(`${name}: نص أطول من خانته`)
-  }
-  return out
 }

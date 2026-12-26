@@ -473,7 +473,7 @@ export function Checkbox({ checked, onChange, label, disabled }: { checked: bool
   const id = useId()
   return (
     <label htmlFor={id} className={cx('inline-flex items-center gap-2 text-body max-sm:min-h-11', disabled ? 'opacity-50' : 'cursor-pointer')}>
-      <input id={id} type="checkbox" className="size-4 accent-[var(--primary)]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <input id={id} type="checkbox" className="size-4 shrink-0 accent-[var(--primary)]" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>
   )

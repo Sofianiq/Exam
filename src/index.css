@@ -1120,6 +1120,22 @@
 .of-notes p + p {
   margin-top: 2mm;
 }
+/* قائمة درجات القرار: نص الاستناد، والدرجة بعد القرار */
+.dc-basis {
+  margin-bottom: 3mm;
+  font-size: 12pt;
+  line-height: 1.7;
+  text-align: justify;
+}
+.dc-basis + .of-table {
+  margin-top: 0;
+}
+.dc-table {
+  font-size: 11pt;
+}
+.dc-after {
+  font-weight: 700;
+}
 .of-empty {
   margin-top: 20mm;
   text-align: center;

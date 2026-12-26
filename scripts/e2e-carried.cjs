@@ -33,6 +33,8 @@ async function main() {
     await page.waitForTimeout(300)
   }
   await page.click('aside a:has-text("الطلبة المحمّلون")')
+  // تفتح على القائمة متى اعتُمدت مواد من الفصل الثاني، وفي البيانات التجريبية صف مكتمل
+  await page.click('[role="tab"]:has-text("درجات امتحان التحميل")')
   await page.waitForSelector('[data-carried-exam="waiting"]')
   const stateOf = (st) => page.locator(`[data-carried-exam="${st}"]`).count()
   assert((await stateOf('waiting')) === 1 && (await stateOf('entered')) === 1 && (await stateOf('round2')) === 1 && (await stateOf('passed')) === 1, 'carried students of the previous year with the state of each exam')

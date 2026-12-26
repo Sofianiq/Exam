@@ -111,6 +111,12 @@ export function carriedEditBlock(
 export const canApproveCarried = canReview
 export const CARRIED_APPROVE_BLOCK = 'اعتماد درجات مواد التحميل وإلغاؤه من صلاحية اللجنة الامتحانية'
 
+/** درجات القرار: تُعدّ اللجنة والإدارة القائمة، وتعتمدها الإدارة العليا بعد المصادقة وتلغيها (CLAUDE.md القسم 3-ج) */
+export const canPrepareDecisions = canReview
+export const canApproveDecisions = isSuper
+export const DECISION_PREPARE_BLOCK = 'إعداد درجات القرار من صلاحية اللجنة الامتحانية والإدارة'
+export const DECISION_APPROVE_BLOCK = 'اعتماد درجات القرار من صلاحية مدير النظام والعميد ومعاونه'
+
 /** إعادة فتح السعي للتدريسي بعد رفعه أو اعتماده: لمدير النظام وحده */
 export const canReopenCoursework = (p: Who | null | undefined) => p?.role === 'admin'
 

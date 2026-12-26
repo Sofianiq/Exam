@@ -1,7 +1,7 @@
 import { Bell, DatabaseBackup } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button, Shape, cx } from '../../components/ui'
-import { fmtDateTime } from '../../lib/format'
+import { fmtDateTime, studentsText } from '../../lib/format'
 import { canEditSettings, canReview, canViewAll } from '../../lib/perm'
 import { LEVEL_LABEL, isActive, isForStaff, useAnnouncements, useSeenAnnouncements } from '../announcements'
 import { BACKUP_EVERY_DAYS, backupAgeDays, backupAgeText, backupDue } from '../backup'
@@ -11,10 +11,10 @@ import { Popover } from './popover'
 
 /**
  * مركز الإشعارات (الجرس): الإعلانات غير المقروءة، وتذكير النسخة الاحتياطية لمن يملك الإعدادات،
- * وما ينتظر إجراءً (قوائم التدقيق وطلبات إعادة النظر). العدد على الجرس = الإعلانات غير المقروءة + تذكير النسخة.
+ * وما ينتظر إجراءً (قوائم التدقيق ودرجات القرار وطلبات إعادة النظر). العدد على الجرس = الإعلانات غير المقروءة + تذكير النسخة.
  * لا بيانات جديدة: كلها من الاستعلامات نفسها التي تستعملها القائمة ولوحة المتابعة.
  */
-export function NotificationCenter({ pendingReview, newAppeals }: { pendingReview: number; newAppeals: number }) {
+export function NotificationCenter({ pendingReview, newAppeals, waitingDecision }: { pendingReview: number; newAppeals: number; waitingDecision: number }) {
   const s = useSession()
   const { profile } = s
   const annQ = useAnnouncements()
@@ -29,6 +29,7 @@ export function NotificationCenter({ pendingReview, newAppeals }: { pendingRevie
   const { busy, download } = useBackupDownload()
   const tasks = [
     canReview(profile) && pendingReview > 0 && { to: '/review', text: `قوائم بانتظار التدقيق: ${pendingReview}` },
+    waitingDecision > 0 && { to: '/decisions', text: `درجات قرار بانتظار الاعتماد: ${studentsText(waitingDecision)}` },
     canViewAll(profile) && newAppeals > 0 && { to: '/appeals', text: `طلبات إعادة النظر الجديدة: ${newAppeals}` },
   ].filter((x): x is { to: string; text: string } => !!x)
   const count = unread.length + (due ? 1 : 0)

@@ -55,7 +55,7 @@ const clean = (s: string) => s.replace(/[\s\u00a0\u200e\u200f\u2066-\u2069]+/g, 
 const asText = (c: number) => (c % 100 === 0 ? String(c / 100) : String(Number((c / 100).toFixed(2))))
 const classOf = (x: { department_id: string; stage: number; shift: string }) => `${x.department_id}|${x.stage}|${x.shift}`
 
-interface Outcome {
+export interface Outcome {
   /** open: غير محسومة */
   state: 'pass' | 'fail' | 'open'
   why?: 'unapproved' | 'missing' | 'round2' | 'postponed'
@@ -79,7 +79,7 @@ interface Outcome {
 
 const WORDS = { absent: 'غائب', banned: 'محروم', postponed: 'مؤجل' } as const
 
-function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings): Outcome {
+export function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings): Outcome {
   const out: Outcome = { state: 'open', total: null, word: '', exam: null, second: false, first: null, firstTotal: null, firstExam: null, firstBlank: false, fixedBelowExam: false, blank: false }
   if (sub.status !== 'approved') return { ...out, why: 'unapproved' }
   if (!g) return { ...out, why: 'missing' }

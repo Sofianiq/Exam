@@ -6,16 +6,18 @@ import { useToast } from '../components/feedback'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Card, EmptyState, LoadingBlock, PageHeader, Select, StatusMark } from '../components/ui'
 import { backend } from '../data'
+import { SCOPE_LABEL, letterDate } from '../lib/decisions'
 import { fmtDateTime, fmtNum } from '../lib/format'
 import { ACTION_LABEL, GENDER_LABEL, GRADE_FIELD_LABEL, RECORD_FIELD_LABEL, ROLE_LABEL, SHIFT_LABEL, SPECIAL_LABEL, STATUS_LABEL, STUDENT_STATUS_LABEL, stageShort } from '../lib/labels'
 import { canSeeAudit } from '../lib/perm'
-import type { AuditEntry, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from '../lib/types'
+import type { AuditEntry, MarkDecision, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
 
 const CATEGORIES: { value: string; label: string }[] = [
   { value: '', label: 'كل العمليات' },
   { value: 'grade.', label: 'الدرجات' },
   { value: 'carried.', label: 'درجات مواد التحميل' },
+  { value: 'decision.', label: 'درجات القرار' },
   { value: 'subject.', label: 'المواد وحالة القوائم' },
   { value: 'entry.', label: 'فتح وغلق الإدخال' },
   { value: 'student.', label: 'الطلبة' },
@@ -33,9 +35,9 @@ const CATEGORIES: { value: string; label: string }[] = [
 
 const PAGE = 50
 const tone = (a: string) =>
-  a.startsWith('grade.update') || a.startsWith('subject.returned') || a === 'entry.close' || a === 'carried.reopen'
+  a.startsWith('grade.update') || a.startsWith('subject.returned') || a === 'entry.close' || a === 'carried.reopen' || a === 'decision.revoke'
     ? 'warning'
-    : a.startsWith('subject.approved') || a === 'entry.open' || a === 'carried.approve'
+    : a.startsWith('subject.approved') || a === 'entry.open' || a === 'carried.approve' || a === 'decision.approve'
       ? 'success'
       : a.endsWith('delete')
         ? 'danger'
@@ -185,13 +187,15 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stri
 
 /** ما تغيّر فعلاً في العملية، بأي شكل سُجلت تفاصيلها */
 function changesOf(a: AuditEntry): Change[] {
-  const d = a.details as { old?: Vals; new?: Vals; changes?: { name: string; old?: Vals; new?: Vals }[]; from?: string; to?: string } | null
+  const d = a.details as { old?: Vals; new?: Vals; changes?: { name: string; old?: Vals; new?: Vals }[]; from?: string; to?: string; items?: { student: string; subject: string; before: number; after: number }[] } | null
   if (!d) return []
   const diff = (old: Vals, next: Vals, who?: string): Change[] => {
     const order = isGrade(a) ? Object.keys(GRADE_FIELD_LABEL) : [...new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])]
     return order.filter((k) => !NOISE.has(k) && !same(old?.[k], next?.[k])).map((k) => ({ who, field: k, old: old?.[k], next: next?.[k] }))
   }
   if (Array.isArray(d.changes)) return d.changes.flatMap((c) => diff(c.old, c.new, c.name))
+  // درجات القرار: كل طالب ومادة، والدرجة قبل القرار وبعده (وعند الإلغاء تعود كما كانت)
+  if (Array.isArray(d.items)) return d.items.map((x) => ({ who: `${x.student} — ${x.subject}`, field: 'total', old: a.action === 'decision.revoke' ? x.after : x.before, next: a.action === 'decision.revoke' ? x.before : x.after }))
   if (d.old || d.new) return diff(d.old, d.new)
   if (d.from && d.to) return [{ field: 'status', old: d.from, next: d.to }]
   return []
@@ -202,7 +206,9 @@ function fmtVal(k: string, v: unknown, deptName?: (id: string) => string | undef
   if (v == null || v === '') return '—'
   if (typeof v === 'boolean') return v ? 'نعم' : 'لا'
   if (k === 'approved_round') return ['غير معتمدة', 'معتمدة (الدور الأول)', 'معتمدة (الدور الثاني)'][Number(v)] ?? '—'
+  if (k === 'round') return v === 2 ? 'الثاني' : 'الأول'
   if (typeof v === 'number') return k === 'stage' ? stageShort(v) : fmtNum(v)
+  if (k === 'stages' && Array.isArray(v)) return v.map((x) => stageShort(Number(x))).join(' و')
   if (Array.isArray(v)) return k === 'extra_department_ids' ? v.map((x) => deptName?.(String(x)) ?? '؟').join('، ') || '—' : k === 'teacher_ids' ? `${v.length}` : 'عُدّل'
   const t = String(v)
   if (k === 'special' || k === 'r2_special') return SPECIAL_LABEL[t as SpecialCode] ?? t
@@ -211,6 +217,10 @@ function fmtVal(k: string, v: unknown, deptName?: (id: string) => string | undef
   if (k === 'role') return ROLE_LABEL[t as Role] ?? t
   if (k === 'department_id') return deptName?.(t) ?? t
   if (k === 'status') return STUDENT_STATUS_LABEL[t as StudentStatus] ?? STATUS_LABEL[t as SubjectStatus] ?? t
+  if (k === 'basis') return { student: 'للطالب', subject: 'لكل مادة' }[t] ?? t
+  if (k === 'scope') return SCOPE_LABEL[t as MarkDecision['scope']] ?? t
+  if (k === 'adds_to') return 'نعم'
+  if (k === 'letter_date') return letterDate(t)
   if (k === 'rounding') return { none: 'بدون تقريب', round: 'لأقرب عدد صحيح', ceil: 'إلى الأعلى دائماً' }[t] ?? t
   if (k === 'average_mode') return { simple: 'متوسط بسيط', weighted: 'موزون بالوحدات' }[t] ?? t
   return typeof v === 'object' ? 'عُدّل' : t
