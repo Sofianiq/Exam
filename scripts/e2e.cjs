@@ -456,19 +456,30 @@ async function main() {
   const slips = page.locator('.slip-preview [data-result-slip]')
   for (let i = 0; i < (await slips.count()); i++) {
     const one = slips.nth(i)
-    const settled = /^(ناجح|مكمل|راسب)/.test((await one.locator('.slip-summary .status .v').innerText()).trim())
+    const settled = /^(ناجح|مكمل|راسب)/.test((await one.locator('.slip-status .v').innerText()).trim())
     assert((await one.locator('img.slip-seal').count()) === (settled ? 1 : 0), 'committee seal printed on settled results only')
     assert((await one.locator('.slip-stamp').count()) === (settled ? 0 : 1), 'empty stamp place kept for unsettled results')
   }
   assert(await page.locator('.slip-preview img.slip-seal').first().evaluate((el) => el.complete && el.naturalWidth > 0), 'seal image loads')
   assert((await page.locator('.slip-preview [data-result-slip] svg[aria-label="رمز التحقق من النتيجة"]').count()) === 2, 'two copies with a QR code each')
   // لا يتجاوز محتوى النتيجة إطارها، والخط الأكاديمي محمّل
-  assert(await page.locator('.slip-preview .slip-frame').evaluateAll((all) => all.every((f) => f.scrollHeight <= f.clientHeight + 1 && f.scrollWidth <= f.clientWidth + 1)), 'the result fits its frame')
+  const fits = () => page.locator('.slip-preview .slip-frame').evaluateAll((all) => all.every((f) => f.scrollHeight <= f.clientHeight + 1 && f.scrollWidth <= f.clientWidth + 1 && Math.max(...[...f.querySelectorAll('.slip-row, .slip-notes')].map((x) => x.getBoundingClientRect().bottom)) <= f.querySelector('.slip-foot').getBoundingClientRect().top + 1))
+  assert(await fits(), 'the result fits its frame, and the subjects end above the signatures')
+  assert(!slipText.includes('سُلّم') && !/90\s*–\s*100/.test(slipText), 'no grade scale on the printed result (decision of 2026-12-26)')
+  // العنوان في الوسط، وأصغر من اسم الطالب بوضوح (قرار المستخدم 2026-12-26)
+  const title = await page.locator('.slip-preview .slip-frame').first().evaluate((f) => {
+    const mid = (r) => (r.left + r.right) / 2
+    const text = document.createRange()
+    text.selectNodeContents(f.querySelector('h1'))
+    const size = (x) => parseFloat(getComputedStyle(f.querySelector(x)).fontSize)
+    return { off: Math.abs(mid(text.getBoundingClientRect()) - mid(f.getBoundingClientRect())), ratio: size('h1') / size('.slip-info .who') }
+  })
+  assert(title.off < 2 && title.ratio < 0.75, `result title centred and smaller than the student name (${title.ratio.toFixed(2)})`)
   // ولا يتراكب نصان في الوثيقة
   const overlap = await page.locator('.slip-preview .slip-frame').first().evaluate((f) => {
     const scale = f.getBoundingClientRect().width / f.offsetWidth
-    const leaf = 'span, b, dd, dt, h1, p, td, th, img, i'
-    const boxes = [...f.querySelectorAll(leaf)].filter((x) => !x.closest('.slip-ground') && !x.querySelector(leaf) && (x.textContent.trim() || x.tagName === 'IMG')).map((x) => [x, x.getBoundingClientRect()])
+    const leaf = 'span, b, dd, dt, h1, h2, p, small, img, i'
+    const boxes = [...f.querySelectorAll(leaf)].filter((x) => !x.querySelector(leaf) && (x.textContent.trim() || x.tagName === 'IMG')).map((x) => [x, x.getBoundingClientRect()])
     for (let i = 0; i < boxes.length; i++)
       for (let j = i + 1; j < boxes.length; j++) {
         const [r, q] = [boxes[i][1], boxes[j][1]]
@@ -479,7 +490,7 @@ async function main() {
     return ''
   })
   assert(!overlap, `no overlapping text in the result (${overlap})`)
-  assert(await page.evaluate(() => document.fonts.check('700 12pt "Amiri"', 'نتيجة 123')), 'result typeface loaded before printing')
+  assert(await page.evaluate(() => document.fonts.check('700 12pt "Markazi Text"', 'نتيجة 123')), 'result typeface loaded before printing')
   // ورقة A4 كاملة بدل نصفها
   await page.click('button:has-text("ورقة A4 كاملة")')
   await stubPrint()
@@ -496,8 +507,8 @@ async function main() {
   log('student page: all subjects + official result (two copies on A4, or one full page; signatures, committee seal, QR)')
 
   // ===== حجب نتيجة طالب مؤقتاً =====
-  const heldName = (await page.locator('.slip-preview [data-result-slip] .slip-info .name dd').first().innerText()).trim()
-  const heldCode = (await page.locator('.slip-preview [data-result-slip] .slip-meta b').first().innerText()).trim()
+  const heldName = (await page.locator('.slip-preview [data-result-slip] .slip-info .who').first().innerText()).trim()
+  const heldCode = (await page.locator('.slip-preview [data-result-slip] .slip-meta dd[dir="ltr"]').first().innerText()).trim()
   await page.click('button:has-text("حجب النتيجة")')
   await page.fill('[role="dialog"] textarea', 'يرجى مراجعة اللجنة الامتحانية.')
   await page.click('[role="dialog"] button:has-text("حجب النتيجة")')
@@ -527,11 +538,15 @@ async function main() {
   assert((await page.locator('.print-only [data-result-slip]').count()) === 23, 'one printable result per student, withheld one excluded (23)')
   assert((await page.locator('.print-only .slip-sheet').count()) === 12, 'two results per A4 landscape page (12 pages)')
   await page.emulateMedia({ media: 'screen' })
+  // لكل فصل لون واحد: في عمودي النتيجة السنوية وفي جدول نتيجة الفصل
+  const colour = (x) => page.locator(`.slip-preview ${x}`).first().evaluate((el) => `${getComputedStyle(el).backgroundColor} ${getComputedStyle(el).color}`)
+  const firstTerm = await colour('.slip-courses.is-one .slip-row.head')
   await page.click('button[role="tab"]:has-text("الفصلان معاً")')
-  await page.waitForSelector('.slip-preview .slip-group:has-text("الفصل الثاني")')
+  await page.waitForSelector('.slip-preview .slip-courses.is-two h2:has-text("الفصل الثاني")')
+  const terms = [await colour('.slip-courses.is-two h2:has-text("الفصل الأول")'), await colour('.slip-courses.is-two h2:has-text("الفصل الثاني")')]
+  assert(terms[0] !== terms[1] && terms[0] === firstTerm && !terms.some((x) => x.startsWith('rgba(0, 0, 0, 0)')), `each semester has its own colour (${terms.join(' / ')})`)
   // النتيجة السنوية (أكثر المواد) تبقى داخل إطارها مع الختم دون اقتطاع
-  const clipped = await page.locator('.slip-preview .slip-frame').evaluateAll((els) => els.filter((el) => el.scrollHeight > el.clientHeight + 1).length)
-  assert(clipped === 0, 'annual result with the seal fits its half page')
+  assert(await fits(), 'annual result with the seal fits its half page')
   await page.click('button[role="tab"]:has-text("الفصل الأول")')
   await page.click('button[role="tab"]:has-text("مكمل")')
   await page.emulateMedia({ media: 'print' })
@@ -539,8 +554,8 @@ async function main() {
   const carry = await page.locator('.print-only [data-result-slip]').count()
   assert(carry > 0 && carry < 24, `carry filter prints a subset (${carry})`)
   assert((await page.locator('.print-only [data-result-slip]').first().innerText()).includes('المواد المكمل فيها'), 'carry result names the subject(s)')
-  const code = (await page.locator('.print-only [data-result-slip] .slip-meta b').first().innerText()).trim()
-  const carriedName = (await page.locator('.print-only [data-result-slip] .slip-info .name dd').first().innerText()).trim()
+  const code = (await page.locator('.print-only [data-result-slip] .slip-meta dd[dir="ltr"]').first().innerText()).trim()
+  const carriedName = (await page.locator('.print-only [data-result-slip] .slip-info .who').first().innerText()).trim()
   await page.emulateMedia({ media: 'screen' })
   await shot('11b-results')
   log(`results page: department/stage/term filters, ${carry} مكمل, 2 results per page`)

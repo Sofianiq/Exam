@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { englishNames, formatCode, slipMetrics, slipModel, slipNotes } from '../components/ResultSlip'
-import { gradeRanges } from '../lib/calc'
+import { englishNames, formatCode, resultTitle, slipModel, slipNotes } from '../components/ResultSlip'
 import type { CurriculumItem, Grade, Settings, Student, Subject, VerifiedResult, VerifiedSubject } from '../lib/types'
 import { buildClassResults, buildStudentReport, buildVerifiedReport, officialGrade, rowFromVerified } from './results'
 
@@ -308,32 +307,21 @@ describe('public verification', () => {
     expect(barred[0]).toContain('غياب بلا عذر (المادة 8 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026)')
   })
 
+  it('عنوان النتيجة المطبوعة: لا يُسمى المكمل ولا المؤجل «نتيجة نهائية»', () => {
+    expect(resultTitle('pass', 0)).toBe('النتيجة النهائية')
+    expect(resultTitle('pass_carry', 0)).toBe('النتيجة النهائية')
+    expect(resultTitle('fail', 0)).toBe('النتيجة النهائية')
+    expect(resultTitle('carry', 0)).toBe('نتيجة الدور الأول')
+    expect(resultTitle('carry', 1)).toBe('نتيجة الفصل')
+    expect(resultTitle('incomplete', 0)).toBe('النتيجة السنوية')
+    expect(resultTitle('postponed', 0)).toBe('حالة الطالب')
+    expect(resultTitle('withdrawn', 2)).toBe('حالة الطالب')
+  })
+
   it('أسماء المواد بالإنكليزية من الخطة: بالمرحلة والفصل والاسم نفسه مهما كُتبت همزته', () => {
     const item = (stage: number, term: 1 | 2, name: string, name_en: string | null) => ({ stage, term, name, name_en }) as CurriculumItem
     const map = englishNames([item(2, 1, 'أمراض انتقالية 1', 'Communicable Diseases 1'), item(1, 1, 'اللغة العربية', 'Arabic Language'), item(2, 2, 'صحة بيئة 2', null)], 2)
     expect([...map.values()]).toEqual(['Communicable Diseases 1'])
     expect(englishNames([item(2, 1, 'امراض انتقالية 1', 'X')], 2).keys().next().value).toBe(map.keys().next().value)
-  })
-
-  it('سُلّم التقديرات: حدود كل تقدير من الإعدادات', () => {
-    expect(gradeRanges(settings.grade_scale).map((g) => [g.label, g.from, g.to])).toEqual([
-      ['امتياز', 90, 100],
-      ['جيد جداً', 80, 89],
-      ['جيد', 70, 79],
-      ['متوسط', 60, 69],
-      ['مقبول', 50, 59],
-      ['ضعيف', null, 49],
-    ])
-  })
-
-  it('slipMetrics: صف أضيق كلما زادت المواد، ولا تتجاوز الصفوف المكان المتاح، والسطور الإضافية تُخصم منه', () => {
-    const rows = [5, 8, 10, 12, 13, 16, 18, 22, 26].map((n) => ({ n, ...slipMetrics(n) }))
-    for (const [i, r] of rows.entries()) {
-      expect(r.row * r.n).toBeLessThanOrEqual(r.compact ? 85.5 : 63.6)
-      if (i && rows[i - 1].compact === r.compact) expect(r.row).toBeLessThanOrEqual(rows[i - 1].row)
-      expect(r.font).toBeGreaterThanOrEqual(5.8)
-    }
-    expect(rows.map((r) => r.compact)).toEqual([false, false, false, false, true, true, true, true, true])
-    expect(slipMetrics(10, 2).row).toBeLessThan(slipMetrics(10).row)
   })
 })

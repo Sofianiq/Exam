@@ -230,7 +230,7 @@ export function DecisionSheets(props: DecisionSheetsProps) {
   const [laid, setLaid] = useState<{ rows: DecisionRow[]; pages: PagePart[][] } | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLDivElement>(null)
-  const fonts = usePrintFonts()
+  const fonts = usePrintFonts(true)
   const pages = laid?.rows === rows ? laid.pages : null
   const groups = [...new Set(rows.map((r) => classOf(r.student)))].map((k) => rows.filter((r) => classOf(r.student) === k))
   const cap = capOf(decision, decisions)

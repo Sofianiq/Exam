@@ -1005,6 +1005,40 @@
   background: color-mix(in srgb, var(--danger) 22%, var(--surface));
 }
 
+/* خط Amiri: بديل Times New Roman للقوائم الرسمية على الأجهزة التي لا تملكه */
+@font-face {
+  font-family: 'Amiri';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../node_modules/@fontsource/amiri/files/amiri-arabic-400-normal.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+@font-face {
+  font-family: 'Amiri';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('../node_modules/@fontsource/amiri/files/amiri-arabic-700-normal.woff2') format('woff2');
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-088E, U+0890-0891, U+0897-08E1, U+08E3-08FF, U+200C-200E, U+FB50-FDFF, U+FE70-FE74, U+FE76-FEFC;
+}
+@font-face {
+  font-family: 'Amiri';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url('../node_modules/@fontsource/amiri/files/amiri-latin-400-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+2000-200B, U+2010-206F, U+2212;
+}
+@font-face {
+  font-family: 'Amiri';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url('../node_modules/@fontsource/amiri/files/amiri-latin-700-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+2000-200B, U+2010-206F, U+2212;
+}
+
 /* ===== القوائم الرسمية: صفحات A4 عمودية بترويسة وتواقيع في كل صفحة (CLAUDE.md القسم 12) =====
    ألوانها ثابتة (لا رموز الشاشة) فلا يغيّرها الوضع الداكن ولا أي تعديل في الواجهة. */
 .of-sheet {
