@@ -2,7 +2,7 @@ import { Fragment, type CSSProperties } from 'react'
 import { MS_SHOW_LABEL, TOTALS_CAPTION, groupTitle, groupUnits, masterCell, masterGroups, masterTotals, type MsCell, type MsGroup, type MsOrder, type MsShow } from '../app/masterLayout'
 import { MS_HEIGHT, MS_PAGE_ROWS, MS_SHEET, RESULT_PT, fitDigits, msLayout, msPages, statusBrief, type MsLayout, type MsPage } from '../app/masterPages'
 import { atYearEnd, overallGrade, type ClassResults, type StudentResultRow } from '../app/results'
-import { FONT, fitText } from '../app/textFit'
+import { FONT, fitText, keepNumber } from '../app/textFit'
 import { bandCounts } from '../lib/calc'
 import { fmtDate, fmtNum, fmtPct } from '../lib/format'
 import { SHIFT_LONG, TERM_LABEL, stageShort } from '../lib/labels'
@@ -26,8 +26,6 @@ export interface MasterPrintProps {
   year: string
 }
 
-/** «اللغة العربية 1»: لا ينفرد الرقم في سطر */
-const keepNumber = (name: string) => name.replace(/\s+(\S{1,2})$/, '\u00a0$1')
 const mm = (v: number) => `${Math.round(v * 1000) / 1000}mm`
 const pt = (v: number) => `${v}pt`
 const TONE: Partial<Record<NonNullable<MsCell['tone']>, string>> = { r2: 'mp-r2', carried: 'mp-carried', updated: 'mp-updated', fail: 'mp-fail', special: 'mp-special' }

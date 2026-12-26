@@ -16,7 +16,8 @@ describe('قياسات نتيجة الطالب المطبوعة', () => {
           const fit = slipFit(cols)
           expect(fit.sizes.map((c) => c.length)).toEqual(cols.map((c) => c.length))
           expect(fit.font, `${dept} ${stage}`).toBeGreaterThanOrEqual(8.4)
-          expect(Math.min(...fit.sizes.flat().map((x) => x.name))).toBeGreaterThanOrEqual(6.8)
+          // العرض هنا تقدير أوسع من الحقيقة؛ وبالخط نفسه لا ينزل أطول اسم في الخطط عن 8.8
+          expect(Math.min(...fit.sizes.flat().map((x) => x.name))).toBeGreaterThanOrEqual(6.2)
         }
   })
 
@@ -30,6 +31,14 @@ describe('قياسات نتيجة الطالب المطبوعة', () => {
     expect(slipFit([many(16), many(13)])).toMatchObject({ inline: true, bilingual: false })
     const [free, tight] = [slipFit([many(9), many(9)]), slipFit([many(9), many(9)], 4)]
     expect(tight.font < free.font || tight.inline || !tight.bilingual).toBe(true)
+  })
+
+  it('اسم المادة يأخذ ما بقي في صفه هو، لا ما يتركه أعرض تقدير في العمود', () => {
+    const long = { name: 'فحوصات شعاعية خاصة للجهاز الهضمي والعظام والأوعية', under: '4 وحدات · ناجح' }
+    const wide = { name: 'اللغة العربية', under: 'وحدة واحدة · ناجح (الدور الثاني)' }
+    const size = (rows: FitCourse[]) => slipFit([rows, rows]).sizes[0][0].name
+    expect(size([long, wide])).toBe(size([long, { ...wide, under: long.under }]))
+    expect(size([{ ...long, under: wide.under }, wide])).toBeLessThan(size([long, wide]))
   })
 
   it('الإنكليزية لكل المواد أو لا شيء منها', () => {

@@ -64,6 +64,15 @@ export function spans(text: string, font: FitFont): [one: number, two: number] {
   return [one, two]
 }
 
+/** عدد الأسطر التي يشغلها نص في عرض معلوم (مم) بمقاس معلوم، كما يكسره المتصفح بين الكلمات */
+export function lineCount(text: string, width: number, size: number, font: FitFont): number {
+  const { words, space } = split(text, font)
+  return wrapped(words, space, width / (size * PT * 1.03))
+}
+
+/** يُبقي الرقم الأخير مع الكلمة قبله: «التخدير 2»، وبالإنكليزية «Terminology (2)» إذا كان tail = 3 */
+export const keepNumber = (name: string, tail: 2 | 3 = 2) => name.replace(tail === 2 ? /\s+(\S{1,2})$/ : /\s+(\S{1,3})$/, '\u00a0$1')
+
 export function fitText(text: string, width: number, lines: number, max: number, font: FitFont = FONT.plexBold, min = 5.5): number {
   const { words, space } = split(text, font)
   for (let size = max; size > min; size = Math.round((size - 0.1) * 10) / 10) {

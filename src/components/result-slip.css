@@ -1,6 +1,6 @@
 /* نتيجة الامتحانات النهائية للطالب: نصف ورقة A4 أفقية، نتيجتان في الورقة (src/components/ResultSlip.tsx، CLAUDE.md القسم 12).
-   بالأسود والرمادي وخط Markazi، بقياسات ثابتة: لا تتبع رموز الشاشة ولا الوضع الداكن. لا إطار ولا زخرفة: التسلسل بالحجم والوزن.
-   مقاس خط المواد وعدد صفوفها من slipFit (‎--fs و‎--n). */
+   بالأسود والرمادي ولون لكل فصل، وخط Markazi، بقياسات ثابتة: لا تتبع رموز الشاشة ولا الوضع الداكن. لا إطار ولا زخرفة: التسلسل بالحجم والوزن.
+   مقاس خط المواد وعدد صفوفها من slipFit (‎--fs و‎--n)، ومقاس الملاحظات وسطرها من slipLayout.ts. */
 @font-face {
   font-family: 'Markazi Text';
   font-style: normal;
@@ -22,7 +22,6 @@
   --s-ink: #16181c;
   --s-muted: #555a62;
   --s-hair: #c9c9c6;
-  --s-gold: #7f5e17;
   --s-gold-light: #d8b45f;
   --s-amber: #94420a;
   --s-red: #a11d1a;
@@ -72,7 +71,7 @@
   display: flex;
   align-items: center;
   gap: 3.4mm;
-  padding-bottom: 3.4mm;
+  padding-bottom: 3mm;
   border-bottom: 1.1mm solid var(--s-ink);
 }
 .slip-head img {
@@ -107,18 +106,17 @@
   color: var(--s-ink);
 }
 .slip-title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  margin-top: 2.6mm;
+  margin-top: 1.9mm;
+  text-align: center;
 }
 .slip-title h1 {
-  font-size: 23pt;
+  font-size: 13pt;
   font-weight: 700;
-  line-height: 1.12;
+  line-height: 1.08;
 }
 .slip-title p {
-  font-size: 11.4pt;
+  font-size: 10pt;
+  line-height: 1.12;
   color: var(--s-muted);
 }
 
@@ -127,7 +125,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 48mm;
   gap: 5mm;
-  margin-top: 3mm;
+  margin-top: 2.6mm;
 }
 .slip-info {
   display: flex;
@@ -220,13 +218,27 @@
   color: var(--s-ink);
 }
 
+/* لون لكل فصل يميّزه في العنوان وشريط المواد: أخضر الكلية للأول وكحلي للثاني (قرار المستخدم 2026-12-26).
+   والاسم مكتوب دائماً، فلا يعتمد التمييز على اللون في الطباعة بالأسود */
+.slip-sheet .sem-1 {
+  --sem: #0c4a34;
+  --sem-tint: #dfece4;
+}
+.slip-sheet .sem-2 {
+  --sem: #1d3d6b;
+  --sem-tint: #dfe8f4;
+}
+.slip-title b {
+  color: var(--sem);
+}
+
 /* ===== المواد: عمودان للفصلين صفوفهما متحاذية، أو جدول واحد لنتيجة الفصل ===== */
 .slip-courses {
   display: grid;
   flex: 1 1 0;
   align-content: start;
   min-height: 0;
-  margin-top: 3.4mm;
+  margin-top: 3mm;
 }
 .slip-courses.is-two {
   grid-template-columns: 1fr 1fr;
@@ -243,11 +255,13 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding-bottom: 0.9mm;
-  border-bottom: 0.5mm solid var(--s-ink);
-  font-size: 14pt;
+  padding: 0.9mm 1.4mm 0.8mm;
+  border-bottom: 0.5mm solid var(--sem);
+  background: var(--sem-tint);
+  font-size: 13pt;
   font-weight: 700;
   line-height: 1.1;
+  color: var(--sem);
 }
 .slip-courses h2 span {
   font-size: 10.4pt;
@@ -257,7 +271,7 @@
 .slip-courses h2 b {
   margin-inline-end: 1.4mm;
   font-size: 11.6pt;
-  color: var(--s-gold);
+  color: var(--sem);
 }
 .slip-row {
   display: grid;
@@ -265,7 +279,7 @@
   align-items: center;
   column-gap: 2.4mm;
   box-sizing: border-box;
-  padding-block: 0.7mm;
+  padding: 0.7mm 1.4mm;
   border-bottom: 0.15mm solid var(--s-hair);
 }
 .slip-row .name b,
@@ -329,10 +343,12 @@
   text-align: start;
 }
 .is-one .slip-row.head {
-  padding-block: 0 0.9mm;
-  border-bottom: 0.5mm solid var(--s-ink);
-  font-size: 10pt;
-  color: var(--s-muted);
+  padding-block: 1.1mm 1mm;
+  border-bottom: 0.5mm solid var(--sem);
+  background: var(--sem-tint);
+  font-size: 10.4pt;
+  font-weight: 700;
+  color: var(--sem);
 }
 /* غير المجتازة تُقرأ بالوزن أيضاً، لا باللون وحده */
 .slip-row.tone-carry :is(.mark, .mark-note),
@@ -353,7 +369,7 @@
 .slip-notes {
   grid-column: 1 / -1;
   padding-top: 2mm;
-  font-size: 10pt;
+  font-size: var(--note-fs);
   line-height: var(--note);
   color: var(--s-muted);
 }

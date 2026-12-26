@@ -6,14 +6,18 @@ const PT = 25.4 / 72
 /** عرض محتوى النتيجة بين هامشيها، والمسافة بين عمودي الفصلين */
 export const SLIP_WIDTH = 131.5
 export const SLIP_GAP = 7
-const COLUMN = (SLIP_WIDTH - SLIP_GAP) / 2
 /** أعمدة نتيجة الفصل الواحد: التسلسل، والوحدات، والتقدير، والنتيجة (والمادة ما بقي) */
-export const SINGLE = { no: 6, units: 14, grade: 21, note: 20, gap: 2 }
+const SINGLE = { no: 6, units: 14, grade: 21, note: 20, gap: 2 }
+/** هامش النص من طرفي شريط الفصل وصفوف مواده */
+const INSET = 1.4
+const COLUMN = (SLIP_WIDTH - SLIP_GAP) / 2 - 2 * INSET
+const SINGLE_NAME = SLIP_WIDTH - 2 * INSET - SINGLE.no - SINGLE.units - SINGLE.grade - SINGLE.note - 4 * SINGLE.gap
 
 /** ارتفاع ما يتسع لصفوف المواد والملاحظات تحتها (مم)، مقيس على الورقة المطبوعة */
-const ROOM = { two: 94, one: 95 }
-/** سطر الملاحظات (مم) */
+const ROOM = { two: 95.7, one: 96.3 }
+/** سطر الملاحظات (مم)، ومقاس خطها (بالنقطة) */
 export const NOTE_LINE = 4.3
+export const NOTE_SIZE = 10
 
 export interface FitCourse {
   name: string
@@ -73,8 +77,9 @@ export function slipFit(columns: FitCourse[][], notes = 0): SlipFit {
     const under = (x: Measured) => x.under * font * UNDER * PT * 1.04
     // «جيد جداً» أعرض تقدير: 3 أضعاف مقاس الخط
     const mark = 3 * font * 1.05 * PT
-    const widths = measured.map((c) => (two ? COLUMN - 2.4 - Math.max(...c.map((x) => (inline ? under(x) + 1.6 + mark : Math.max(under(x), mark)))) : SLIP_WIDTH - SINGLE.no - SINGLE.units - SINGLE.grade - SINGLE.note - 4 * SINGLE.gap))
-    const sized = measured.map((c, i) => c.map((x) => course(x, widths[i], font, bilingual)))
+    // ما يبقى لاسم المادة في صفها: الصف كله إلا التقدير وما تحته
+    const width = (x: Measured) => (two ? COLUMN - 2.4 - (inline ? under(x) + 1.6 + mark : Math.max(under(x), mark)) : SINGLE_NAME)
+    const sized = measured.map((c) => c.map((x) => course(x, width(x), font, bilingual)))
     // التقدير وتحته الوحدات والنتيجة: أقل ارتفاع للصف في عمودي الفصلين
     const side = !two ? font * 1.05 * PT : inline ? font * 1.05 * PT : font * 1.05 * PT + font * UNDER * PT * 1.12 + 0.5
     let height = 0

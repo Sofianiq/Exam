@@ -1,8 +1,8 @@
 import qrcode from 'qrcode-generator'
 import { useMemo, type CSSProperties } from 'react'
 import { usePrintFonts } from '../app/print'
-import { NOTE_LINE, SLIP_WIDTH, slipFit, type CourseSize } from '../app/slipLayout'
-import { FONT, fitText, textWidth } from '../app/textFit'
+import { NOTE_LINE, NOTE_SIZE, SLIP_WIDTH, slipFit, type CourseSize } from '../app/slipLayout'
+import { FONT, fitText, keepNumber, lineCount } from '../app/textFit'
 import { overallGrade, type ReportSection, type StudentReport } from '../app/results'
 import { type ResultStatus, type Round1Bar, type RowResult, type StudentSummary } from '../lib/calc'
 import { counted, fmtDate, yearLabel as isolatedYear } from '../lib/format'
@@ -227,13 +227,18 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
   const m = slipModel(student, report, scope)
   const two = m.sections.length > 1
   const notes = slipNotes(m, scope)
-  const names = m.failed.join('، ')
-  const cleared = m.cleared && `${m.cleared.names.join('، ')} — امتحان ${isolatedYear(m.cleared.year)}`
-  const linesOf = (text: string) => Math.ceil((textWidth(text, FONT.markaziBold) * 10.4 * (25.4 / 72)) / SLIP_WIDTH)
+  // «التخدير 2»: لا ينفرد رقم المادة في سطر
+  const list = (all: string[]) => all.map((x) => keepNumber(x)).join('، ')
+  const names = list(m.failed)
+  const cleared = m.cleared && `${list(m.cleared.names)} — امتحان ${isolatedYear(m.cleared.year)}`
+  const linesOf = (text: string) => lineCount(text, SLIP_WIDTH, NOTE_SIZE, FONT.markaziBold)
   const noteLines = (names ? linesOf(`${m.failedTitle}: ${names}`) : 0) + (cleared ? linesOf(`${CLEARED_TITLE}: ${cleared}`) : 0) + notes.reduce((a, x) => a + linesOf(x), 0)
-  const en = (term: Term, name: string) => english?.get(planKey(term, name))
+  const en = (term: Term, name: string) => {
+    const x = english?.get(planKey(term, name))
+    return x && keepNumber(x, 3)
+  }
   const fit = slipFit(
-    m.sections.map((sec) => sec.rows.map((r) => ({ name: r.name, en: en(sec.term, r.name), under: underGrade(r) }))),
+    m.sections.map((sec) => sec.rows.map((r) => ({ name: keepNumber(r.name), en: en(sec.term, r.name), under: underGrade(r) }))),
     noteLines,
   )
   const rows = Math.max(0, ...m.sections.map((x) => x.rows.length))
@@ -242,7 +247,7 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
   const [word, detail] = splitStatus(m.status === 'incomplete' ? 'غير مكتملة' : m.statusText)
   const course = (sec: SlipSection, r: SlipRow, size: CourseSize) => (
     <div className="name">
-      <b style={{ fontSize: `${size.name}pt` }}>{r.name}</b>
+      <b style={{ fontSize: `${size.name}pt` }}>{keepNumber(r.name)}</b>
       {fit.bilingual && (
         <i dir="ltr" style={{ fontSize: `${size.en}pt` }}>
           {en(sec.term, r.name)}
@@ -251,7 +256,7 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
     </div>
   )
   return (
-    <article className="slip" style={{ '--fs': `${fit.font}pt`, '--n': rows, '--note': `${NOTE_LINE}mm` } as CSSProperties} data-result-slip>
+    <article className="slip" style={{ '--fs': `${fit.font}pt`, '--n': rows, '--note': `${NOTE_LINE}mm`, '--note-fs': `${NOTE_SIZE}pt` } as CSSProperties} data-result-slip>
       <div className="slip-frame">
         <header className="slip-head">
           <img src="./logo.png" alt="شعار الجامعة" />
@@ -276,7 +281,7 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
         <div className="slip-title">
           <h1>نتيجة الامتحانات النهائية</h1>
           <p>
-            {scopeLabel(scope)}، {yearLabel}
+            {scope === 0 ? scopeLabel(scope) : <b className={`sem-${scope}`}>{scopeLabel(scope)}</b>}، {yearLabel}
           </p>
         </div>
 
@@ -338,7 +343,7 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
         <div className={cx('slip-courses', two ? 'is-two' : 'is-one', two && fit.inline && 'is-inline')}>
           {two &&
             m.sections.map((sec, c) => (
-              <section key={sec.term}>
+              <section key={sec.term} className={`sem-${sec.term}`}>
                 <h2 style={{ gridColumn: c + 1, gridRow: 1 }}>
                   {TERM_LABEL[sec.term]}
                   <span>
@@ -358,7 +363,7 @@ export function ResultSlip({ student, dept, yearLabel, settings, report, scope, 
             ))}
           {!two && m.sections.length > 0 && (
             <>
-              <div className="slip-row head">
+              <div className={`slip-row head sem-${m.sections[0].term}`}>
                 <span>ت</span>
                 <span className="name">المادة الدراسية</span>
                 <span>الوحدات</span>
