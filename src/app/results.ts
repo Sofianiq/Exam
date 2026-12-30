@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { RANKED_STATUSES, computeRow, finalStats, gradeLabel, lowestLabel, rankDescending, round1Rules, summarizeStudent, type Round1Bar, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
+import { RANKED_STATUSES, computeRow, finalStats, rankDescending, round1Rules, summarizeStudent, type Round1Bar, type RowResult, type SheetStats, type StudentSummary } from '../lib/calc'
 import { approvedCarried, carriedResult, officialGrade } from '../lib/carried'
 import type { ClassKey, Grade, Settings, Student, Subject, Term, VerifiedResult, VerifiedSubject } from '../lib/types'
 import { failedQueries, useGrades, useStudents, useSubjects } from './queries'
@@ -155,55 +155,52 @@ export function buildStudentReport(subjects: Subject[], grades: Grade[], student
 }
 
 /** نتيجة مادة في صفحة التحقق: امتحان التحميل المعتمد يحل محل نتيجةٍ لم يجتزها الطالب (كما في effectiveRow) */
-export function rowFromVerified(x: VerifiedSubject, settings: VerifiedResult['settings']): RowResult {
-  const before = verifiedRow(x, settings)
+export function rowFromVerified(x: VerifiedSubject): RowResult {
+  const before = verifiedRow(x)
   if (!x.carried || before.finalPassed !== false) return before
-  return { ...verifiedRow({ ...x, ...x.carried, override: null, by_decision: false, r2_by_decision: false }, settings), carried: { year: x.carried.year, before } }
+  return { ...verifiedRow({ ...x, ...x.carried, fixed: null, by_decision: false, r2_by_decision: false }), carried: { year: x.carried.year, before } }
 }
 
-/** يحوّل نتيجة مادة معتمدة (من صفحة التحقق) إلى صيغة RowResult ليُحسب التقدير والحالة بنفس قواعد النظام */
-function verifiedRow(x: VerifiedSubject, settings: VerifiedResult['settings']): RowResult {
-  const pass = settings.pass_mark
-  const labelOf = (t: number | null, ok: boolean | null) =>
-    t == null ? null : ok === false && t >= pass ? lowestLabel(settings.grade_scale) : gradeLabel(t, settings.grade_scale)
-  const complete = x.approved && (x.special != null || x.total != null)
-  const passed = x.special != null ? false : x.total != null ? x.passed : null
+/** يحوّل نتيجة مادة معتمدة (من صفحة التحقق، بتقديرها دون درجتها) إلى صيغة RowResult لتُحسب الحالة بقواعد النظام نفسها */
+function verifiedRow(x: VerifiedSubject): RowResult {
+  const complete = x.approved && (x.special != null || x.label != null)
+  const passed = x.special != null ? false : x.label != null ? x.passed : null
   const needsR2 = complete && (x.special != null || x.passed === false)
-  const r2Complete = x.r2_approved && (x.r2_special != null || x.r2_total != null)
+  const r2Complete = x.r2_approved && (x.r2_special != null || x.r2_label != null)
   const useR2 = needsR2 && r2Complete
-  const override = x.approved ? (x.override ?? null) : null
-  const finalTotal = override ?? (useR2 ? x.r2_total : x.total)
-  const finalSpecial = override != null ? null : useR2 ? x.r2_special : x.special
-  const finalPassed =
-    override != null ? override >= pass : finalTotal != null ? (useR2 ? x.r2_passed : x.passed) : finalSpecial != null ? false : null
+  const fixed = x.approved ? (x.fixed ?? null) : null
+  const finalSpecial = fixed ? null : useR2 ? x.r2_special : x.special
+  const finalLabel = fixed ? fixed.label : useR2 ? x.r2_label : x.label
+  const finalPassed = fixed ? fixed.passed : finalLabel != null ? (useR2 ? x.r2_passed : x.passed) : finalSpecial != null ? false : null
   // كما في computeRow: ولو كانت الدرجة مثبتة (بيانات النظام السابق)، فتقول الصفحة ما تقوله الورقة
   const byDecision = finalPassed === true && (useR2 ? !!x.r2_by_decision : !!x.by_decision)
   return {
+    // لا درجة تصل إلى الصفحة
     coursework: null,
     finalSum: null,
-    total: x.total,
+    total: null,
+    r2FinalSum: null,
+    r2Total: null,
+    r2Raw: null,
+    finalTotal: null,
+    decision: null,
+    beforeDecision: null,
     complete,
     missing: [],
     special: x.special,
-    label: labelOf(x.total, passed),
+    label: x.label,
     passed,
-    belowFinalMin: x.total != null && x.total >= pass && x.passed === false,
+    belowFinalMin: false,
     needsR2,
-    r2FinalSum: null,
-    r2Total: x.r2_total,
     r2Special: x.r2_special,
     r2Complete,
-    finalTotal,
     finalRound: useR2 ? 2 : 1,
     finalSpecial,
-    finalLabel: labelOf(finalTotal, finalPassed),
+    finalLabel,
     finalPassed,
-    finalBelowMin: finalTotal != null && finalTotal >= pass && finalPassed === false,
-    decision: null,
-    beforeDecision: null,
+    finalBelowMin: false,
     byDecision,
-    r2Raw: x.r2_total,
-    overridden: override != null,
+    overridden: fixed != null,
   }
 }
 
@@ -215,24 +212,27 @@ export interface VerifiedSection {
 
 /** نتيجة التحقق: كل فصل على حدة + النتيجة السنوية (المواد غير المعتمدة تجعل النتيجة غير مكتملة) */
 export function buildVerifiedReport(v: VerifiedResult): { sections: VerifiedSection[]; annual: StudentSummary } {
-  const items = v.subjects.map((subject) => ({ subject, result: rowFromVerified(subject, v.settings) }))
+  const items = v.subjects.map((subject) => ({ subject, result: rowFromVerified(subject) }))
   // أحكام الدور الأول لسنة النتيجة (القسم 3-ب)
   const rules = v.year ? round1Rules({ id: 'v', label: v.year, ...v.year_exceptions }) : null
   const settings: VerifiedResult['settings'] & Pick<Settings, 'round1_rules'> = { ...v.settings, round1_rules: rules ? { v: rules } : undefined }
-  const summarize = (list: typeof items, scope: 'term' | 'annual', yearBar?: Round1Bar | null) =>
-    summarizeStudent(
+  // تقدير المعدل تحسبه قاعدة البيانات من الدرجات، إذ لا تصل الدرجات إلى الصفحة
+  const summarize = (list: typeof items, scope: 0 | Term, yearBar?: Round1Bar | null): StudentSummary => ({
+    ...summarizeStudent(
       list.map((x) => ({ name: x.subject.name, units: x.subject.units, term: x.subject.term, year_id: 'v' })),
       list.map((x) => x.result),
       settings,
-      scope,
+      scope === 0 ? 'annual' : 'term',
       v.student.stage,
       yearBar,
-    )
-  const annual = summarize(items, 'annual')
+    ),
+    averageLabel: v.averages[scope] ?? null,
+  })
+  const annual = summarize(items, 0)
   const sections = ([1, 2] as Term[])
     .map((term) => {
       const list = items.filter((x) => x.subject.term === term)
-      return { term, items: list, summary: summarize(list, 'term', annual.bar) }
+      return { term, items: list, summary: summarize(list, term, annual.bar) }
     })
     .filter((s) => s.items.length > 0)
   return { sections, annual }

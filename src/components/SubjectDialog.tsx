@@ -5,7 +5,7 @@ import { backend } from '../data'
 import { finalMaxOf, round2 } from '../lib/calc'
 import { displayName } from '../lib/format'
 import { ROLE_LABEL, TERM_LABEL } from '../lib/labels'
-import { belongsTo } from '../lib/perm'
+import { belongsTo, subjectLocks } from '../lib/perm'
 import { normalizeArabic } from '../lib/parse'
 import type { ClassKey, Subject, SubjectInput, Term } from '../lib/types'
 import { errorText, useToast } from './feedback'
@@ -57,6 +57,7 @@ export function SubjectDialog({
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const locks = subjectLocks(s.profile, subject)
 
   function blank(): SubjectInput {
     return { ...classKey, term, name: '', code: null, units: null, teacher_ids: [], ...PRESETS.practical, sort: nextSort, ministerial: false, final_min: null }
@@ -151,8 +152,8 @@ export function SubjectDialog({
     }
   }
 
-  const numInput = (value: number, onChange: (n: number) => void, disabled = false) => (
-    <Input type="number" min={0} max={100} step={0.5} dir="ltr" className="text-center tabular-nums" value={Number.isNaN(value) ? '' : value} disabled={disabled} onChange={(e) => onChange(e.target.value === '' ? NaN : Number(e.target.value))} />
+  const numInput = (value: number, onChange: (n: number) => void) => (
+    <Input type="number" min={0} max={100} step={0.5} dir="ltr" className="text-center tabular-nums" value={Number.isNaN(value) ? '' : value} disabled={locks.scheme} onChange={(e) => onChange(e.target.value === '' ? NaN : Number(e.target.value))} />
   )
 
   return (
@@ -177,18 +178,23 @@ export function SubjectDialog({
           void save()
         }}
       >
+        {locks.scheme && (
+          <Callout tone="info" title={locks.result ? 'درجات هذه المادة مرسلة أو معتمدة' : 'سعي هذه المادة مرسل أو معتمد'}>
+            يمكنك تعديل {locks.result ? 'اسم المادة والتدريسيين' : 'الاسم والفصل والوحدات والتدريسيين'}. أما {locks.result ? 'الفصل والوحدات وتوزيع الدرجات فتغيّر نتائج الطلبة، وتعديلها' : 'توزيع الدرجات فتعديله'} للإدارة.
+          </Callout>
+        )}
         <div className="grid gap-4 sm:grid-cols-[1fr_auto_auto]">
           <Field label="اسم المادة">
             <Input value={form.name} onChange={(e) => set('name', e.target.value)} placeholder="مثال: التشريح الشعاعي" />
           </Field>
           <Field label="الفصل">
-            <Select value={form.term} onChange={(e) => set('term', Number(e.target.value) as Term)}>
+            <Select value={form.term} disabled={locks.result} onChange={(e) => set('term', Number(e.target.value) as Term)}>
               <option value={1}>{TERM_LABEL[1]}</option>
               <option value={2}>{TERM_LABEL[2]}</option>
             </Select>
           </Field>
           <Field label="الوحدات">
-            <Input type="number" min={0} step={0.5} dir="ltr" className="w-24 text-center" value={form.units ?? ''} onChange={(e) => set('units', e.target.value === '' ? null : Number(e.target.value))} />
+            <Input type="number" min={0} step={0.5} dir="ltr" className="w-24 text-center" value={form.units ?? ''} disabled={locks.result} onChange={(e) => set('units', e.target.value === '' ? null : Number(e.target.value))} />
           </Field>
         </div>
 
@@ -199,12 +205,14 @@ export function SubjectDialog({
               size="sm"
               value={preset}
               onChange={applyPreset}
-              options={[
-                { value: 'practical', label: 'نظري + عملي' },
-                { value: 'theory', label: 'نظري فقط' },
-                { value: 'ministerial', label: 'تقويمية (وزارية)' },
-                { value: 'custom', label: 'مخصص' },
-              ]}
+              options={(
+                [
+                  { value: 'practical', label: 'نظري + عملي' },
+                  { value: 'theory', label: 'نظري فقط' },
+                  { value: 'ministerial', label: 'تقويمية (وزارية)' },
+                  { value: 'custom', label: 'مخصص' },
+                ] as const
+              ).map((o) => ({ ...o, disabled: locks.scheme && o.value !== preset }))}
             />
           </div>
           <div className="grid gap-3 sm:grid-cols-4">
@@ -220,7 +228,7 @@ export function SubjectDialog({
           <div className="mt-4 flex flex-wrap items-center gap-4">
             <Checkbox
               checked={split}
-              disabled={form.coursework_max <= 0}
+              disabled={locks.scheme || form.coursework_max <= 0}
               onChange={(v) => {
                 setPreset('custom')
                 setSplit(v)
@@ -243,6 +251,7 @@ export function SubjectDialog({
           <div className="mt-4 rounded-lg border border-gold/40 bg-gold-soft/40 p-3">
             <Checkbox
               checked={form.ministerial}
+              disabled={locks.scheme}
               onChange={(v) => {
                 setPreset(presetOf({ ...form, ministerial: v }))
                 setForm((f) => ({ ...f, ministerial: v, final_min: v ? (f.final_min ?? defaultFinalMin(f.coursework_max, f.practical_max)) : null }))

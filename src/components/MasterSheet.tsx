@@ -9,7 +9,7 @@ import { useSession } from '../app/session'
 import { backend } from '../data'
 import { bandCounts } from '../lib/calc'
 import { CARRIED_LEGEND } from '../lib/carried'
-import { displayName, fmtNum, fmtPct, unitsLabel, yearLabel } from '../lib/format'
+import { displayName, fmtNum, fmtPct, ofSubjects, studentsText, subjectsText, unitsLabel, yearLabel } from '../lib/format'
 import { STATUS_LABEL, TERM_LABEL } from '../lib/labels'
 import { canManageDepartment } from '../lib/perm'
 import type { ClassKey, Subject, Term } from '../lib/types'
@@ -147,7 +147,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
       <div className="no-print space-y-4">
         {approved < n && (
           <Callout tone="warning" title="النتائج غير نهائية">
-            {approved} من {n} مواد معتمدة من اللجنة الامتحانية. تُعرض الدرجات الحالية لجميع المواد.
+            اعتمدت اللجنة الامتحانية {approved} من {ofSubjects(n)}. تُعرض الدرجات الحالية لجميع المواد.
           </Callout>
         )}
         {updated && (
@@ -163,7 +163,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
         <Card>
           <CardHeader
             title={`الماستر شيت — ${termLabel}`}
-            subtitle={`${n} مادة — ${unitsLabel(totalUnits)} — ${active.length} طالب مستمر — المعدل موزون بالوحدات`}
+            subtitle={`${subjectsText(n)} — ${unitsLabel(totalUnits)} — الطلبة المستمرون: ${active.length} — المعدل موزون بالوحدات`}
             actions={
               <>
                 <Link to={resultsLink} className={buttonClass('secondary', 'sm')}>
@@ -247,15 +247,15 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
                 label="ناجحون"
                 value={
                   <>
-                    {passAll} طالب (<bdi>{fmtPct(active.length ? passAll / active.length : null)}</bdi>)
+                    {studentsText(passAll)} (<bdi>{fmtPct(active.length ? passAll / active.length : null)}</bdi>)
                   </>
                 }
                 tone="text-success"
               />
-              {countOf('pass_carry') > 0 && <Kpi label="منهم ناجحون بالتحميل" value={`${countOf('pass_carry')} طالب`} tone="text-success" />}
-              <Kpi label="مكملون (دور ثانٍ)" value={`${carry} طالب`} tone="text-warning" />
-              <Kpi label="راسبون" value={`${failCount} طالب`} tone="text-danger" />
-              {countOf('incomplete') > 0 && <Kpi label="نتيجتهم غير مكتملة" value={`${countOf('incomplete')} طالب`} />}
+              {countOf('pass_carry') > 0 && <Kpi label="منهم ناجحون بالتحميل" value={studentsText(countOf('pass_carry'))} tone="text-success" />}
+              <Kpi label="مكملون (دور ثانٍ)" value={studentsText(carry)} tone="text-warning" />
+              <Kpi label="راسبون" value={studentsText(failCount)} tone="text-danger" />
+              {countOf('incomplete') > 0 && <Kpi label="نتيجتهم غير مكتملة" value={studentsText(countOf('incomplete'))} />}
               <Kpi label="أعلى معدل" value={top[0] ? fmtNum(atYearEnd(top[0]).average) : '—'} />
               <Kpi label="مجموع وحدات الفصل" value={`${totalUnits}`} />
             </dl>

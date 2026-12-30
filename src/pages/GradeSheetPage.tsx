@@ -32,7 +32,7 @@ import { CourseworkBadge, CourseworkStaffBar, CourseworkTeacherPanel } from '../
 import { CourseworkPrint } from '../components/grades/CourseworkPrint'
 import { GradeGrid } from '../components/grades/GradeGrid'
 import { pasteMessage, type PastePlan, type PasteUndo } from '../components/grades/pasteGrades'
-import { draftKey, studentsText } from '../components/grades/localDrafts'
+import { draftKey } from '../components/grades/localDrafts'
 import { Round2Grid } from '../components/grades/Round2Grid'
 import { SubjectPrint } from '../components/grades/SubjectPrint'
 import { useGradeEditor } from '../components/grades/useGradeEditor'
@@ -41,7 +41,7 @@ import { backend } from '../data'
 import { bandCounts, finalStats, sheetStats } from '../lib/calc'
 import { markText } from '../lib/carried'
 import { courseworkComplete, courseworkStats } from '../lib/coursework'
-import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, yearLabel } from '../lib/format'
+import { displayName, fmtDateTime, fmtNum, fmtPct, fmtTime, ofStudents, studentsText, yearLabel } from '../lib/format'
 import { BAR_LABEL, CW_STATUS_LABEL, SHIFT_LABEL, SPECIAL_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { normalizeArabic } from '../lib/parse'
 import { barredFromRound2 } from '../lib/round1'
@@ -310,7 +310,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
         <div className="space-y-2">
           {missingNow > 0 && (
             <div className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
-              <b>تنبيه:</b> يوجد {missingNow} طالب بدرجات ناقصة. يمكنك تسجيل حالة خاصة لهم (غائب/محروم/مؤجل).
+              <b>تنبيه:</b> يوجد {studentsText(missingNow)} بدرجات ناقصة. يمكنك تسجيل حالة خاصة لهم (غائب/محروم/مؤجل).
             </div>
           )}
           {round === 1 && subject.coursework_max > 0 && subject.cw_status !== 'approved' && (
@@ -347,7 +347,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
       title: round === 1 ? 'اعتماد القائمة' : 'اعتماد نتائج الدور الثاني',
       message:
         missingNow > 0 ? (
-          <span className="text-warning">تنبيه: يوجد {missingNow} طالب بدرجات ناقصة. هل تريد الاعتماد رغم ذلك؟</span>
+          <span className="text-warning">تنبيه: يوجد {studentsText(missingNow)} بدرجات ناقصة. هل تريد الاعتماد رغم ذلك؟</span>
         ) : (
           'بعد الاعتماد تُغلق القائمة ولا يمكن تعديلها إلا من الإدارة العليا مع ذكر السبب.'
         ),
@@ -385,7 +385,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
         <div className="space-y-2">
           {cwIncomplete > 0 && (
             <div className="rounded-lg bg-warning-soft px-3 py-2 text-warning">
-              <b>تنبيه:</b> لم يُدخل سعي {cwIncomplete} طالب.
+              <b>تنبيه:</b> لم يُدخل سعي {ofStudents(cwIncomplete)}.
             </div>
           )}
           <p>بعد الرفع يُقفل السعي ولا يمكنك تعديله إلا إذا أعاد مدير النظام فتحه لك.</p>
@@ -401,7 +401,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
       title: 'اعتماد السعي',
       message:
         cwIncomplete > 0 ? (
-          <span className="text-warning">تنبيه: لم يُدخل سعي {cwIncomplete} طالب. هل تريد اعتماد السعي رغم ذلك؟</span>
+          <span className="text-warning">تنبيه: لم يُدخل سعي {ofStudents(cwIncomplete)}. هل تريد اعتماد السعي رغم ذلك؟</span>
         ) : (
           'بعد الاعتماد يصبح السعي جاهزاً للنشر للطلبة، ولا يُعدَّل إلا من الإدارة العليا مع ذكر السبب.'
         ),
@@ -504,7 +504,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
               {teacherView ? <CourseworkBadge status={subject.cw_status} prefix="السعي: " /> : <StatusBadge status={subject.status} />}
               {!teacherView && subject.status === 'approved' && r2Students.length > 0 && (
                 <StatusMark tone="gold" shape="diamond">
-                  الدور الثاني: {r2Students.length} طالب — <StatusInline status={subject.r2_status} />
+                  الدور الثاني: {studentsText(r2Students.length)} — <StatusInline status={subject.r2_status} />
                 </StatusMark>
               )}
               <Button size="sm" icon={<Printer className="size-4" />} onClick={() => {
@@ -686,7 +686,7 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
               <span>
                 {editor.recoverable.count > 0 && (
                   <>
-                    حُفظت على هذا الجهاز تعديلات على درجات {studentsText(editor.recoverable.count)} بتاريخ <span className="tabular-nums">{fmtDateTime(editor.recoverable.at)}</span>.{' '}
+                    حُفظت على هذا الجهاز تعديلات على درجات {ofStudents(editor.recoverable.count)} بتاريخ <span className="tabular-nums">{fmtDateTime(editor.recoverable.at)}</span>.{' '}
                   </>
                 )}
                 {editor.recoverable.count > 0 && readOnly && 'القائمة مقفلة الآن؛ يمكن استعادتها متى أُتيح تعديلها.'}
@@ -925,7 +925,7 @@ function SaveIndicator({ editor, readOnly }: { editor: ReturnType<typeof useGrad
   if (editor.invalidCount > 0)
     return (
       <span data-save-state="invalid" className={cx(base, 'font-medium text-danger')}>
-        <AlertTriangle className="size-4" /> {editor.invalidCount} طالب بقيم غير صحيحة لن تُحفظ حتى تصحيحها
+        <AlertTriangle className="size-4" /> {studentsText(editor.invalidCount)} بقيم غير صحيحة لن تُحفظ حتى تصحيحها
       </span>
     )
   if (editor.dirtyCount > 0)

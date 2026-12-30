@@ -1,6 +1,7 @@
 import { Eye, EyeOff, FlaskConical, LogIn, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useTheme } from '../app/hooks'
+import { Copyright } from '../components/Credit'
 import { errorText } from '../components/feedback'
 import { Guilloche } from '../components/Guilloche'
 import { Button, Callout, Field, Input } from '../components/ui'
@@ -142,14 +143,16 @@ export function LoginPage({ onLogin, notice }: { onLogin: (p: Profile) => void; 
           )}
           <p className="mt-10 text-center text-caption leading-relaxed text-muted lg:hidden">
             جامعة السراج الأهلية — إعداد وتطوير: م.م سفيان محمد
-            <br />© {new Date().getFullYear()} — نظام إدارة اللجنة الامتحانية
+            <br />
+            <Copyright />
           </p>
         </div>
       </div>
 
       <div className="absolute inset-x-0 bottom-8 hidden text-center text-caption leading-relaxed text-muted lg:block">
         جامعة السراج الأهلية — إعداد وتطوير: م.م سفيان محمد
-        <br />© {new Date().getFullYear()} — نظام إدارة اللجنة الامتحانية
+        <br />
+        <Copyright />
       </div>
     </div>
   )

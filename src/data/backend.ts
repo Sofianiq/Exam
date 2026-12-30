@@ -61,7 +61,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 15
+export const SCHEMA_VERSION = 16
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {

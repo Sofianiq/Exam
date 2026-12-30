@@ -4,6 +4,7 @@ const { chromium } = require('playwright')
 const path = require('path')
 const fs = require('fs')
 const { paperOf, pageOf, differences } = require('./verify-paper.cjs')
+const VERSION = require('../package.json').version.replace(/^(\d+\.\d+)\.0$/, '$1')
 
 const BASE = process.env.BASE_URL || 'http://localhost:4173/'
 const OUT = process.env.SHOTS_DIR || path.join(__dirname, '..', 'test-results')
@@ -45,11 +46,18 @@ async function main() {
   await page.evaluate(() => localStorage.clear())
   await page.goto(BASE)
   await shot('01-login')
-  log('login page renders')
+  // رقم الإصدار تحت سطر الحقوق: مرة واحدة ظاهرة في صفحة الدخول، وفي أسفل القائمة الجانبية
+  const versionIn = async (scope, where) => {
+    const v = page.locator(`${scope} [data-app-version]:visible`)
+    assert((await v.count()) === 1 && (await v.innerText()) === `الإصدار ${VERSION}`, `version ${VERSION} shown once ${where}`)
+  }
+  await versionIn('body', 'on the sign-in page')
+  log('login page renders with the version number under the copyright line')
 
   // ===== التدريسي: إدخال السعي فقط ورفعه إلى اللجنة =====
   await login('تدريسي')
   await page.waitForSelector('text=موادي الدراسية')
+  await versionIn('aside', 'in the sidebar')
   await shot('02-teacher-dashboard')
   const teachingNav = await page.locator('[data-teaching-nav]').innerText()
   assert(teachingNav.includes('قسم تقنيات الأشعة والسونار') && teachingNav.includes('قسم تقنيات صحة المجتمع'), 'sidebar lists both departments of the teacher')
@@ -249,8 +257,8 @@ async function main() {
   await page.fill('[role="dialog"] textarea', 'ت\tاسم الطالب\n1\tزيد كريم جواد علي\n2\tسارة نبيل حسن كاظم\n3\tزيد كريم جواد علي\n٤- مريم علي حسين جاسم')
   await page.waitForSelector('text=مكرر — سيتم تجاهله')
   await shot('07-paste-students')
-  await page.click('[role="dialog"] button:has-text("إضافة 3 طالب")')
-  await page.waitForSelector('text=تمت إضافة 3 طالب')
+  await page.click('[role="dialog"] button:has-text("إضافة 3 طلبة")')
+  await page.waitForSelector('text=تمت إضافة 3 طلبة')
   const names = await page.locator('table.table-base tbody tr td:nth-child(2)').allInnerTexts()
   assert(JSON.stringify(names) === JSON.stringify(['زيد كريم جواد علي', 'سارة نبيل حسن كاظم', 'مريم علي حسين جاسم']), `paste order kept: ${names}`)
   log('head pasted student names (header skipped, duplicate skipped, order kept)')
@@ -259,7 +267,7 @@ async function main() {
   await page.click('button:has-text("استيراد من الخطة الدراسية")')
   await page.waitForSelector('[role="dialog"]:has-text("مصطلحات طبية")')
   await shot('08-import-plan')
-  await page.click('[role="dialog"] button:has-text("إضافة 9 مادة")')
+  await page.click('[role="dialog"] button:has-text("إضافة 9 مواد")')
   await page.waitForSelector('a:has-text("علم وظائف الاعضاء 1")')
   assert((await page.locator('a[href*="/subjects/"]').count()) === 9, 'imported 9 subjects from the study plan')
   log('head imported the stage-1 / term-1 subjects from the study plan (9 subjects with units)')
@@ -531,7 +539,7 @@ async function main() {
   // النتيجة المحجوبة لا تُطبع مع الطباعة الجماعية (23 من 24)
   await page.waitForSelector('button[data-print-results]:has-text("(23)")')
   assert((await page.locator('main tbody tr', { hasText: heldName }).innerText()).includes('محجوبة'), 'withheld badge in the results list')
-  assert((await page.locator('main').innerText()).includes('نتيجة محجوبة في هذه القائمة'), 'withheld note above the results list')
+  assert((await page.locator('main').innerText()).includes('النتائج المحجوبة في هذه القائمة: 1'), 'withheld note above the results list')
   // محتوى الطباعة لا يُرسم إلا عند الطباعة (لتسريع الصفحة)
   assert((await page.locator('.print-only [data-result-slip]').count()) === 0, 'print content is not rendered on screen')
   await page.emulateMedia({ media: 'print' })
@@ -817,7 +825,7 @@ async function main() {
   await page.click('main button:has-text("حفظ")')
   await page.waitForSelector('text=حُفظت إعدادات البوابة')
   await page.click('button:has-text("إنشاء الحسابات الناقصة")')
-  await page.waitForSelector('text=حساب جديد')
+  await page.waitForSelector('text=/أُنشئ .*حساب/')
   const portalRow = page.locator('main tbody tr', { hasText: 'تقنيات صحة المجتمع' }).first()
   // السعي لا يُنشر للطلبة قبل أن تعتمد اللجنة سعي مادة واحدة على الأقل (مواد المرحلة الأولى أُضيفت للتو)
   assert((await portalRow.innerText()).includes('لم تعتمد اللجنة سعي أي مادة'), 'no coursework is published before the committee approves any of it')
@@ -857,7 +865,7 @@ async function main() {
   await page.waitForSelector('main tbody >> text=تغيّرت بعد النشر')
   await page.click('button:has-text("تحديث ما تغيّر (1)")')
   await page.click('[role="dialog"] button:has-text("تحديث الكل")')
-  await page.waitForSelector('text=حُدّث نشر 1 عنصر')
+  await page.waitForSelector('text=حُدّث نشر عنصر واحد')
   assert((await page.locator('button:has-text("تحديث ما تغيّر")').count()) === 0, 'no stale publications after bulk refresh')
   // نشر النتائج الجاهزة دفعة واحدة (كل قوائمها معتمدة ولم تُنشر بعد) — الأسهل لنتائج السنوات السابقة
   const readyBtn = page.locator('button:has-text("نشر النتائج الجاهزة")')
@@ -906,6 +914,28 @@ async function main() {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)
   assert(!overflow, 'no horizontal page overflow on mobile')
   log('mobile layout without horizontal overflow + dark mode')
+  // أصغر الهواتف: كل أزرار الشريط داخل الشاشة، والوضع الليلي من قائمة الحساب، وصفحة الطالب بنتيجتها الطويلة لا تتجاوز العرض
+  await logout()
+  await login('مدير النظام')
+  await page.goto(`${BASE}#/student/st-den-3`)
+  for (const width of [360, 320]) {
+    await page.setViewportSize({ width, height: 640 })
+    await page.waitForSelector('main h1')
+    const off = await page.evaluate(() => {
+      const out = [...document.querySelectorAll('header button, header a, header select')].map((x) => [x.getAttribute('aria-label') || x.innerText, x.getBoundingClientRect()])
+      return { bar: out.filter(([, r]) => r.width && (r.left < 0 || r.right > innerWidth)).map(([t]) => t), page: document.documentElement.scrollWidth - innerWidth }
+    })
+    assert(off.bar.length === 0 && off.page <= 0, `everything fits in ${width}px (${off.bar.join('، ')} / ${off.page})`)
+  }
+  const dark = () => page.evaluate(() => document.documentElement.classList.contains('dark'))
+  const before = await dark()
+  await page.click('header button[aria-haspopup="menu"]')
+  await shot('17-phone-account-menu')
+  await page.click('[role="menuitem"]:has-text("الوضع")')
+  assert((await dark()) !== before, 'theme is switched from the account menu on a small phone')
+  await logout()
+  await versionIn('body', 'on the sign-in page of a phone')
+  log('smallest phones: top bar and student page fit, theme in the account menu, version number on the sign-in page')
 
   assert(errors.length === 0, `console errors: ${errors.join(' | ')}`)
   log('no console errors')

@@ -14,7 +14,7 @@ import { WithholdDialog } from '../components/WithholdDialog'
 import { backend } from '../data'
 import type { StudentSummary } from '../lib/calc'
 import { CARRIED_MARK, carriedNote } from '../lib/carried'
-import { fmtDateTime, fmtNum, unitsLabel, yearLabel } from '../lib/format'
+import { fmtDateTime, fmtNum, subjectsText, unitsLabel, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, SPECIAL_LABEL, STUDENT_STATUS_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { canSeeDepartment, canViewAll } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
@@ -176,7 +176,7 @@ export function StudentPage() {
             </h2>
             {unapproved > 0 && (
               <p className="mb-3 text-sm text-warning">
-                تتضمن النتيجة الرسمية المواد المعتمدة فقط؛ {unapproved} {unapproved === 1 ? 'مادة غير معتمدة' : 'مواد غير معتمدة'} بعد وستظهر «غير مكتملة» حتى اعتمادها.
+                تتضمن النتيجة الرسمية المواد المعتمدة فقط؛ بقيت {subjectsText(unapproved)} دون اعتماد، وتظهر «غير مكتملة» حتى اعتمادها.
               </p>
             )}
             <ScaledSheets width={slipSheetWidth(full)}>
@@ -195,7 +195,7 @@ function SectionDetails({ section }: { section: ReportSection }) {
   const anyR2 = section.items.some((x) => x.result.complete && x.result.needsR2)
   return (
     <Card>
-      <CardHeader title={TERM_LABEL[section.term]} subtitle={`${section.items.length} مادة — ${unitsLabel(section.summary.units)}`} />
+      <CardHeader title={TERM_LABEL[section.term]} subtitle={`${subjectsText(section.items.length)} — ${unitsLabel(section.summary.units)}`} />
       <div className="overflow-x-auto">
         <table className="table-base">
           <thead>
@@ -286,7 +286,7 @@ function SummaryBar({ summary }: { summary: StudentSummary }) {
         {summary.averageLabel && <span className="text-muted"> ({summary.averageLabel})</span>}
       </span>
       <span className="flex items-center gap-2">
-        النتيجة: <StatusMark tone={RESULT_MARK[summary.status].tone} shape={RESULT_MARK[summary.status].shape}>{summary.statusText || '—'}</StatusMark>
+        النتيجة: <StatusMark wrap tone={RESULT_MARK[summary.status].tone} shape={RESULT_MARK[summary.status].shape}>{summary.statusText || '—'}</StatusMark>
       </span>
     </div>
   )
@@ -350,7 +350,7 @@ function AcademicHistory({ studentNo, currentId }: { studentNo: string; currentI
                   {annual.averageLabel && <span className="ms-1 text-xs font-normal text-muted">({annual.averageLabel})</span>}
                 </td>
                 <td className="text-center">
-                  <StatusMark tone={RESULT_MARK[annual.status].tone} shape={RESULT_MARK[annual.status].shape}>{annual.statusText || '—'}</StatusMark>
+                  <StatusMark wrap tone={RESULT_MARK[annual.status].tone} shape={RESULT_MARK[annual.status].shape}>{annual.statusText || '—'}</StatusMark>
                 </td>
                 <td className="text-sm text-muted">{annual.finalFailed.join('، ') || '—'}</td>
               </tr>

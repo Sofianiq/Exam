@@ -1,6 +1,6 @@
 import { cwTheoryMax, computeRow, lackingTerm, round2 } from '../lib/calc'
 import { carriedAtYearEnd } from '../lib/carried'
-import { fmtNum } from '../lib/format'
+import { fmtNum, ofStudents, studentsText, subjectsText } from '../lib/format'
 import { barredFromRound2 } from '../lib/round1'
 import type { DecisionBook, Department, Grade, Settings, Student, Subject } from '../lib/types'
 import { approvedProblem } from './decisions'
@@ -77,8 +77,6 @@ export function nameKey(s: string): string {
 const classKeyOf = (x: { department_id: string; stage: number; shift: Student['shift'] }) => `${x.department_id}|${x.stage}|${x.shift}`
 const classLink = (x: { department_id: string; stage: number; shift: Student['shift'] }, tab: 'subjects' | 'students' | 'master' = 'subjects', term?: number) =>
   `/class/${x.department_id}/${x.stage}/${x.shift}?tab=${tab}${term ? `&term=${term}` : ''}`
-/** العدد مع المعدود: طالب واحد، طالبان، 3 طلبة، 11 طالباً */
-const studentsCount = (n: number) => (n === 1 ? 'طالب واحد' : n === 2 ? 'طالبان' : n <= 10 ? `${n} طلبة` : `${n} طالباً`)
 const listNames = (names: string[], max = 6) => (names.length > max ? `${names.slice(0, max).join('، ')} و${names.length - max} آخرين` : names.join('، '))
 
 /** قيم الإعدادات كما تنص عليها القواعد المعتمدة (CLAUDE.md القسمان 2 و3) */
@@ -136,7 +134,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
         issues.push({
           kind: 'missing_grades',
           level: 'error',
-          title: `قائمة معتمدة فيها ${studentsCount(missing.length)} بلا درجات مكتملة`,
+          title: `قائمة معتمدة فيها ${studentsText(missing.length)} بلا درجات مكتملة`,
           detail: `${sub.name} — ${termText}. النتيجة تبقى «غير مكتملة» لهؤلاء: ${listNames(missing)}`,
           ...where,
           link: `/subjects/${sub.id}`,
@@ -149,7 +147,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
         issues.push({
           kind: 'missing_r2',
           level: 'warning',
-          title: `قائمة الدور الثاني معتمدة وفيها ${studentsCount(pending.length)} بلا درجة دور ثانٍ`,
+          title: `قائمة الدور الثاني معتمدة وفيها ${studentsText(pending.length)} بلا درجة دور ثانٍ`,
           detail: `${sub.name} — ${termText}. يبقون «مكملين» حتى تُرصد درجتهم أو حالتهم (غائب/محروم): ${listNames(pending)}`,
           ...where,
           link: `/subjects/${sub.id}`,
@@ -161,7 +159,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       issues.push({
         kind: 'r2_postponed',
         level: 'error',
-        title: `تأجيل الدور الثاني لـ ${studentsCount(delayed.length)}`,
+        title: `تأجيل الدور الثاني لـ ${ofStudents(delayed.length)}`,
         detail: `${sub.name} — ${termText}. لا يجوز تأجيل امتحان الدور الثاني (المادة 9 من تعليمات 11 لسنة 2026). سجّله غائباً أو أدخل درجته: ${listNames(delayed)}`,
         ...where,
         link: `/subjects/${sub.id}?round=2`,
@@ -173,7 +171,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       issues.push({
         kind: 'r2_barred',
         level: 'error',
-        title: `درجة دور ثانٍ لـ ${studentsCount(invalid.length)} لا يحق ${invalid.length === 1 ? 'له' : 'لهم'} الدور الثاني`,
+        title: `درجة دور ثانٍ لـ ${ofStudents(invalid.length)} لا يحق ${invalid.length === 1 ? 'له' : 'لهم'} الدور الثاني`,
         detail: `${sub.name} — ${termText}. راسبون في الدور الأول (المادة 8 من تعليمات 11 لسنة 2026): غياب بلا عذر، أو أكثر من نصف المواد. راجع حالتهم في الدور الأول أو الاستثناء الوزاري للسنة: ${listNames(invalid)}`,
         ...where,
         link: `/subjects/${sub.id}`,
@@ -243,7 +241,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       })
       .map((x) => x.st.full_name)
     if (over.length)
-      issues.push({ kind: 'out_of_range', level: 'error', title: `درجات خارج الحد المسموح لـ ${studentsCount(over.length)}`, detail: `${sub.name} — ${termText}. درجة أعلى من الحد الأعلى لمكوّنها في توزيع الدرجة: ${listNames(over)}`, ...where, link: `/subjects/${sub.id}`, names: over })
+      issues.push({ kind: 'out_of_range', level: 'error', title: `درجات خارج الحد المسموح لـ ${ofStudents(over.length)}`, detail: `${sub.name} — ${termText}. درجة أعلى من الحد الأعلى لمكوّنها في توزيع الدرجة: ${listNames(over)}`, ...where, link: `/subjects/${sub.id}`, names: over })
     // درجات مخزونة بكسر (قبل اعتماد الجبر): المجموع يُجبر عند الاحتساب، أما الدرجة نفسها فتُجبر عند إعادة كتابتها
     const frac = results.flatMap(({ st, g }) => {
       const parts = MARK_FIELDS.filter((k) => g?.[k] != null && !Number.isInteger(g[k]))
@@ -253,7 +251,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       issues.push({
         kind: 'fractional',
         level: 'warning',
-        title: `درجات مسجلة بكسر لـ ${studentsCount(frac.length)}`,
+        title: `درجات مسجلة بكسر لـ ${ofStudents(frac.length)}`,
         detail: `${sub.name} — ${termText}. سُجّلت قبل اعتماد الأعداد الصحيحة. افتح القائمة وأعد كتابة الدرجة لتُجبر (49.5 ← 50، 49.4 ← 49): ${listNames(frac.map((x) => x.text))}`,
         ...where,
         link: `/subjects/${sub.id}`,
@@ -272,7 +270,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
         issues.push({
           kind: 'override_below_min',
           level: 'warning',
-          title: below.length === 1 ? 'درجة مثبتة تُظهر الطالب ناجحاً رغم عدم بلوغ الحد الأدنى' : `درجات مثبتة تُظهر ${studentsCount(below.length)} ناجحين رغم عدم بلوغ الحد الأدنى`,
+          title: below.length === 1 ? 'درجة مثبتة تُظهر الطالب ناجحاً رغم عدم بلوغ الحد الأدنى' : `درجات مثبتة تُظهر ${ofStudents(below.length)} ناجحين رغم عدم بلوغ الحد الأدنى`,
           detail: `${sub.name} — ${termText}. الامتحان النهائي أقل من ${sub.final_min} والدرجة المثبتة ناجحة: ${listNames(below)}`,
           ...where,
           link: `/subjects/${sub.id}`,
@@ -305,8 +303,8 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
         issues.push({
           kind: 'term_absent',
           level: 'warning',
-          title: `${studentsCount(absent.length)} بلا أي درجة في ${term === 1 ? 'الفصل الأول' : 'الفصل الثاني'} كله`,
-          detail: `غياب أو صفر في كل المواد (${inTerm.length} مواد) دون تأجيل مسجل، فتُعدّ كلها غير مجتازة. تأكد من الوضع الإداري: ${listNames(absent)}`,
+          title: `${studentsText(absent.length)} بلا أي درجة في ${term === 1 ? 'الفصل الأول' : 'الفصل الثاني'} كله`,
+          detail: `غياب أو صفر في كل المواد (${subjectsText(inTerm.length)}) دون تأجيل مسجل، فتُعدّ كلها غير مجتازة. تأكد من الوضع الإداري: ${listNames(absent)}`,
           ...where,
           link: classLink(where, 'master', term),
           names: absent,
@@ -321,13 +319,13 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
     const where = { department_id, stage: Number(stage), shift: shift as Student['shift'] }
     const short = list.filter((st) => st.full_name.trim().split(/\s+/).filter((w) => /\p{L}/u.test(w)).length < 2).map((st) => st.full_name)
     if (short.length)
-      issues.push({ kind: 'short_name', level: 'warning', title: `اسم غير مكتمل لـ ${studentsCount(short.length)}`, detail: `سجل بلا اسم أو باسم من كلمة واحدة: ${listNames(short.map((n) => `«${n}»`))}`, ...where, link: classLink(where, 'students'), names: short })
+      issues.push({ kind: 'short_name', level: 'warning', title: `اسم غير مكتمل لـ ${ofStudents(short.length)}`, detail: `سجل بلا اسم أو باسم من كلمة واحدة: ${listNames(short.map((n) => `«${n}»`))}`, ...where, link: classLink(where, 'students'), names: short })
     const noGender = list.filter((st) => st.status === 'active' && !st.gender)
     if (noGender.length)
       issues.push({
         kind: 'no_gender',
         level: 'info',
-        title: `${studentsCount(noGender.length)} بلا جنس مسجل`,
+        title: `${studentsText(noGender.length)} بلا جنس مسجل`,
         detail: 'القوائم الرسمية والإحصاء حسب الجنس يحتاجان إليه. أكمله من «قائمة الطلبة».',
         ...where,
         link: classLink(where, 'students'),
@@ -399,7 +397,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
     issues.push({
       kind: 'carried_orphan',
       level: 'error',
-      title: `امتحان تحميل معتمد لـ ${studentsCount(orphans.length)} لم تعد نتيجتهم «ناجح بالتحميل»`,
+      title: `امتحان تحميل معتمد لـ ${ofStudents(orphans.length)} لم تعد نتيجتهم «ناجح بالتحميل»`,
       detail: `تغيّرت درجة في سنة التحميل بعد اعتماد الامتحان: ${listNames(names)}. صحّح الدرجة الأصلية، أو ألغِ اعتماد امتحان التحميل من صفحة «الطلبة المحمّلون».`,
       department_id,
       stage: Number(stage),
@@ -434,7 +432,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       issues.push({
         kind: 'decision_record',
         level: 'error',
-        title: `درجات قرار لا تطابق سجلها لـ ${studentsCount(list.length)}`,
+        title: `درجات قرار لا تطابق سجلها لـ ${ofStudents(list.length)}`,
         detail: `${sub.name} — ${sub.term === 1 ? 'الفصل الأول' : 'الفصل الثاني'}. ألغِها من صفحة «درجات القرار» ثم أعد اعتمادها: ${listNames(list)}`,
         department_id: sub.department_id,
         stage: sub.stage,
@@ -450,13 +448,13 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
     if (!subjectsByClass.has(k) && list.some((s) => s.status === 'active')) {
       const [department_id, stage, shift] = k.split('|')
       const where = { department_id, stage: Number(stage), shift: shift as Student['shift'] }
-      issues.push({ kind: 'class_no_subjects', level: 'warning', title: 'صف فيه طلبة بلا مواد دراسية', detail: `${studentsCount(list.length)} دون أي مادة في هذه السنة.`, ...where, link: classLink(where, 'subjects') })
+      issues.push({ kind: 'class_no_subjects', level: 'warning', title: 'صف فيه طلبة بلا مواد دراسية', detail: `${studentsText(list.length)} دون أي مادة في هذه السنة.`, ...where, link: classLink(where, 'subjects') })
     }
   for (const [k, list] of subjectsByClass)
     if (!byClass.has(k)) {
       const [department_id, stage, shift] = k.split('|')
       const where = { department_id, stage: Number(stage), shift: shift as Student['shift'] }
-      issues.push({ kind: 'class_no_students', level: 'info', title: 'صف فيه مواد بلا طلبة', detail: `${list.length} مادة دون طلبة مسجلين في هذه السنة.`, ...where, link: classLink(where, 'students') })
+      issues.push({ kind: 'class_no_students', level: 'info', title: 'صف فيه مواد بلا طلبة', detail: `${subjectsText(list.length)} دون طلبة مسجلين في هذه السنة.`, ...where, link: classLink(where, 'students') })
     }
 
   const rank = (l: HealthLevel) => LEVEL_ORDER.indexOf(l)

@@ -2,7 +2,7 @@
 // الحالة تأتي من محرك النتائج وحده (buildClassResults)، وما هنا ترتيب وصياغة فقط.
 // ما تعيده الدوال نصوص جاهزة للعرض: تطبعها الصفحة كما هي، ثم يقرأها المدقّق المستقل (officialVerify.ts) من الصفحة نفسها.
 import type { ResultStatus } from '../lib/calc'
-import { fmtNum } from '../lib/format'
+import { fmtNum, subjectsText } from '../lib/format'
 import { SHIFT_LONG, SPECIAL_LABEL, stageLabel } from '../lib/labels'
 import { collapseSpaces } from '../lib/parse'
 import type { Department, Grade, Settings, Shift, Student, Subject, Term } from '../lib/types'
@@ -75,8 +75,7 @@ export const inOfficialScope = (scope: OfficialScope) => (x: { department_id: st
 
 export const officialKey = (x: { department_id: string; stage: number; shift: Shift }) => `${x.department_id}|${x.stage}|${x.shift}`
 
-/** المعدود «مادة»: مادة واحدة، مادتان، 3 مواد، 11 مادة */
-export const subjectsText = (n: number) => (n === 1 ? 'مادة واحدة' : n === 2 ? 'مادتان' : n <= 10 ? `${n} مواد` : `${n} مادة`)
+export { subjectsText }
 
 const genderText = (g: Student['gender']) => (g === 'male' ? 'ذكر' : g === 'female' ? 'أنثى' : '')
 

@@ -7,6 +7,11 @@ function pick(chars: string, n: number): string {
   return Array.from(buf, (x) => chars[x % chars.length]).join('')
 }
 
+/** أقل طول لكلمة مرور جديدة (مطابق لقاعدة البيانات)؛ وكلمات المرور السابقة تبقى صالحة كما هي */
+export const MIN_PASSWORD = 8
+export const passwordTooShort = (p: string) => p.length < MIN_PASSWORD
+export const PASSWORD_HINT = `${MIN_PASSWORD} أحرف على الأقل`
+
 /** كلمة مرور مؤقتة سهلة القراءة (بدون أحرف ملتبسة مثل 0/O و 1/l) */
 export function generatePassword(): string {
   return `${pick(LETTERS, 4)}${pick(DIGITS, 4)}`

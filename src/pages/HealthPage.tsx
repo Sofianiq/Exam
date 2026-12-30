@@ -9,6 +9,7 @@ import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, PageHeader
 import { SHIFT_LABEL, stageShort } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
+import { marksText, studentsText } from '../lib/format'
 
 const LEVEL: Record<HealthLevel, { label: string; plural: string; tone: 'danger' | 'warning' | 'info'; icon: React.ReactNode; bar: string }> = {
   error: { label: 'خطأ', plural: 'أخطاء', tone: 'danger', icon: <AlertOctagon className="size-5" />, bar: 'bg-danger' },
@@ -88,7 +89,7 @@ export function HealthPage() {
             <StatCard
               label="ما فُحص"
               value={report.checked.subjects}
-              hint={`مادة — ${report.checked.students} طالب — ${report.checked.grades} درجة`}
+              hint={`مادة، ومعها ${studentsText(report.checked.students)} و${marksText(report.checked.grades)}`}
               icon={<ShieldCheck className="size-5" />}
               tone="primary"
             />

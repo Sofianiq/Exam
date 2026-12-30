@@ -12,7 +12,7 @@ import { AnnouncementCard } from '../components/AnnouncementCard'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, EmptyState, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, STATUS_TONE, StatusBar, StatusMark, buttonClass, cx } from '../components/ui'
 import { backend } from '../data'
-import { fmtDateTime, fmtPct, yearLabel } from '../lib/format'
+import { counted, fmtDateTime, fmtPct, subjectsText, yearLabel } from '../lib/format'
 import { ACTION_LABEL, CW_STATUS_LABEL, ROLE_LABEL, SHIFT_LABEL, STATUS_LABEL, stageShort } from '../lib/labels'
 import { canEditSettings, canReview, canSeeAudit, canToggleEntry, canViewAll, entryOpenFor, gradesHiddenFor } from '../lib/perm'
 import type { Subject, SubjectProgress, SubjectStatus } from '../lib/types'
@@ -321,7 +321,7 @@ function OverviewDashboard() {
                                 </StatusMark>
                               )}
                               <div className="text-caption text-muted sm:hidden">
-                                {dr.length} مادة · {n('approved')} معتمدة · {n('submitted')} بانتظار التدقيق · {n('returned')} معادة
+                                {subjectsText(dr.length)} · {n('approved')} معتمدة · {n('submitted')} بانتظار التدقيق · {n('returned')} معادة
                               </div>
                             </td>
                             {num(dr.length)}
@@ -374,7 +374,7 @@ function EntryLine() {
       <div className="min-w-0 flex-1">
         <div className={cx('text-body font-medium', open ? 'text-ink' : 'text-danger')}>{open ? 'إدخال الدرجات مفتوح' : 'إدخال الدرجات مغلق'}</div>
         <div className="text-meta text-muted">
-          {open ? (closedDepts.length ? `مغلق لـ ${closedDepts.length} ${closedDepts.length === 1 ? 'قسم' : 'أقسام'}` : 'لجميع الأقسام') : 'لا يستطيع التدريسيون ومقررو الأقسام التعديل'}
+          {open ? (closedDepts.length ? `مغلق في ${counted(closedDepts.length, 'قسم واحد', 'قسمين', 'أقسام', 'قسماً')}` : 'لجميع الأقسام') : 'لا يستطيع التدريسيون ومقررو الأقسام التعديل'}
         </div>
       </div>
       <Link to="/control" className={buttonClass(open ? 'secondary' : 'primary', 'sm')}>
@@ -403,7 +403,7 @@ function AttentionList({ rows }: { rows: SubjectProgress[] }) {
   const all = [...waiting, ...pick((x) => x.status === 'returned', 'returned', STATUS_LABEL.returned)]
   const items = all.slice(0, 6)
   return (
-    <Section title="يتطلب انتباهك" subtitle={`${notStarted.length} مادة لم يبدأ إدخال درجاتها بعد`}>
+    <Section title="يتطلب انتباهك" subtitle={`${subjectsText(notStarted.length)} لم يبدأ إدخال درجاتها بعد`}>
       <ul className="divide-y divide-line">
         {canEditSettings(s.profile) && <BackupReminder />}
         {s.profile.role === 'admin' && <SchemaNotice />}

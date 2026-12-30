@@ -29,6 +29,7 @@ const CATEGORIES: { value: string; label: string }[] = [
   { value: 'portal.', label: 'بوابة الطالب' },
   { value: 'appeal.', label: 'طلبات إعادة النظر' },
   { value: 'department.', label: 'الأقسام' },
+  { value: 'year.', label: 'السنوات الدراسية' },
   { value: 'backup.', label: 'النسخ الاحتياطي' },
   { value: 'legacy.', label: 'ترحيل البيانات' },
 ]
@@ -141,7 +142,8 @@ export function AuditPage() {
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                     <span className="w-36 shrink-0 text-xs tabular-nums text-muted">{fmtDateTime(a.at)}</span>
                     <StatusMark tone={tone(a.action)} shape={tone(a.action) === 'danger' ? 'cross' : tone(a.action) === 'warning' ? 'triangle' : tone(a.action) === 'success' ? 'dot' : 'ring'}>{ACTION_LABEL[a.action] ?? a.action}</StatusMark>
-                    <span className="min-w-0 flex-1 text-sm">
+                    {/* على الهاتف نص العملية في سطر كامل تحت الوقت والنوع، لا في عمود ضيق يتجاوز الشاشة */}
+                    <span className="min-w-0 flex-1 text-sm break-words max-sm:basis-full">
                       <b>{a.user_name}</b>
                       <span className="text-muted"> — {a.summary}</span>
                       {a.department_id && <span className="text-xs text-faint"> ({s.deptById(a.department_id)?.name})</span>}

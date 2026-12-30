@@ -184,7 +184,7 @@ export function ResultsPage() {
         )}
 
         {withheldShown > 0 && (
-          <Callout tone="danger" className="mb-5" icon={<EyeOff className="size-5" />} title={`${withheldShown} ${withheldShown === 1 ? 'نتيجة محجوبة' : 'نتائج محجوبة'} في هذه القائمة`}>
+          <Callout tone="danger" className="mb-5" icon={<EyeOff className="size-5" />} title={`النتائج المحجوبة في هذه القائمة: ${withheldShown}`}>
             النتائج المحجوبة لا تظهر للطلبة في بوابة الطالب ولا تُطبع مع «طباعة النتائج»؛ لطباعة إحداها حدّدها يدوياً، ولرفع الحجب افتح صفحة الطالب.
           </Callout>
         )}

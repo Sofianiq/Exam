@@ -1,6 +1,6 @@
 import { BadgeCheck, Check, CheckCircle2, Lock, LockOpen, Send, Undo2 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { fmtDateTime } from '../../lib/format'
+import { fmtDateTime, ofStudents } from '../../lib/format'
 import { CW_STATUS_LABEL } from '../../lib/labels'
 import type { Subject, SubjectStatus } from '../../lib/types'
 import { Button, ProgressBar, STATUS_SHAPE, STATUS_TONE, StatusMark, cx } from '../ui'
@@ -81,7 +81,7 @@ export function CourseworkTeacherPanel({ subject, complete, count, canSubmit, bl
           <div className="min-w-56 flex-1">
             <div className="mb-1.5 flex items-baseline justify-between gap-3 text-meta text-muted">
               <span>
-                أُدخل سعي <b className="font-semibold text-ink tabular-nums">{complete}</b> من <span className="tabular-nums">{count}</span> طالب
+                أُدخل سعي <b className="font-semibold text-ink tabular-nums">{complete}</b> من <span className="tabular-nums">{ofStudents(count)}</span>
               </span>
               {all && (
                 <span className="inline-flex items-center gap-1 font-medium text-success">

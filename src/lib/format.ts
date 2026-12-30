@@ -41,6 +41,13 @@ export const counted = (n: number, one: string, two: string, few: string, many: 
   n === 1 ? one : n === 2 ? two : `${fmtNum(n)} ${n % 100 >= 3 && n % 100 <= 10 ? few : many}`
 export const marksText = (n: number) => counted(n, 'درجة واحدة', 'درجتان', 'درجات', 'درجة')
 export const studentsText = (n: number) => counted(n, 'طالب واحد', 'طالبان', 'طلبة', 'طالباً')
+/** المعدود «مادة»: مادة واحدة، مادتان، 3 مواد، 11 مادة */
+export const subjectsText = (n: number) => counted(n, 'مادة واحدة', 'مادتان', 'مواد', 'مادة')
+/** بعد فعل أو حرف جر: «تمت إضافة مادتين»، «درجات 3 طلبة» */
+export const ofSubjects = (n: number) => counted(n, 'مادة واحدة', 'مادتين', 'مواد', 'مادة')
+export const ofStudents = (n: number) => counted(n, 'طالب واحد', 'طالبين', 'طلبة', 'طالباً')
+export const accountsText = (n: number) => counted(n, 'حساب واحد', 'حسابان', 'حسابات', 'حساباً')
+export const ofAccounts = (n: number) => counted(n, 'حساب واحد', 'حسابين', 'حسابات', 'حساباً')
 
 /** عدد الوحدات بصيغة عربية سليمة: وحدة واحدة، وحدتان، 3 وحدات، 11 وحدة */
 export function unitsLabel(n: number | null | undefined): string {

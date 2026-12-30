@@ -84,6 +84,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'entry.close': 'غلق الإدخال',
   'settings.update': 'تعديل الإعدادات',
   'settings.year': 'استثناء وزاري لسنة',
+  'year.create': 'إضافة سنة دراسية',
+  'year.delete': 'حذف سنة دراسية',
   'department.create': 'إضافة قسم',
   'department.update': 'تعديل قسم',
   'department.delete': 'حذف قسم',

@@ -50,7 +50,7 @@ describe('لصق الدرجات من Excel', () => {
     const p = planPaste('1\n2\n3\n4\n5\n6\n', list, 0)
     expect(p.overflow).toBe(2)
     expect(pasteMessage(p)).toMatchObject({ tone: 'warning' })
-    expect(pasteMessage(planPaste('1\n2', list, 0))).toEqual({ tone: 'info', text: 'تم لصق درجات 2 طالب' })
+    expect(pasteMessage(planPaste('1\n2', list, 0))).toEqual({ tone: 'info', text: 'تم لصق درجات طالبين' })
   })
   it('اسمان متشابهان في الصف: لا يُخمَّن أيهما المقصود', () => {
     const twins = [...list, { id: 's5', full_name: 'احمد كريم جواد', seq: 5 } as Student]

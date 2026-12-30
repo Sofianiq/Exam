@@ -49,7 +49,7 @@ select public.create_account('tch1', 'secret123', 'تدريسي الأشعة', '
 select public.create_account('tch2', 'secret123', 'تدريسي التخدير', 'teacher', :'ans') as t2_id \gset
 select t.expect_error($$select public.create_account('tch1','secret123','مكرر','teacher')$$, '%مستخدم مسبقاً%');
 select t.expect_error($$select public.create_account('ب','secret123','اسم','teacher')$$, '%اسم المستخدم%');
-select t.expect_error($$select public.create_account('okname','123','اسم','teacher')$$, '%6 أحرف%');
+select t.expect_error($$select public.create_account('okname','1234567','اسم','teacher')$$, '%8 أحرف%');
 select t.expect_error($$select public.create_account('nohead','secret123','بدون قسم','head')$$, '%تحديد القسم%');
 
 \set as_dean 'reset role; select set_config(''request.jwt.claims'', json_build_object(''sub'', :''dean_id'')::text, false); set role authenticated;'
@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 15, 'schema version');
+select t.ok(public.schema_version() = 16, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -846,10 +846,10 @@ delete from public.announcements where audience = 'students';
 
 -- ===== كلمات المرور =====
 :as_t1
-select t.expect_error($$select public.change_my_password('wrong', 'abcdef1')$$, '%غير صحيحة%');
-select public.change_my_password('secret123', 'abcdef1');
+select t.expect_error($$select public.change_my_password('wrong', 'abcdef12')$$, '%غير صحيحة%');
+select public.change_my_password('secret123', 'abcdef12');
 reset role;
-select t.ok((select encrypted_password = extensions.crypt('abcdef1', encrypted_password) from auth.users where id = :'t1_id'), 'password changed');
+select t.ok((select encrypted_password = extensions.crypt('abcdef12', encrypted_password) from auth.users where id = :'t1_id'), 'password changed');
 select t.ok((select not must_change_password from public.profiles where id = :'t1_id'), 'must_change cleared');
 
 -- ===== إدارة الحسابات =====
@@ -863,7 +863,7 @@ select t.ok((select banned_until > now() + interval '50 years' from auth.users w
 select t.ok((select encrypted_password like '$2a$10$%' from auth.users where id = :'t3_id'), 'bcrypt cost 10');
 :as_t2
 select t.ok(public.my_role() is null, 'inactive user has no role');
-select t.ok((select count(*) from public.departments) = 5, 'departments readable');
+select t.ok((select count(*) from public.departments) = 0 and (select count(*) from public.settings) = 0, 'and reads nothing');
 :as_dean
 select public.delete_account(:'t1_id');
 select t.ok((select teacher_ids = '{}' from public.subjects where id = :'s1'), 'deleted teacher removed from subject');
@@ -1238,6 +1238,182 @@ select public.delete_decision(:'d4');
 select t.ok((select count(*) from public.mark_decisions where id = :'d4') = 0 and (select count(*) = 1 from public.audit_log where action = 'decision.delete'), 'an unused decision is deleted');
 reset role;
 drop function t.items(text[]), t.mark(text, int), t.sub(text), t.std(int);
+
+-- ===== الإصدار 16: ما كان ممنوعاً في الواجهة وحدها صار ممنوعاً هنا، ولو أُرسل الطلب مباشرة =====
+:as_admin
+select public.create_account('tchv', 'secret123', 'تدريسي الحماية', 'teacher', :'rad') as tv_id \gset
+select public.create_account('tchw', 'secret123', 'تدريسي قسم آخر', 'teacher', :'ans') as tw_id \gset
+\set as_tv 'reset role; select set_config(''request.jwt.claims'', json_build_object(''sub'', :''tv_id'')::text, false); set role authenticated;'
+\set as_tw 'reset role; select set_config(''request.jwt.claims'', json_build_object(''sub'', :''tw_id'')::text, false); set role authenticated;'
+:as_radhead
+select public.add_students(:'y', :'rad', 4::smallint, 'morning', array['حماية أول', 'حماية ثان', 'حماية ثالث', 'حماية رابع']);
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, teacher_ids, coursework_max, cw_practical_max, practical_max)
+values (:'y', :'rad', 4, 'morning', 1, 'حماية معتمدة', 3, array[:'tv_id']::uuid[], 40, 0, 0) returning id as pa \gset
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, teacher_ids, coursework_max, cw_practical_max, practical_max)
+values (:'y', :'rad', 4, 'morning', 1, 'حماية ثانية', 2, array[:'tv_id']::uuid[], 40, 0, 0) returning id as pb \gset
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, teacher_ids, coursework_max, cw_practical_max, practical_max)
+values (:'y', :'rad', 4, 'morning', 2, 'حماية مفتوحة', 1, array[:'tv_id']::uuid[], 40, 0, 0) returning id as pc \gset
+select id as p1 from public.students where full_name = 'حماية أول' \gset
+select id as p2 from public.students where full_name = 'حماية ثان' \gset
+select id as p3 from public.students where full_name = 'حماية ثالث' \gset
+select id as p4 from public.students where full_name = 'حماية رابع' \gset
+:as_admin
+select public.save_grades(x, format('[{"student_id":"%s","cw_theory":36,"final_theory":49},{"student_id":"%s","cw_theory":20,"final_theory":25},{"student_id":"%s","cw_theory":30,"final_theory":40}]', :'p1', :'p2', :'p3')::jsonb)
+from unnest(array[:'pa', :'pb', :'pc']::uuid[]) x;
+select public.set_subject_status(x, 'approved') from unnest(array[:'pa', :'pb']::uuid[]) x;
+
+-- سجل الدرجة لطالب ومادة بعينهما: لا يُنقل، ولو من عضو اللجنة أو مدير النظام
+:as_radhead
+select t.expect_error(format($$update public.grades set student_id = %L where subject_id = %L and student_id = %L$$, :'p4', :'pa', :'p1'), '%لا يُنقل%');
+select t.expect_error(format($$update public.grades set subject_id = %L where subject_id = %L and student_id = %L$$, :'pc', :'pa', :'p2'), '%لا يُنقل%');
+:as_cmt
+select t.expect_error(format($$update public.grades set student_id = %L where subject_id = %L and student_id = %L$$, :'p4', :'pa', :'p1'), '%لا يُنقل%');
+:as_admin
+select t.expect_error(format($$update public.grades set student_id = %L where subject_id = %L and student_id = %L$$, :'p4', :'pa', :'p1'), '%لا يُنقل%');
+
+-- الفصل والوحدات ونوع المادة تغيّر نتيجة معتمدة: للإدارة وحدها بعد الإرسال، ويبقى الاسم والتدريسيون لمقرر القسم
+:as_radhead
+select t.expect_error(format('update public.subjects set units = 9 where id = %L', :'pa'), '%قائمة مرسلة أو معتمدة%');
+select t.expect_error(format('update public.subjects set term = 2 where id = %L', :'pa'), '%قائمة مرسلة أو معتمدة%');
+select t.expect_error(format('update public.subjects set ministerial = true where id = %L', :'pa'), '%قائمة مرسلة أو معتمدة%');
+update public.subjects set name = 'حماية مُعتمدة', teacher_ids = array[:'tv_id', :'t3_id']::uuid[] where id = :'pa';
+select t.ok((select name = 'حماية مُعتمدة' from public.subjects where id = :'pa'), 'the head may still correct the name and the teachers');
+update public.subjects set units = 2, term = 1 where id = :'pc';
+update public.subjects set term = 2 where id = :'pc';
+select t.ok((select units = 2 from public.subjects where id = :'pc'), 'and everything in a list not sent yet');
+:as_admin
+update public.subjects set units = 4 where id = :'pa';
+select t.ok((select units = 4 from public.subjects where id = :'pa'), 'the administration may change the units of an approved list (logged)');
+
+-- حساب البوابة يُربط من صفحة «بوابة الطلبة» وحدها
+select public.portal_generate_accounts(:'y', :'rad', 4::smallint, 'morning');
+select portal_account_id as pacc from public.students where id = :'p2' \gset
+:as_radhead
+select t.expect_error(format('update public.students set portal_account_id = %L where id = %L', :'pacc', :'p1'), '%بوابة الطلبة%');
+select t.expect_error(format('update public.students set portal_account_id = null where id = %L', :'p1'), '%بوابة الطلبة%');
+select t.expect_error(format($$insert into public.students (year_id, department_id, stage, shift, seq, full_name, portal_account_id) values (%L, %L, 4, 'morning', 9, 'دخيل', %L)$$, :'y', :'rad', :'pacc'), '%بوابة الطلبة%');
+update public.students set notes = 'ملاحظة' where id = :'p1';
+select t.ok((public.portal_reset_code(:'p1') ->> 'code') is not null, 'the portal page still works for the head');
+
+-- مقرر يدرّس في قسم آخر: مادة واحدة لطالبين، رُصدت درجات أحدهما
+:as_admin
+select public.add_students(:'y', :'ans', 4::smallint, 'evening', array['خارجي أول', 'خارجي ثان']);
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, teacher_ids, coursework_max, cw_practical_max, practical_max)
+values (:'y', :'ans', 4, 'evening', 1, 'مادة خارج القسم', 2, array[:'radhead_id']::uuid[], 40, 0, 0) returning id as px \gset
+select public.save_grades(:'px', format('[{"student_id":"%s","cw_theory":30,"final_theory":40}]', (select id from public.students where full_name = 'خارجي أول'))::jsonb);
+:as_radhead
+select t.ok((select n_students = 2 and n_complete = 1 and n_cw_complete = 1 from public.subject_progress where subject_id = :'px'), 'a head who teaches in another department sees the progress of that subject');
+
+-- التدريسي: طلبة صفوفه بلا رمز التحقق ولا بيانات البوابة والحجب
+update public.subjects set teacher_ids = teacher_ids || :'tv_id'::uuid where id = (select id from public.subjects where year_id = :'y' and department_id = :'rad' and stage = 2 and shift = 'morning' order by id limit 1);
+:as_tv
+select t.ok((select count(*) = 4 and bool_and(full_name like 'حماية%') from public.my_class_students(:'y', :'rad', 4::smallint, 'morning')), 'a teacher gets the students of the class');
+select t.ok((select count(*) > 4 from public.my_class_students(:'y')), 'or of all classes of the year');
+select t.ok(not exists (select 1 from public.my_class_students(:'y') x where to_jsonb(x) ?| array['verify_code', 'portal_account_id', 'withheld_reason', 'result_withheld', 'notes']), 'without codes or notes');
+select t.ok((select count(*) = 4 from public.students where stage = 4), 'older versions of the app still read the table during the grace period');
+select t.ok((select bool_and(n_students = 4 and n_complete = 0) and count(*) = 3 from public.subject_progress where stage = 4), 'the counts of the class show in the subject list');
+:as_tw
+select t.ok((select count(*) = 0 from public.my_class_students(:'y', :'rad', 4::smallint, 'morning')), 'not of a class taught by others');
+reset role;
+update public.settings set strict_from = now() where id = 1;
+:as_tv
+select t.ok((select count(*) = 0 from public.students), 'after the grace period a teacher reads no student record directly');
+select t.ok((select count(*) = 4 from public.my_class_students(:'y', :'rad', 4::smallint, 'morning')), 'only the class list');
+select t.ok((select count(*) from public.subjects where stage = 4) = 3, 'and still the subjects taught');
+select t.ok((select bool_and(n_students = 4 and n_complete = 0) and count(*) = 3 from public.subject_progress where stage = 4), 'with the number of students, and no marks');
+:as_radhead
+select t.ok((select count(*) = 4 and bool_and(verify_code is not null) from public.students where stage = 4), 'the head of the department still does');
+select t.ok((select bool_and(n_students = 4) and count(*) = 3 from public.subject_progress where department_id = :'rad' and stage = 4), 'and counts each student once');
+select t.ok((select count(*) = 2 from public.my_class_students(:'y', :'ans', 4::smallint, 'evening')) and (select count(*) = 0 from public.students where department_id = :'ans'), 'in another department only the class list');
+select t.ok((select n_students = 2 and n_complete = 1 and n_cw_complete = 1 from public.subject_progress where subject_id = :'px'), 'and the same progress as before');
+:as_cmt
+select t.ok((select count(*) = 4 from public.students where stage = 4 and department_id = :'rad'), 'and the committee');
+
+-- حساب معطّل ما زالت جلسته صالحة، ومن سجّل نفسه بلا حساب في النظام: لا يقرآن شيئاً ولا يكتبان في السجل
+:as_radhead
+select public.create_account('tch16', 'secret123', 'تدريسي معطّل', 'teacher', :'rad') as t16 \gset
+update public.subjects set teacher_ids = teacher_ids || :'t16'::uuid where id = :'pc';
+select public.update_account(:'t16', 'تدريسي معطّل', null, 'teacher', :'rad', false);
+reset role; select set_config('request.jwt.claims', json_build_object('sub', :'t16')::text, false); set role authenticated;
+select t.ok((select count(*) from public.my_coursework_grades(array[:'pc']::uuid[])) = 0 and (select count(*) from public.my_class_students(:'y')) = 0 and (select count(*) from public.subjects) = 0, 'a disabled teacher reads nothing');
+select t.ok((select count(*) from public.profiles) = 1, 'except the own record, which says it is disabled');
+reset role;
+insert into auth.users (id, email, aud, role) values ('00000000-0000-4000-8000-000000000016', 'x@y.z', 'authenticated', 'authenticated');
+select set_config('request.jwt.claims', '{"sub": "00000000-0000-4000-8000-000000000016"}', false); set role authenticated;
+select t.ok((select count(*) from public.profiles) + (select count(*) from public.settings) + (select count(*) from public.departments) + (select count(*) from public.academic_years) + (select count(*) from public.curriculum) = 0, 'someone without an account reads nothing');
+select public.log_client_event('auth.login', 'مزيف');
+reset role;
+select t.ok((select count(*) = 0 from public.audit_log where summary = 'مزيف'), 'and writes nothing to the log');
+:as_tv
+select public.log_client_event('report.print', repeat('س', 5000), jsonb_build_object('x', repeat('س', 20000)));
+reset role;
+select t.ok((select length(summary) = 500 and details is null from public.audit_log where action = 'report.print' order by id desc limit 1), 'long texts are cut');
+
+-- صفحة التحقق: التقديرات دون الدرجات
+select verify_code as pv1 from public.students where id = :'p1' \gset
+set role anon;
+select public.verified_result(:'pv1') as pvj \gset
+select t.ok((select x ->> 'label' = 'جيد جداً' and (x ->> 'passed')::boolean from jsonb_array_elements(:'pvj'::jsonb -> 'subjects') x where x ->> 'name' = 'حماية مُعتمدة'), 'labels are sent');
+select t.ok(:'pvj' !~ '"(total|r2_total|override)"' and :'pvj' !~ '\m85\M', 'and no mark is');
+select t.ok(:'pvj'::jsonb -> 'averages' ->> '1' = 'جيد جداً' and :'pvj'::jsonb -> 'averages' ->> '0' = 'جيد جداً', 'the overall label comes with it');
+select t.ok((select x ->> 'label' is null and not (x ->> 'approved')::boolean from jsonb_array_elements(:'pvj'::jsonb -> 'subjects') x where x ->> 'name' = 'حماية مفتوحة'), 'nothing of a list not approved');
+select t.expect_error(format('select public.verify_result(%L)', :'pv1'), '%أعد تحميل%');
+select t.ok(public.verified_result('0000000000000000') is null, 'unknown code');
+
+-- رموز بوابة الطالب: لا يُقبل رمز سهل التخمين، ولا يُملأ الجدول بمحاولات وهمية
+reset role;
+select initial_code as pc1, login_id as pl1 from public.portal_accounts a join public.students s on s.portal_account_id = a.id where s.id = :'p1' \gset
+set role anon;
+select public.portal_login(:'pl1', :'pc1') ->> 'token' as ptok \gset
+select t.ok((select bool_and(public.portal_change_code(:'ptok', :'pc1', c) ->> 'code' = 'weak') from unnest(array['123456', '000000', '654321', '121212', '123123', '٩٨٧٦٥٤٣٢', :'pl1']) c), 'weak codes are refused');
+select t.ok((public.portal_change_code(:'ptok', :'pc1', '740582') ->> 'ok')::boolean, 'an ordinary one is accepted');
+select count(public.portal_login((3000000 + g)::text, 'xxxxxxxx')) from generate_series(1, 700) g, lateral (select set_config('request.headers', json_build_object('x-forwarded-for', '10.0.' || g / 250 || '.' || g % 250)::text, true)) h;
+select t.ok((public.portal_login(:'pl1', '740582') ->> 'ok')::boolean, 'a real student still signs in meanwhile');
+reset role;
+select t.ok((select count(*) <= 500 from public.portal_attempts), 'attempts on unknown numbers do not fill the table');
+delete from public.portal_attempts;
+
+-- نتيجة منشورة تُعدّ قديمة متى تغيّر ما يؤثر فيها، ولو لم تتغير درجة
+create function t.stale(p_year uuid) returns boolean language sql security definer as $$
+  select (c ->> 'changed_at')::timestamptz > (p ->> 'published_at')::timestamptz
+  from jsonb_array_elements(public.portal_overview(p_year) -> 'changes') c, jsonb_array_elements(public.portal_overview(p_year) -> 'publications') p
+  where c ->> 'stage' = '4' and c ->> 'shift' = 'morning' and c ->> 'term' = '1' and p ->> 'stage' = '4' and p ->> 'kind' = 'results' $$;
+create function t.publish(p_year uuid, p_dept uuid, p_student uuid) returns void language sql as $$
+  select public.portal_publish(jsonb_build_object('year_id', p_year, 'department_id', p_dept, 'stage', 4, 'shift', 'morning', 'term', 1, 'kind', 'results', 'snapshots', jsonb_build_array(jsonb_build_object('student_id', p_student, 'data', '{"v": 1}'::jsonb))));
+  select pg_sleep(0.01) $$;
+:as_admin
+select t.publish(:'y', :'rad', :'p1'); select t.ok(not t.stale(:'y'), 'fresh after publishing');
+update public.subjects set teacher_ids = array[:'tv_id']::uuid[] where id = :'pa'; select t.ok(not t.stale(:'y'), 'assigning a teacher changes no result');
+update public.subjects set units = 3 where id = :'pa'; select t.ok(t.stale(:'y'), 'units do');
+select t.publish(:'y', :'rad', :'p1'); update public.subjects set name = 'حماية معتمدة' where id = :'pa'; select t.ok(t.stale(:'y'), 'so does the name');
+select t.publish(:'y', :'rad', :'p1'); update public.subjects set term = 2 where id = :'pb'; select t.ok(t.stale(:'y'), 'and a subject that moved out of the term'); update public.subjects set term = 1 where id = :'pb';
+select t.publish(:'y', :'rad', :'p1'); update public.students set status = 'withdrawn' where id = :'p4'; select t.ok(t.stale(:'y'), 'and a student who withdrew');
+select t.publish(:'y', :'rad', :'p1'); update public.students set notes = 'x' where id = :'p4'; select t.ok(not t.stale(:'y'), 'not a note');
+select t.publish(:'y', :'rad', :'p1'); select public.set_year_exceptions(:'y', true, false); select t.ok(t.stale(:'y'), 'and a ministerial exception');
+select public.set_year_exceptions(:'y', false, false);
+select t.publish(:'y', :'rad', :'p1'); update public.settings set idle_minutes = 45; select t.ok(not t.stale(:'y'), 'not the idle time');
+update public.settings set second_round_deduction = 5; select t.ok(t.stale(:'y'), 'but the second round deduction'); update public.settings set second_round_deduction = 10, idle_minutes = 60;
+reset role;
+drop function t.stale(uuid), t.publish(uuid, uuid, uuid);
+
+-- حذف سنة أو قسم من صلاحية مدير النظام والعميد (كما في الواجهة)، ويُسجَّل
+insert into public.academic_years (label) values ('2031-2032') returning id as y31 \gset
+:as_asst
+delete from public.academic_years where id = :'y31'; delete from public.departments where id = :'ans';
+:as_admin
+select t.ok((select count(*) = 1 from public.academic_years where id = :'y31') and (select count(*) = 1 from public.departments where id = :'ans'), 'the assistant dean deletes neither');
+delete from public.academic_years where id = :'y31';
+select t.ok((select array_agg(action order by id) = array['year.create', 'year.delete'] from public.audit_log where entity = 'academic_year' and summary like '%2031-2032%'), 'adding and deleting a year are logged');
+
+-- مدير نظام نسي كلمة مروره: من محرر SQL وحده
+select t.expect_error($$select public.recover_admin('admin', 'newsecret1')$$, '%permission denied%');
+reset role; select set_config('request.jwt.claims', '', false);
+select public.recover_admin('admin', 'newsecret1');
+select t.ok((select encrypted_password = extensions.crypt('newsecret1', encrypted_password) and banned_until is null from auth.users where email = 'admin@exam.local'), 'the password is set');
+select t.ok((select active and must_change_password from public.profiles where username = 'admin'), 'and must be changed at the next sign-in');
+select t.expect_error($$select public.recover_admin('radhead', 'newsecret1')$$, '%مدير نظام%');
+select t.expect_error($$select public.recover_admin('admin', 'short')$$, '%8 أحرف%');
+select t.ok(not exists (select 1 from information_schema.role_table_grants where table_schema = 'public' and grantee in ('anon', 'authenticated') and privilege_type in ('TRUNCATE', 'TRIGGER', 'REFERENCES')), 'no table can be truncated from the app');
 
 -- ===== حذف السنة (تسلسلي) =====
 :as_dean

@@ -3,7 +3,8 @@ import { slipModel, type ResultScope } from '../components/ResultSlip'
 import { DemoBackend } from '../data/demoBackend'
 import { DEMO_PASSWORD, type DemoDB } from '../data/demoSeed'
 import { withRound1Rules } from '../lib/calc'
-import type { Grade, StudentStatus, VerifiedResult, VerifiedSubject } from '../lib/types'
+import type { Grade, StudentStatus, VerifiedResult } from '../lib/types'
+import { withoutMarks, type MarkedSubject } from '../lib/verified'
 import { buildStudentReport, buildVerifiedReport } from './results'
 import { verifiedView } from './verified'
 
@@ -22,7 +23,7 @@ const settings: VerifiedResult['settings'] = {
   max_failed_subjects: 2,
 }
 
-const subject = (name: string, term: 1 | 2, extra: Partial<VerifiedSubject> = {}): VerifiedSubject => ({
+const subject = (name: string, term: 1 | 2, extra: Partial<MarkedSubject> = {}): MarkedSubject => ({
   name,
   term,
   units: 3,
@@ -41,14 +42,15 @@ const subject = (name: string, term: 1 | 2, extra: Partial<VerifiedSubject> = {}
 const failed = { total: 40, passed: false, r2_approved: true, r2_total: 42, r2_passed: false }
 const open = { approved: false, total: null, passed: null }
 
-const verified = (subjects: VerifiedSubject[], status: StudentStatus = 'active', year = '2025-2026'): VerifiedResult => ({
-  code: 'ABCDABCDABCDABCD',
-  student: { full_name: 'طالب', stage: 2, shift: 'morning', status, seq: 1 },
-  department: { name: 'قسم', head_name: null },
-  year,
-  settings,
-  subjects,
-})
+const verified = (subjects: MarkedSubject[], status: StudentStatus = 'active', year = '2025-2026'): VerifiedResult =>
+  withoutMarks({
+    code: 'ABCDABCDABCDABCD',
+    student: { full_name: 'طالب', stage: 2, shift: 'morning', status, seq: 1 },
+    department: { name: 'قسم', head_name: null },
+    year,
+    settings,
+    subjects,
+  })
 const notes = (v: VerifiedResult) => verifiedView(v).terms.map((t) => t.rows.map((r) => r.note))
 
 describe('صفحة التحقق: النتيجة التي في أعلى الصفحة', () => {
@@ -148,6 +150,34 @@ describe('صفحة التحقق: النتيجة التي في أعلى الصف�
     expect(verifiedView(verified([subject('أ', 1, { total: 50, by_decision: true }), subject('ب', 2)])).head.statusText).toBe('ناجح بقرار')
     // ولو كانت الدرجة النهائية مثبتة، كما في سجلات النظام السابق
     expect(verifiedView(verified([subject('أ', 1, { total: 47, passed: false, override: 50, by_decision: true }), subject('ب', 2)])).head.statusText).toBe('ناجح بقرار')
+  })
+})
+
+describe('لا تصل إلى الصفحة درجة، بل تقديرها (المادة 17 من تعليمات 11 لسنة 2026)', () => {
+  it('ما يصل إلى المتصفح لا رقم فيه يدل على درجة، ولو كُتب في بيانات قاعدة أقدم', () => {
+    const v = verified([
+      subject('أ', 1, { total: 87 }),
+      subject('ب', 1, { ...failed, total: 41, r2_total: 43, carried: { year: '2026-2027', special: null, total: 67, passed: true, r2_approved: false, r2_special: null, r2_total: null, r2_passed: null } }),
+      subject('ج', 2, { total: 47, passed: false, override: 53, by_decision: true }),
+    ])
+    const { settings: _rules, ...sent } = v
+    expect(JSON.stringify(sent)).not.toMatch(/87|41|43|67|47|53|total|override/)
+    expect(v.subjects.map((x) => [x.label, x.r2_label, x.fixed, x.carried?.label ?? null])).toEqual([
+      ['جيد جداً', null, null, null],
+      ['ضعيف', 'ضعيف', null, 'متوسط'],
+      ['ضعيف', null, { label: 'مقبول', passed: true }, null],
+    ])
+  })
+
+  it('تقدير المعدل موزون بالوحدات، لكل فصل وللسنة، ومما حلّ محله امتحان التحميل', () => {
+    // 60 بعشرين وحدة و80 بأربع = 63.33 (T32)، لا 70 متوسط الفصلين
+    const v = verified([subject('أ', 1, { units: 20, total: 60 }), subject('ب', 2, { units: 4, total: 80 })])
+    expect(v.averages).toEqual({ 0: 'متوسط', 1: 'متوسط', 2: 'جيد جداً' })
+    // 79.99 جيد لا جيد جداً: لا يُجبر المعدل قبل التقدير
+    expect(verified([subject('أ', 1, { units: 99, total: 80 }), subject('ب', 1, { units: 1, total: 79 })]).averages).toEqual({ 1: 'جيد' })
+    // المادة المحمل بها بدرجتها الجديدة، وما لم يُعتمد لا يدخل (وصفحة التحقق لا تذكر تقديراً للسنة قبل أن تُحسم)
+    const passed = { year: '2026-2027', special: null, total: 90, passed: true, r2_approved: false, r2_special: null, r2_total: null, r2_passed: null }
+    expect(verified([subject('أ', 1, { ...failed, carried: passed }), subject('ب', 2, open)]).averages).toEqual({ 0: 'امتياز', 1: 'امتياز' })
   })
 })
 

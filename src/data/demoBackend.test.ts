@@ -180,13 +180,13 @@ describe('DemoBackend', () => {
 
   it('lets heads create teacher accounts only in their department', async () => {
     await login('rad.head')
-    const id = await b.createAccount({ username: 'rad99', password: 'abcdef', full_name: 'تدريسي جديد', role: 'teacher', department_id: 'd-ans' })
+    const id = await b.createAccount({ username: 'rad99', password: 'abcdef12', full_name: 'تدريسي جديد', role: 'teacher', department_id: 'd-ans' })
     const p = (await b.listProfiles()).find((x) => x.id === id)!
     expect(p.department_id).toBe('d-rad')
     expect(p.must_change_password).toBe(true)
-    await expect(b.createAccount({ username: 'rad98', password: 'abcdef', full_name: 'مقرر', role: 'head', department_id: 'd-rad' })).rejects.toThrow(/صلاحية/)
+    await expect(b.createAccount({ username: 'rad98', password: 'abcdef12', full_name: 'مقرر', role: 'head', department_id: 'd-rad' })).rejects.toThrow(/صلاحية/)
     await b.signOut()
-    await expect(b.signIn('rad99', 'abcdef')).resolves.toMatchObject({ username: 'rad99' })
+    await expect(b.signIn('rad99', 'abcdef12')).resolves.toMatchObject({ username: 'rad99' })
   })
 
   it('computes progress per subject', async () => {
@@ -324,9 +324,96 @@ describe('DemoBackend', () => {
     expect(v?.student.full_name).toBe(st.full_name)
     const approved = v!.subjects.filter((x) => x.approved)
     expect(approved.length).toBeGreaterThan(0)
-    expect(approved.every((x) => x.total != null || x.special != null)).toBe(true)
-    expect(v!.subjects.filter((x) => !x.approved).every((x) => x.total == null && x.passed == null)).toBe(true)
+    expect(approved.every((x) => x.label != null || x.special != null)).toBe(true)
+    expect(v!.subjects.filter((x) => !x.approved).every((x) => x.label == null && x.passed == null)).toBe(true)
+    expect(JSON.stringify(v)).not.toMatch(/"(total|r2_total|override)"/)
     expect(await b.verifyResult('0000000000000000')).toBeNull()
+  })
+})
+
+describe('حدود كل مستخدم (كما في قاعدة البيانات، الإصدار 16)', () => {
+  it('التدريسي يتسلّم طلبة صفوفه بلا رمز التحقق والملاحظات، ولا يفتح سجل طالب', async () => {
+    const { students, draft } = await teacherSubject()
+    expect(students.length).toBeGreaterThan(5)
+    expect(students.every((st) => st.full_name && st.verify_code === '' && st.notes === null && !('withheld_reason' in st))).toBe(true)
+    expect((await b.listYearStudents('y-2026')).every((st) => st.verify_code === '')).toBe(true)
+    expect(await b.getStudent(students[0].id)).toBeNull()
+    expect(await b.searchStudents('y-2026', students[0].full_name)).toEqual([])
+    // ومقرر القسم يرى سجل قسمه كاملاً
+    await login('rad.head')
+    expect((await b.listStudents(draft)).every((st) => st.verify_code.length === 16)).toBe(true)
+  })
+
+  it('مقرر قسم يدرّس في قسم آخر: طلبة مادته هناك كالتدريسي', async () => {
+    const head = await login('rad.head')
+    await login('admin')
+    const [other] = await b.listSubjects({ year_id: 'y-2026', department_id: 'd-cht', stage: 2 })
+    await b.saveSubject({ ...other, teacher_ids: [head.id] })
+    await login('rad.head')
+    const list = await b.listStudents(other)
+    expect(list.length).toBeGreaterThan(0)
+    expect(list.every((st) => st.verify_code === '')).toBe(true)
+  })
+
+  it('الفصل والوحدات ونوع المادة لا يغيّرها مقرر القسم في قائمة أُرسلت أو اعتُمدت، ويبقى له الاسم والتدريسيون', async () => {
+    await login('rad.head')
+    const approved = (await b.listSubjects({ year_id: 'y-2026', department_id: 'd-rad' })).find((x) => x.status === 'approved')!
+    for (const change of [{ units: (approved.units ?? 0) + 1 }, { term: approved.term === 1 ? 2 : 1 }, { ministerial: !approved.ministerial }] as Partial<typeof approved>[]) {
+      await expect(b.saveSubject({ ...approved, ...change })).rejects.toThrow(/قائمة مرسلة أو معتمدة/)
+    }
+    await expect(b.saveSubject({ ...approved, name: `${approved.name} (مصحح)`, teacher_ids: [] })).resolves.toMatchObject({ teacher_ids: [] })
+    await login('vice')
+    await expect(b.saveSubject({ ...approved, units: 9 })).resolves.toMatchObject({ units: 9 })
+  })
+
+  it('حذف السنة أو القسم لمدير النظام والعميد وحدهما، ويُسجَّل', async () => {
+    await login('vice')
+    const y = await b.createYear('2031-2032')
+    await expect(b.deleteYear(y.id)).rejects.toThrow(/العميد/)
+    await expect(b.deleteDepartment('d-cht')).rejects.toThrow(/العميد/)
+    await login('dean')
+    await b.deleteYear(y.id)
+    expect((await b.listAudit({ action_prefix: 'year.' })).map((x) => x.action)).toEqual(['year.delete', 'year.create'])
+  })
+
+  it('كلمة المرور الجديدة 8 أحرف على الأقل', async () => {
+    await login('admin')
+    await expect(b.changeOwnPassword(DEMO_PASSWORD, 'abc1234')).rejects.toThrow(/8 أحرف/)
+    await expect(b.resetPassword((await b.listProfiles()).find((p) => p.username === 'rad01')!.id, 'abc1234')).rejects.toThrow(/8 أحرف/)
+    await expect(b.changeOwnPassword(DEMO_PASSWORD, 'abc12345')).resolves.toBeUndefined()
+  })
+
+  it('المنشور في البوابة يُعدّ قديماً متى تغيّر ما يؤثر في النتيجة، ولو لم تتغير درجة', async () => {
+    const { isStalePublication } = await import('../app/portal')
+    await login('admin')
+    const approved = (await b.listSubjects({ year_id: 'y-2026', department_id: 'd-rad' })).find((x) => x.status === 'approved')!
+    const { year_id, department_id, stage, shift, term } = approved
+    const student = (await b.listStudents(approved)).find((x) => x.status === 'active')!
+    const later = () => new Promise((r) => setTimeout(r, 3))
+    const publish = async () => {
+      await later()
+      await b.portalPublish({ year_id, department_id, stage, shift, term, kind: 'results', snapshots: [{ student_id: student.id, data: { v: 1 } as never }] })
+      await later()
+    }
+    const stale = async () => {
+      const o = await b.portalOverview(year_id)
+      const own = <T extends { department_id: string; stage: number; shift: string }>(list: T[]) => list.filter((x) => x.department_id === department_id && x.stage === stage && x.shift === shift)
+      return isStalePublication(own(o.publications).find((x) => x.term === term && x.kind === 'results'), own(o.changes))
+    }
+    const after = async (change: () => Promise<unknown>) => {
+      await publish()
+      expect(await stale()).toBe(false)
+      await change()
+      return stale()
+    }
+    expect(await after(() => b.saveSubject({ ...approved, teacher_ids: [] }))).toBe(false)
+    expect(await after(() => b.saveSubject({ ...approved, units: 9 }))).toBe(true)
+    expect(await after(() => b.saveSubject({ ...approved, units: 9, name: 'اسم مصحح' }))).toBe(true)
+    expect(await after(() => b.updateStudent(student.id, { notes: 'ملاحظة' }))).toBe(false)
+    expect(await after(() => b.updateStudent(student.id, { status: 'postponed' }))).toBe(true)
+    expect(await after(() => b.setYearExceptions(year_id, { allow_r2_over_half: true, allow_r2_absent: false }))).toBe(true)
+    expect(await after(() => b.updateSettings({ idle_minutes: 45 }))).toBe(false)
+    expect(await after(() => b.updateSettings({ second_round_deduction: 5 }))).toBe(true)
   })
 })
 
@@ -411,7 +498,7 @@ describe('امتحان المواد المحمل بها (كما في قاعدة 
     await login('admin')
     const st = (await b.getStudent('st-prev-3'))!
     const v = (await b.verifyResult(st.verify_code))!
-    expect(v.subjects[0]).toMatchObject({ r2_passed: false, carried: { year: '2026-2027', total: 68, passed: true, r2_approved: false } })
+    expect(v.subjects[0]).toMatchObject({ r2_passed: false, carried: { year: '2026-2027', label: 'متوسط', passed: true, r2_approved: false } })
     expect((await b.exportSnapshot()).carried_grades).toHaveLength(3)
     // حذف سنة الامتحان يحذف امتحاناتها
     await b.deleteYear('y-2026')

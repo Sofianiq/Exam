@@ -14,6 +14,7 @@ import { useConfirm, useToast } from './feedback'
 import { PrintHeader, PrintSignatures } from './PrintParts'
 import { LoadError, failedQueries } from './LoadError'
 import { Button, Callout, Card, EmptyState, Field, IconButton, Input, LoadingBlock, Modal, Select, Textarea, cx, StatusMark } from './ui'
+import { ofStudents, studentsText } from '../lib/format'
 
 export function StudentsTab({ classKey }: { classKey: ClassKey }) {
   const printing = usePrinting()
@@ -85,7 +86,7 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
           <div>
             <h3 className="font-semibold">قائمة الطلبة</h3>
             <p className="text-xs text-muted">
-              {list.length} طالب — {active} مستمر. التسلسل ثابت كما أُدخل ولا يتغير تلقائياً.
+              {studentsText(list.length)}، والمستمرون منهم {active}. التسلسل ثابت كما أُدخل ولا يتغير تلقائياً.
               {noGender > 0 && ` ${noGender} بلا جنس مسجل (تحتاجه القوائم الرسمية والإحصاءات).`}
             </p>
           </div>
@@ -260,7 +261,7 @@ function PasteStudentsDialog({ open, onClose, classKey, existing }: { open: bool
           }),
         )
       }
-      toast.success(`تمت إضافة ${r.added} طالب${r.skipped.length ? ` (تم تجاهل ${r.skipped.length} مكرر)` : ''}`)
+      toast.success(`تمت إضافة ${ofStudents(r.added)}${r.skipped.length ? ` (تم تجاهل ${r.skipped.length} مكرر)` : ''}`)
       setText('')
       void invalidate('students', 'progress')
       onClose()
@@ -281,7 +282,7 @@ function PasteStudentsDialog({ open, onClose, classKey, existing }: { open: bool
         <>
           <Button onClick={onClose}>إلغاء</Button>
           <Button variant="primary" loading={busy} disabled={parsed.fresh.length === 0} onClick={save}>
-            إضافة {parsed.fresh.length || ''} طالب
+            إضافة {parsed.fresh.length ? ofStudents(parsed.fresh.length) : 'الطلبة'}
           </Button>
         </>
       }
@@ -457,7 +458,7 @@ function StudentDetailsDialog({ open, onClose, students }: { open: boolean; onCl
     setBusy(true)
     try {
       const n = await backend.setStudentDetails(changes.map((c) => ({ id: c.student.id, ...(c.gender ? { gender: c.gender } : {}), ...(c.student_no ? { student_no: c.student_no } : {}) })))
-      toast.success(`حُفظت بيانات ${n} طالب`)
+      toast.success(`حُفظت بيانات ${ofStudents(n)}`)
       setText('')
       void invalidate('students')
       onClose()
@@ -490,7 +491,7 @@ function StudentDetailsDialog({ open, onClose, students }: { open: boolean; onCl
         <>
           <Button onClick={onClose}>إلغاء</Button>
           <Button variant="primary" loading={busy} disabled={changes.length === 0} onClick={save} data-save-details>
-            حفظ بيانات {changes.length || ''} طالب
+            حفظ بيانات {changes.length ? ofStudents(changes.length) : 'الطلبة'}
           </Button>
         </>
       }

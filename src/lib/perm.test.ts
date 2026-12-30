@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canManageRole, canManageUser, courseworkActions, courseworkEditBlock, gradeEditBlock, gradeEditBlockR2, manageableRoles, workflowActions } from './perm'
+import { canManageRole, canManageUser, courseworkActions, courseworkEditBlock, gradeEditBlock, gradeEditBlockR2, manageableRoles, subjectLocks, workflowActions } from './perm'
 import type { Role } from './types'
 
 const who = (role: Role, department_id: string | null = null, id = `u-${role}`) => ({ id, role, department_id })
@@ -8,6 +8,19 @@ const subject = (status: St = 'draft', r2_status: St = 'draft') => ({ department
 const cwSubject = (cw_status: St = 'draft', status: St = 'draft', coursework_max = 40) => ({ ...subject(status), cw_status, coursework_max })
 const open = { entry_open: true }
 const closed = { entry_open: false }
+
+describe('subjectLocks', () => {
+  it('ما يغيّر قائمة أُرسلت أو اعتُمدت للإدارة العليا وحدها', () => {
+    const head = who('head', 'rad')
+    expect(subjectLocks(head, null)).toEqual({ result: false, scheme: false })
+    expect(subjectLocks(head, cwSubject('returned', 'returned'))).toEqual({ result: false, scheme: false })
+    // السعي مرسل وحده: يُقفل توزيع الدرجات دون الوحدات والفصل
+    expect(subjectLocks(head, cwSubject('submitted'))).toEqual({ result: false, scheme: true })
+    expect(subjectLocks(head, cwSubject('approved', 'submitted'))).toEqual({ result: true, scheme: true })
+    expect(subjectLocks(head, cwSubject('draft', 'approved'))).toEqual({ result: true, scheme: true })
+    expect(subjectLocks(who('assistant_dean'), cwSubject('approved', 'approved'))).toEqual({ result: false, scheme: false })
+  })
+})
 
 describe('gradeEditBlock', () => {
   it('lets the department head (committee member) enter the final exam of a draft while entry is open', () => {

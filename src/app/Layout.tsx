@@ -1,8 +1,9 @@
-import { Building2, Download, FlaskConical, KeyRound, Keyboard, LockOpen, Lock, LogOut, Menu, Moon, Search, Sun, X } from 'lucide-react'
+import { Building2, Download, FlaskConical, KeyRound, Keyboard, LockOpen, Lock, LogOut, Menu, Moon, Search, Sun, X, type LucideIcon } from 'lucide-react'
 import { Fragment, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { AnnouncementBanner } from '../components/AnnouncementBanner'
 import { ChangePasswordDialog } from '../components/ChangePasswordDialog'
+import { Copyright } from '../components/Credit'
 import { useConfirm, useToast } from '../components/feedback'
 import { IconButton, Kbd, LoadingBlock, Select, cx } from '../components/ui'
 import { isDemo } from '../data'
@@ -202,7 +203,8 @@ function Sidebar({ items, open, onClose }: { items: NavItem[]; open: boolean; on
         {s.settings.university_name}
         <br />
         <span className="font-medium text-nav-ink">إعداد وتطوير: م.م سفيان محمد</span>
-        <br />© {new Date().getFullYear()} — نظام إدارة اللجنة الامتحانية
+        <br />
+        <Copyright />
       </div>
     </aside>
   )
@@ -319,6 +321,9 @@ function DemoTag() {
   )
 }
 
+/** بند في قائمة الحساب؛ phone: على الهاتف وحده، لأن زره ظاهر في الشريط على الشاشات الأوسع */
+type MenuAction = { icon: LucideIcon; text: string; run: () => void; tone: string; phone?: boolean }
+
 function Topbar({
   dark,
   onToggleTheme,
@@ -350,7 +355,7 @@ function Topbar({
 
   return (
     <header className="no-print sticky top-0 z-20 border-b border-line bg-surface">
-      <div className="mx-auto flex h-14 max-w-[1500px] items-center gap-2 px-3 sm:gap-3 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-14 max-w-[1500px] items-center gap-2 px-3 max-[359px]:gap-1 max-[359px]:px-1.5 sm:gap-3 sm:px-6 lg:px-8">
         <IconButton label="القائمة" className="lg:hidden" onClick={onMenu}>
           <Menu />
         </IconButton>
@@ -378,19 +383,20 @@ function Topbar({
           <Kbd>{PALETTE_KEY}</Kbd>
         </button>
 
-        <div className="ms-auto flex items-center gap-1">
+        <div className="ms-auto flex items-center gap-1 max-[359px]:gap-0">
           <IconButton label={`بحث (${PALETTE_KEY})`} className="xl:hidden" onClick={onSearch}>
             <Search />
           </IconButton>
           <span className="me-1 hidden sm:inline-flex">
             <DemoTag />
           </span>
+          {/* على الهاتف ينتقل هذان الزران إلى قائمة الحساب: بهما يتجاوز الشريط عرض الشاشة فيختفي زر الحساب */}
           {pwa.canInstall && (
-            <IconButton label="تثبيت التطبيق على الجهاز" onClick={() => void pwa.install()}>
+            <IconButton label="تثبيت التطبيق على الجهاز" className="max-sm:hidden" onClick={() => void pwa.install()}>
               <Download />
             </IconButton>
           )}
-          <IconButton label={dark ? 'الوضع النهاري' : 'الوضع الليلي'} onClick={onToggleTheme}>
+          <IconButton label={dark ? 'الوضع النهاري' : 'الوضع الليلي'} className="max-sm:hidden" onClick={onToggleTheme}>
             {dark ? <Sun /> : <Moon />}
           </IconButton>
           <NotificationCenter pendingReview={pendingReview} newAppeals={newAppeals} waitingDecision={waitingDecision} />
@@ -427,14 +433,16 @@ function Topbar({
                   {profile.username}
                 </div>
                 {[
+                  { icon: dark ? Sun : Moon, text: dark ? 'الوضع النهاري' : 'الوضع الليلي', run: onToggleTheme, tone: '', phone: true },
+                  ...(pwa.canInstall ? [{ icon: Download, text: 'تثبيت التطبيق على الجهاز', run: () => void pwa.install(), tone: '', phone: true }] : []),
                   { icon: Keyboard, text: 'اختصارات لوحة المفاتيح', run: onShortcuts, tone: '' },
                   { icon: KeyRound, text: 'تغيير كلمة المرور', run: onChangePassword, tone: '' },
                   { icon: LogOut, text: 'تسجيل الخروج', run: onSignOut, tone: 'text-danger hover:bg-danger-soft' },
-                ].map((m) => (
+                ].map((m: MenuAction) => (
                   <button
                     key={m.text}
                     role="menuitem"
-                    className={cx('flex min-h-11 w-full items-center gap-2.5 px-4 py-2.5 text-body', m.tone || 'text-ink hover:bg-surface-2')}
+                    className={cx('flex min-h-11 w-full items-center gap-2.5 px-4 py-2.5 text-body', m.phone && 'sm:hidden', m.tone || 'text-ink hover:bg-surface-2')}
                     onClick={() => {
                       close()
                       m.run()

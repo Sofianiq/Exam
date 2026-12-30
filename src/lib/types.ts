@@ -443,29 +443,34 @@ export interface Announcement {
 
 export type AnnouncementInput = Pick<Announcement, 'title' | 'body' | 'level' | 'department_id' | 'audience' | 'pinned' | 'expires_at'> & { id?: string }
 
+/** نتيجة مادة في دوريها كما تصل إلى صفحة التحقق: التقدير وهل اجتازها، دون الدرجة */
+export interface VerifiedRounds {
+  special: SpecialCode | null
+  /** تقدير الدور الأول؛ فارغ لحالة خاصة أو درجة لم تُدخل أو لم تُعتمد */
+  label: string | null
+  passed: boolean | null
+  r2_approved: boolean
+  r2_special: SpecialCode | null
+  r2_label: string | null
+  r2_passed: boolean | null
+}
+
 /** بيانات التحقق من نتيجة طالب (عبر رمز QR) — تُعاد للمواد المعتمدة فقط */
-export interface VerifiedSubject {
+export interface VerifiedSubject extends VerifiedRounds {
   name: string
   term: Term
   units: number | null
   ministerial: boolean
   approved: boolean
-  special: SpecialCode | null
-  total: number | null
-  passed: boolean | null
-  r2_approved: boolean
-  r2_special: SpecialCode | null
-  r2_total: number | null
-  r2_passed: boolean | null
-  /** الدرجة النهائية المثبتة (بيانات مرحّلة) */
-  override?: number | null
+  /** درجة نهائية مثبتة (بيانات النظام السابق): تقديرها وهل بلغت النجاح */
+  fixed?: { label: string; passed: boolean } | null
   by_decision?: boolean
   r2_by_decision?: boolean
   /** امتحان تحميل معتمد أداه في سنة لاحقة: يحل محل النتيجة أعلاه (الإصدار 13) */
   carried?: VerifiedCarried | null
 }
 
-export interface VerifiedCarried extends Pick<VerifiedSubject, 'special' | 'total' | 'passed' | 'r2_approved' | 'r2_special' | 'r2_total' | 'r2_passed'> {
+export interface VerifiedCarried extends VerifiedRounds {
   /** السنة الدراسية التي أُدّي فيها الامتحان */
   year: string
 }
@@ -477,6 +482,8 @@ export interface VerifiedResult {
   year: string | null
   settings: Pick<Settings, 'university_name' | 'college_name' | 'pass_mark' | 'grade_scale' | 'max_failed_subjects'>
   subjects: VerifiedSubject[]
+  /** تقدير المعدل لكل فصل، وللسنة (0) متى وُجدت مواد الفصلين */
+  averages: Partial<Record<0 | Term, string | null>>
   /** الاستثناءات الوزارية لسنة النتيجة (الإصدار 14) */
   year_exceptions?: Pick<AcademicYear, 'allow_r2_over_half' | 'allow_r2_absent'> | null
   /** النتيجة محجوبة مؤقتاً: لا تُعرض موادها في صفحة التحقق */

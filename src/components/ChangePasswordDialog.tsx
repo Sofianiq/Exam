@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useSession } from '../app/session'
 import { backend } from '../data'
+import { MIN_PASSWORD, PASSWORD_HINT, passwordTooShort } from '../lib/password'
 import { errorText, useToast } from './feedback'
 import { Button, Callout, Field, Input, Modal } from './ui'
 
@@ -15,7 +16,7 @@ export function ChangePasswordDialog({ open, forced, onClose }: { open: boolean;
 
   const submit = async () => {
     setErr(null)
-    if (next.length < 6) return setErr('كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف')
+    if (passwordTooShort(next)) return setErr(`كلمة المرور الجديدة يجب أن لا تقل عن ${MIN_PASSWORD} أحرف`)
     if (next !== again) return setErr('كلمتا المرور غير متطابقتين')
     if (next === cur) return setErr('اختر كلمة مرور مختلفة عن الحالية')
     setBusy(true)
@@ -71,7 +72,7 @@ export function ChangePasswordDialog({ open, forced, onClose }: { open: boolean;
         <Field label="كلمة المرور الحالية">
           <Input type="password" autoComplete="current-password" dir="ltr" value={cur} onChange={(e) => setCur(e.target.value)} />
         </Field>
-        <Field label="كلمة المرور الجديدة" hint="6 أحرف على الأقل، ويفضل مزيج من الأحرف والأرقام">
+        <Field label="كلمة المرور الجديدة" hint={`${PASSWORD_HINT}، ويفضل مزيج من الأحرف والأرقام`}>
           <Input type="password" autoComplete="new-password" dir="ltr" value={next} onChange={(e) => setNext(e.target.value)} />
         </Field>
         <Field label="تأكيد كلمة المرور الجديدة" error={err}>

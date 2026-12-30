@@ -74,6 +74,10 @@ export function lowestLabel(scale: GradeBand[]): string | null {
   return sorted[0]?.label ?? null
 }
 
+/** تقدير مادة: من لم يجتزها وإن بلغ مجموعها درجة النجاح (الامتحان التقويمي دون حده) فتقديره الأدنى */
+export const labelOf = (total: number | null, passed: boolean | null, s: Pick<Settings, 'pass_mark' | 'grade_scale'>): string | null =>
+  total == null ? null : passed === false && total >= s.pass_mark ? lowestLabel(s.grade_scale) : gradeLabel(total, s.grade_scale)
+
 /** مكوّن الدور الثاني المقابل لكل مكوّن من الامتحان النهائي */
 export const R2_OF: Partial<Record<GradeComponent, R2Component>> = {
   final_practical: 'r2_final_practical',
@@ -146,8 +150,6 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
   const minOk = (fin: number | null) => subject.final_min == null || (fin ?? 0) >= subject.final_min
   const belowFinalMin = total != null && total >= settings.pass_mark && !minOk(finalSum)
   const passed = total != null ? total >= settings.pass_mark && !belowFinalMin : special != null ? false : null
-  const failLabel = lowestLabel(settings.grade_scale)
-  const labelOf = (t: number | null, ok: boolean | null) => (t == null ? null : ok === false && t >= settings.pass_mark ? failLabel : gradeLabel(t, settings.grade_scale))
 
   // الدور الثاني: السعي ثابت ويُعاد الامتحان النهائي فقط
   const needsR2 = special != null || (total != null && !passed)
@@ -188,7 +190,7 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
     complete,
     missing: special != null ? [] : missing,
     special,
-    label: labelOf(total, passed),
+    label: labelOf(total, passed, settings),
     passed,
     belowFinalMin,
     needsR2,
@@ -199,7 +201,7 @@ export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined,
     finalTotal,
     finalRound: useR2 ? 2 : 1,
     finalSpecial,
-    finalLabel: labelOf(finalTotal, finalPassed),
+    finalLabel: labelOf(finalTotal, finalPassed, settings),
     finalPassed,
     finalBelowMin,
     decision: usedDecision || null,
@@ -390,7 +392,7 @@ export function summarizeStudent(
     statusText = `النتيجة السنوية غير محتسبة: لا مواد مسجلة ل${lacking === 1 ? 'لفصل الأول' : 'لفصل الثاني'}`
   } else if (missing > 0) {
     status = 'incomplete'
-    statusText = `النتيجة غير مكتملة (${missing} ${missing === 1 ? 'مادة' : 'مواد'})`
+    statusText = `النتيجة غير مكتملة (${missing === 1 ? 'مادة واحدة' : missing === 2 ? 'مادتان' : `${missing} ${missing <= 10 ? 'مواد' : 'مادة'}`})`
   } else if (bar) {
     status = 'fail'
     const absent = results.flatMap((r, i) => ((r.carried?.before ?? r).special === 'absent' ? [name(i)] : []))
@@ -398,7 +400,7 @@ export function summarizeStudent(
       ? `راسب في الدور الأول (${bar === 'absence' ? 'غياب بلا عذر' : 'لم يجتز أكثر من نصف مواد السنة'})`
       : bar === 'absence'
         ? `راسب (غائب بلا عذر عن الدور الأول: ${absent.join('، ')})`
-        : `راسب (لم يجتز ${results.filter(failedRound1).length} من ${results.length} مادة في الدور الأول)`
+        : `راسب (لم يجتز ${results.filter(failedRound1).length} من ${results.length} ${results.length >= 3 && results.length <= 10 ? 'مواد' : 'مادة'} في الدور الأول)`
   } else if (finalFailed.length === 0) {
     status = r1Failed.length === 0 && cleared.length === 0 ? 'pass' : 'pass_r2'
     statusText = cleared.length ? `ناجح (كان محملاً بـ: ${cleared.join('، ')})` : passText(r1Failed.length === 0 ? 'ناجح' : 'ناجح (الدور الثاني)')

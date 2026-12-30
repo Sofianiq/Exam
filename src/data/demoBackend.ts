@@ -3,7 +3,7 @@ import { REGULATION_FROM, computeRow, cwTheoryMax, finalMaxOf, round2, withRound
 import { barredFromRound2 } from '../lib/round1'
 import { APPEAL_STATUS_LABEL, SHIFT_LABEL } from '../lib/labels'
 import { arabicPattern, cleanName, normalizeArabic, toLatinDigits } from '../lib/parse'
-import { USERNAME_RE } from '../lib/password'
+import { MIN_PASSWORD, USERNAME_RE, passwordTooShort } from '../lib/password'
 import {
   CARRIED_APPROVE_BLOCK,
   DECISION_APPROVE_BLOCK,
@@ -11,10 +11,12 @@ import {
   canApproveDecisions,
   canPrepareDecisions,
   canApproveCarried,
+  canEditSettings,
   canManageDepartment,
   canManageRole,
   canManageUser,
   canReview,
+  canSeeDepartment,
   canViewAll,
   canWriteSubject,
   canReopenCoursework,
@@ -25,6 +27,7 @@ import {
   isSuper,
   isTeacherOnly,
   gradesHiddenFor,
+  subjectLocks,
   belongsTo,
 } from '../lib/perm'
 import { INPUT_KEYS, TEACHER_KEYS, courseworkComplete } from '../lib/coursework'
@@ -40,7 +43,6 @@ import type {
   PortalTerm,
   PortalChange,
   VerifiedResult,
-  VerifiedSubject,
   Announcement,
   AnnouncementInput,
   AcademicYear,
@@ -77,6 +79,8 @@ import type {
 } from '../lib/types'
 import { attachCarried, carriedAtYearEnd, carriedKey, carriedResult, carriedValues, approvedCarried, latestApproved, nextCarried, sameCarried } from '../lib/carried'
 import { chainOf, grantError } from '../lib/decisions'
+import { teacherStudent } from '../lib/students'
+import { withoutMarks, type MarkedSubject } from '../lib/verified'
 import { AppError, SCHEMA_VERSION, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
 import { createDemoDB, DEMO_VERSION, demoId, demoVerifyCode, type DemoDB, type DemoProfile } from './demoSeed'
 
@@ -191,12 +195,13 @@ export class DemoBackend implements Backend {
     return gradesHiddenFor(p, this.db.settings, this.db.departments.find((d) => d.id === s.department_id))
   }
 
-  private canSeeClass(p: Profile, k: ClassKey) {
-    return (
-      canViewAll(p) ||
-      (p.role === 'head' && p.department_id === k.department_id) ||
-      this.db.subjects.some((s) => sameClass(s, k) && s.teacher_ids.includes(p.id))
-    )
+  private teachesClass(p: Profile, k: ClassKey) {
+    return this.db.subjects.some((s) => sameClass(s, k) && s.teacher_ids.includes(p.id))
+  }
+
+  /** كما في قاعدة البيانات: سجل الطالب كاملاً لمن يدير قسمه، وللتدريسي ما تحتاجه قائمة السعي وحده (my_class_students) */
+  private studentsFor(p: Profile, list: Student[]): Student[] {
+    return clone(list.filter((st) => canSeeDepartment(p, st.department_id) || this.teachesClass(p, st))).map((st) => (canSeeDepartment(p, st.department_id) ? st : teacherStudent(st)))
   }
 
   private strip(p: DemoProfile): Profile {
@@ -232,7 +237,7 @@ export class DemoBackend implements Backend {
   async changeOwnPassword(current: string, next: string): Promise<void> {
     await wait()
     const p = this.me()
-    if (next.length < 6) fail('كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف')
+    if (passwordTooShort(next)) fail(`كلمة المرور الجديدة يجب أن لا تقل عن ${MIN_PASSWORD} أحرف`)
     if (p.password !== current) fail('كلمة المرور الحالية غير صحيحة')
     p.password = next
     p.must_change_password = false
@@ -321,7 +326,7 @@ export class DemoBackend implements Backend {
 
   async deleteDepartment(id: string): Promise<void> {
     await wait()
-    if (!isSuper(this.me())) fail('ليست لديك صلاحية لتنفيذ هذه العملية.')
+    if (!canEditSettings(this.me())) fail('حذف القسم من صلاحية مدير النظام والعميد.')
     const d = this.dept(id) ?? fail('القسم غير موجود')
     this.cascadeDelete((s) => s.department_id === id, (st) => st.department_id === id)
     this.db.departments = this.db.departments.filter((x) => x.id !== id)
@@ -355,6 +360,7 @@ export class DemoBackend implements Backend {
     if (this.db.years.some((y) => y.label === label)) fail('هذه السنة الدراسية موجودة مسبقاً.')
     const y = { id: demoId('y'), label }
     this.db.years.push(y)
+    this.audit('year.create', 'academic_year', y.id, null, `إضافة السنة الدراسية ${label}`)
     this.persist()
     return clone(y)
   }
@@ -373,7 +379,8 @@ export class DemoBackend implements Backend {
 
   async deleteYear(id: string): Promise<void> {
     await wait()
-    if (!isSuper(this.me())) fail('ليست لديك صلاحية لتنفيذ هذه العملية.')
+    if (!canEditSettings(this.me())) fail('حذف السنة الدراسية من صلاحية مدير النظام والعميد.')
+    this.audit('year.delete', 'academic_year', id, null, `حذف السنة الدراسية ${this.db.years.find((y) => y.id === id)?.label ?? ''}`)
     this.cascadeDelete((s) => s.year_id === id, (st) => st.year_id === id)
     this.db.carried = this.db.carried.filter((c) => c.exam_year_id !== id)
     this.db.decisions = this.db.decisions.filter((d) => d.year_id !== id)
@@ -396,7 +403,7 @@ export class DemoBackend implements Backend {
     if (!canManageRole(me, a.role, dept)) fail('ليست لديك صلاحية إنشاء هذا النوع من الحسابات')
     const username = a.username.trim().toLowerCase()
     if (!USERNAME_RE.test(username)) fail('اسم المستخدم يجب أن يتكون من 3 إلى 32 حرفاً إنجليزياً أو رقماً (يسمح بـ . _ -)')
-    if (a.password.length < 6) fail('كلمة المرور يجب أن لا تقل عن 6 أحرف')
+    if (passwordTooShort(a.password)) fail(`كلمة المرور يجب أن لا تقل عن ${MIN_PASSWORD} أحرف`)
     if (a.full_name.trim().length < 3) fail('يرجى كتابة الاسم الكامل')
     if (a.role === 'head' && !dept) fail('يجب تحديد القسم لحساب مقرر القسم')
     if (this.db.profiles.some((p) => p.username === username)) fail(`اسم المستخدم "${username}" مستخدم مسبقاً`)
@@ -474,6 +481,37 @@ export class DemoBackend implements Backend {
     return [...b].map((x) => x % 10).join('')
   }
 
+  /**
+   * ما يغيّر نتيجة منشورة دون أن تتغير درجة، ومتى كان آخره (كما في portal_overview): تعديل المادة أو حذفها، وحالة الطالب،
+   * والاستثناء الوزاري للسنة، وإعدادات الاحتساب
+   */
+  private editsAffectingResults(yearId: string) {
+    const terms = new Map<string, string>()
+    const classes = new Map<string, string>()
+    let rules: string | undefined
+    const differs = (a: AuditEntry, keys: string[]) => {
+      const d = a.details as { old?: Record<string, unknown>; new?: Record<string, unknown> } | null
+      return keys.some((k) => JSON.stringify(d?.old?.[k] ?? null) !== JSON.stringify(d?.new?.[k] ?? null))
+    }
+    for (const a of this.db.audit) {
+      if (a.action === 'settings.year' && a.entity_id === yearId) rules = a.at
+      if (a.action === 'settings.update' && differs(a, ['pass_mark', 'grade_scale', 'max_failed_subjects', 'second_round_deduction', 'second_round_cap'])) rules = a.at
+      const both = a.details as { old?: Subject; new?: Subject } | null
+      const touched =
+        a.action === 'subject.delete'
+          ? [a.details as unknown as Subject | null]
+          : a.action === 'subject.update' && differs(a, ['name', 'units', 'term', 'ministerial', 'final_min', 'r2_deduction', 'coursework_max', 'cw_practical_max', 'practical_max'])
+            ? [both?.old, both?.new]
+            : []
+      for (const x of touched) if (x?.year_id === yearId) terms.set(`${x.department_id}|${x.stage}|${x.shift}|${x.term}`, a.at)
+      if (a.action === 'student.update' && differs(a, ['status'])) {
+        const st = this.db.students.find((x) => x.id === a.entity_id)
+        if (st) classes.set(`${st.department_id}|${st.stage}|${st.shift}`, a.at)
+      }
+    }
+    return { terms, classes, rules }
+  }
+
   async portalOverview(yearId: string): Promise<PortalOverview> {
     await wait(20)
     const me = this.me()
@@ -504,6 +542,7 @@ export class DemoBackend implements Backend {
     }
     // اعتماد امتحان تحميل يغيّر نتيجة منشورة
     for (const c of this.db.carried) if (c.approved_at && (lastGrade.get(c.subject_id) ?? '') < c.approved_at) lastGrade.set(c.subject_id, c.approved_at)
+    const edits = this.editsAffectingResults(yearId)
     for (const s of this.db.subjects) {
       if (s.year_id !== yearId || !mine(s.department_id)) continue
       const k = `${key(s)}|${s.term}`
@@ -521,11 +560,12 @@ export class DemoBackend implements Backend {
       }
       c.subjects++
       if (s.status === 'approved') c.approved++
-      for (const at of [lastGrade.get(s.id), s.reviewed_at, s.r2_reviewed_at]) if (at && (!c.changed_at || at > c.changed_at)) c.changed_at = at
+      const edited = [edits.terms.get(k), edits.classes.get(key(s))]
+      for (const at of [lastGrade.get(s.id), s.reviewed_at, s.r2_reviewed_at, edits.rules, ...edited]) if (at && (!c.changed_at || at > c.changed_at)) c.changed_at = at
       if (s.coursework_max > 0) {
         c.cw_subjects = (c.cw_subjects ?? 0) + 1
         if (s.cw_status === 'approved') c.cw_approved = (c.cw_approved ?? 0) + 1
-        for (const at of [lastCw.get(s.id), s.cw_reviewed_at]) if (at && (!c.cw_changed_at || at > c.cw_changed_at)) c.cw_changed_at = at
+        for (const at of [lastCw.get(s.id), s.cw_reviewed_at, ...edited]) if (at && (!c.cw_changed_at || at > c.cw_changed_at)) c.cw_changed_at = at
       }
       changes.set(k, c)
     }
@@ -760,7 +800,7 @@ export class DemoBackend implements Backend {
     const subjects = this.db.subjects
       .filter((s) => sameClass(s, st) && !st.result_withheld)
       .sort((a, b) => a.term - b.term || a.sort - b.sort || a.name.localeCompare(b.name, 'ar'))
-      .map<VerifiedSubject>((s) => {
+      .map<MarkedSubject>((s) => {
         const g = this.db.grades.find((x) => x.subject_id === s.id && x.student_id === st.id)
         const r = computeRow(s, g, set)
         const ok = s.status === 'approved'
@@ -786,7 +826,8 @@ export class DemoBackend implements Backend {
           carried: ok2 && r.finalPassed === false ? this.verifiedCarried(s, st.id) : null,
         }
       })
-    return {
+    // كما في الدالة verified_result: التقديرات دون الدرجات
+    return withoutMarks({
       code: st.verify_code,
       withheld: !!st.result_withheld,
       student: { full_name: st.full_name, stage: st.stage, shift: st.shift, status: st.status, seq: st.seq },
@@ -801,11 +842,11 @@ export class DemoBackend implements Backend {
         max_failed_subjects: set.max_failed_subjects,
       },
       subjects,
-    }
+    })
   }
 
-  /** آخر امتحان تحميل معتمد كما تعيده الدالة verify_result */
-  private verifiedCarried(s: Subject, studentId: string): VerifiedSubject['carried'] {
+  /** آخر امتحان تحميل معتمد كما تعيده الدالة verified_result */
+  private verifiedCarried(s: Subject, studentId: string): MarkedSubject['carried'] {
     const c = latestApproved(this.db.carried.filter((x) => x.subject_id === s.id && x.student_id === studentId).map(this.withYear))
     if (!c) return null
     const r = carriedResult(s, carriedValues({ ...c, ...approvedCarried(c) }), this.db.settings)
@@ -835,7 +876,7 @@ export class DemoBackend implements Backend {
     const me = this.me()
     const target = this.db.profiles.find((p) => p.id === userId) ?? fail('الحساب غير موجود')
     if (!canManageUser(me, target)) fail('ليست لديك صلاحية على هذا الحساب')
-    if (password.length < 6) fail('كلمة المرور يجب أن لا تقل عن 6 أحرف')
+    if (passwordTooShort(password)) fail(`كلمة المرور يجب أن لا تقل عن ${MIN_PASSWORD} أحرف`)
     target.password = password
     target.must_change_password = true
     this.audit('user.reset_password', 'profile', target.id, target.department_id, `إعادة تعيين كلمة مرور: ${target.full_name}`)
@@ -857,29 +898,32 @@ export class DemoBackend implements Backend {
   // ---------- الطلبة ----------
   async listStudents(k: ClassKey): Promise<Student[]> {
     await wait(15)
-    const me = this.me()
-    if (!this.canSeeClass(me, k)) return []
-    return clone(this.db.students.filter((s) => sameClass(s, k)).sort((a, b) => a.seq - b.seq))
+    return this.studentsFor(
+      this.me(),
+      this.db.students.filter((s) => sameClass(s, k)).sort((a, b) => a.seq - b.seq),
+    )
   }
 
   async listYearStudents(yearId: string): Promise<Student[]> {
     await wait(20)
-    const me = this.me()
-    return clone(this.db.students.filter((s) => s.year_id === yearId && this.canSeeClass(me, s)))
+    return this.studentsFor(
+      this.me(),
+      this.db.students.filter((s) => s.year_id === yearId),
+    )
   }
 
   async getStudent(id: string): Promise<Student | null> {
     await wait(10)
     const me = this.me()
     const st = this.db.students.find((x) => x.id === id)
-    return st && this.canSeeClass(me, st) ? clone(st) : null
+    return st && canSeeDepartment(me, st.department_id) ? clone(st) : null
   }
 
   async findStudentsByNo(studentNo: string): Promise<Student[]> {
     await wait(10)
     const me = this.me()
     if (!studentNo) return []
-    return clone(this.db.students.filter((x) => x.student_no === studentNo && this.canSeeClass(me, x)))
+    return clone(this.db.students.filter((x) => x.student_no === studentNo && canSeeDepartment(me, x.department_id)))
   }
 
   async searchStudents(yearId: string, query: string): Promise<Student[]> {
@@ -892,7 +936,7 @@ export class DemoBackend implements Backend {
     const name = new RegExp(pattern, 'i')
     return clone(
       this.db.students
-        .filter((x) => x.year_id === yearId && (byNo ? (x.student_no ?? '').includes(term) : name.test(x.full_name)) && this.canSeeClass(me, x))
+        .filter((x) => x.year_id === yearId && (byNo ? (x.student_no ?? '').includes(term) : name.test(x.full_name)) && canSeeDepartment(me, x.department_id))
         .sort((a, b) => a.full_name.localeCompare(b.full_name, 'ar'))
         .slice(0, 60),
     )
@@ -1034,12 +1078,12 @@ export class DemoBackend implements Backend {
       const withValues = gs.some(hasValues)
       if (!sameClass(cur, next) && withValues) fail('لا يمكن نقل مادة تحتوي على درجات إلى صف آخر')
       const schemeChanged = cur.coursework_max !== cw || cur.cw_practical_max !== cwp || cur.practical_max !== pr
-      const locked = cur.status === 'submitted' || cur.status === 'approved' || cur.cw_status === 'submitted' || cur.cw_status === 'approved'
-      if ((schemeChanged || cur.final_min !== finalMin) && locked && !isSuper(me)) {
-        fail('لا يمكن تعديل توزيع الدرجات لقائمة مرسلة أو معتمدة')
+      const locks = subjectLocks(me, cur)
+      if (locks.result && (cur.term !== next.term || cur.units !== next.units || cur.ministerial !== next.ministerial)) {
+        fail('لا يمكن تعديل الفصل أو الوحدات أو نوع المادة في قائمة مرسلة أو معتمدة. راجع الإدارة.')
       }
+      if (locks.scheme && (schemeChanged || cur.final_min !== finalMin)) fail('لا يمكن تعديل توزيع الدرجات لقائمة مرسلة أو معتمدة')
       if (schemeChanged) {
-        if (locked && !isSuper(me)) fail('لا يمكن تعديل توزيع الدرجات لقائمة مرسلة أو معتمدة')
         const tmax = cwTheoryMax(next)
         const bad = gs.some(
           (g) =>
@@ -1099,7 +1143,7 @@ export class DemoBackend implements Backend {
     this.db.carried = this.db.carried.filter((c) => c.subject_id !== id)
     this.db.grants = this.db.grants.filter((g) => g.subject_id !== id)
     this.db.subjects = this.db.subjects.filter((x) => x.id !== id)
-    this.audit('subject.delete', 'subject', id, s.department_id, s.name)
+    this.audit('subject.delete', 'subject', id, s.department_id, s.name, { ...s })
     this.persist()
   }
 

@@ -371,7 +371,12 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 15 $$;
+language sql immutable set search_path = '' as $$ select 16 $$;
+
+-- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
+-- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
+-- من أول تشغيل لهذا الملف (strict_from)، ثم تتوقف تلك الطرق وحدها دون تشغيل شيء.
+alter table public.settings add column if not exists strict_from timestamptz not null default (now() + interval '14 days');
 
 -- الإصدار 14: المادة 8 من تعليمات الامتحانات الجامعية رقم 11 لسنة 2026 (من 2026-2027). من غاب بلا عذر عن الدور الأول، ومن لم يجتز
 -- أكثر من نصف المواد، لا يدخل الدور الثاني؛ إلا إذا صدر استثناء وزاري لتلك السنة. ولا يجوز تأجيل الدور الثاني (المادة 9).
@@ -499,9 +504,15 @@ language sql stable security definer set search_path = '' as $$
       or (public.my_role() = 'head' and public.my_department() = p_department_id)
 $$;
 
+-- انتهت مهلة النسخ القديمة من الواجهة؟ (الإصدار 16)
+create or replace function public.strict_mode() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce((select now() >= strict_from from public.settings where id = 1), true)
+$$;
+
 create or replace function public.is_class_teacher(p_year uuid, p_dept uuid, p_stage smallint, p_shift text) returns boolean
 language sql stable security definer set search_path = '' as $$
-  select exists (
+  select public.my_role() is not null and exists (
     select 1 from public.subjects s
     where s.year_id = p_year and s.department_id = p_dept and s.stage = p_stage and s.shift = p_shift
       and auth.uid() = any (s.teacher_ids)
@@ -528,7 +539,34 @@ returns table (year_id uuid, department_id uuid, stage smallint, shift text)
 language sql stable security definer set search_path = '' as $$
   select distinct s.year_id, s.department_id, s.stage, s.shift
   from public.subjects s
-  where auth.uid() = any (s.teacher_ids)
+  where (select auth.uid()) = any (s.teacher_ids) and (select public.my_role()) is not null
+$$;
+
+-- طلبة صفوف التدريسي بما تحتاجه قائمة السعي وحده: بلا رمز التحقق (يكشف نتيجة الطالب كلها) ولا بيانات البوابة والحجب والملاحظات.
+-- الفراغ في القسم والمرحلة والدراسة = كل صفوفه في السنة
+create or replace function public.my_class_students(p_year_id uuid, p_department_id uuid default null, p_stage smallint default null, p_shift text default null)
+returns table (id uuid, year_id uuid, department_id uuid, stage smallint, shift text, seq int, full_name text, status text, student_no text, gender text)
+language sql stable security definer set search_path = '' as $$
+  select s.id, s.year_id, s.department_id, s.stage, s.shift, s.seq, s.full_name, s.status, s.student_no, s.gender
+  from public.students s
+  join public.my_teacher_classes() t on (t.year_id, t.department_id, t.stage, t.shift) = (s.year_id, s.department_id, s.stage, s.shift)
+  where s.year_id = p_year_id
+    and (p_department_id is null or s.department_id = p_department_id)
+    and (p_stage is null or s.stage = p_stage)
+    and (p_shift is null or s.shift = p_shift)
+  order by s.department_id, s.stage, s.shift, s.seq, s.id
+$$;
+
+-- لأعداد صفحة «موادي» (subject_progress): المستمرون في صفوف من يدرّس، إن لم يكن يقرأ سجلاتهم مباشرة
+-- (المقابل لسياسة students_read بعد انتهاء المهلة). بلا أسماء ولا بيانات
+create or replace function public.my_class_roster()
+returns table (id uuid, year_id uuid, department_id uuid, stage smallint, shift text)
+language sql stable security definer set search_path = '' rows 100 as $$
+  select s.id, s.year_id, s.department_id, s.stage, s.shift
+  from public.students s
+  join public.my_teacher_classes() t on (t.year_id, t.department_id, t.stage, t.shift) = (s.year_id, s.department_id, s.stage, s.shift)
+  where s.status = 'active' and (select public.strict_mode()) and not (select public.can_view_all())
+    and ((select public.my_role()) <> 'head' or s.department_id is distinct from (select public.my_department()))
 $$;
 
 -- المواد التي يقرأ المستخدم سجلات درجاتها كاملة (لغير الإدارة واللجنة): مواد قسم المقرر وما يدرّسه.
@@ -538,8 +576,8 @@ create or replace function public.my_grade_subjects() returns uuid[]
 language sql stable security definer set search_path = '' as $$
   select coalesce(array_agg(s.id), '{}')
   from public.subjects s
-  where public.my_role() = 'head'
-    and (s.department_id = public.my_department() or auth.uid() = any (s.teacher_ids))
+  where (select public.my_role()) = 'head'
+    and (s.department_id = (select public.my_department()) or (select auth.uid()) = any (s.teacher_ids))
 $$;
 
 -- سبب منع تعديل السعي (null = مسموح). يُقفل السعي على الجميع عدا الإدارة العليا متى رُفع إلى اللجنة أو اعتُمد،
@@ -642,6 +680,7 @@ language sql stable security definer set search_path = '' as $$
   join public.subjects s on s.id = g.subject_id
   where g.subject_id = any (p_subject_ids)
     and auth.uid() = any (s.teacher_ids)
+    and public.my_role() is not null
     and not public.grades_hidden_for_me(s.id)
 $$;
 
@@ -735,6 +774,17 @@ language sql stable set search_path = '' as $$
   end
 $$;
 
+-- تقدير درجة من السُّلّم (مطابق لـ gradeLabel وlowestLabel في src/lib/calc.ts): من لم يجتز وإن بلغ درجة النجاح فتقديره الأدنى
+create or replace function public.grade_label(p_total numeric, p_passed boolean default true) returns text
+language sql stable set search_path = '' as $$
+  with b as (select (x ->> 'min')::numeric as low, x ->> 'label' as label
+             from public.settings st, jsonb_array_elements(st.grade_scale) x where st.id = 1)
+  select case when p_total is null then null
+              when p_passed is not false or p_total < (select pass_mark from public.settings where id = 1)
+                then coalesce((select label from b where low <= p_total order by low desc limit 1), (select label from b order by low limit 1))
+              else (select label from b order by low limit 1) end
+$$;
+
 -- الراسبون في الدور الأول (المادة 8 من تعليمات 11 لسنة 2026، من 2026-2027) لكل طالب مع السبب:
 -- absence غاب بلا عذر عن الدور الأول في مادة، half لم يجتز أكثر من نصف مواد الفصلين، null يحق له الدور الثاني (أو للسنة استثناء وزاري).
 -- مطابق للدالة round1Bar في src/lib/calc.ts. داخلي: يُقرأ عبر الدالتين أدناه فقط.
@@ -823,11 +873,13 @@ create or replace function public.log_client_event(p_action text, p_summary text
 returns void
 language plpgsql security definer set search_path = '' as $$
 begin
-  if auth.uid() is null then return; end if;
+  -- لحساب مفعّل في النظام وحده، وبنص محدود الطول
+  if public.my_role() is null then return; end if;
   if p_action not in ('auth.login','auth.logout','report.export','report.print','backup.export') then
     raise exception 'نوع عملية غير مسموح';
   end if;
-  perform public.write_audit(p_action, 'session', null, public.my_department(), p_summary, p_details);
+  perform public.write_audit(p_action, 'session', null, public.my_department(), left(p_summary, 500),
+    case when length(p_details::text) <= 4000 then p_details end);
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -869,6 +921,11 @@ begin
     new.updated_at := now();
     new.updated_by := auth.uid();
     return new;
+  end if;
+
+  -- سجل الدرجة لطالب ومادة بعينهما: لا يُنقل إلى غيرهما (تُعدَّل الدرجة نفسها فتُفحص وتُسجَّل)
+  if tg_op = 'UPDATE' and (new.subject_id, new.student_id) is distinct from (old.subject_id, old.student_id) then
+    raise exception 'سجل الدرجة لا يُنقل إلى طالب آخر أو مادة أخرى' using errcode = '42501';
   end if;
 
   -- الدرجة المثبتة وبيانات النظام السابق: للإدارة العليا فقط
@@ -1151,6 +1208,12 @@ begin
     raise exception 'لا يمكن نقل مادة تحتوي على درجات إلى صف آخر' using errcode = '42501';
   end if;
 
+  -- الفصل والوحدات ونوع المادة تغيّر معدلاً ونتيجةً أُرسلت أو اعتُمدت: للإدارة العليا وحدها بعد ذلك (ويُسجَّل)
+  if (new.term, new.units, new.ministerial) is distinct from (old.term, old.units, old.ministerial)
+     and old.status in ('submitted','approved') and not public.is_super() then
+    raise exception 'لا يمكن تعديل الفصل أو الوحدات أو نوع المادة في قائمة مرسلة أو معتمدة. راجع الإدارة.' using errcode = '42501';
+  end if;
+
   if (new.coursework_max, new.cw_practical_max, new.practical_max, new.final_min, new.r2_deduction)
        is distinct from (old.coursework_max, old.cw_practical_max, old.practical_max, old.final_min, old.r2_deduction) then
     if (old.status in ('submitted','approved') or old.cw_status in ('submitted','approved')) and not public.is_super() then
@@ -1260,6 +1323,21 @@ drop trigger if exists students_guard on public.students;
 create trigger students_guard before insert or update or delete on public.students
   for each row execute function public.students_guard();
 
+-- ربط الطالب بحساب البوابة يتم من دوال البوابة وحدها (تعمل بصلاحيات المالك).
+-- بصلاحيات المستدعي عمداً: يُعرف بها الطلب المباشر من واجهة البيانات (كما في years_guard)
+create or replace function public.students_portal_guard() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  if current_user in ('authenticated', 'anon')
+     and new.portal_account_id is distinct from (case when tg_op = 'UPDATE' then old.portal_account_id end) then
+    raise exception 'ربط الطالب بحساب البوابة يتم من صفحة «بوابة الطلبة» فقط' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+drop trigger if exists students_portal_guard on public.students;
+create trigger students_portal_guard before insert or update on public.students
+  for each row execute function public.students_portal_guard();
+
 create or replace function public.students_audit() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -1353,6 +1431,18 @@ end $$;
 drop trigger if exists departments_audit on public.departments;
 create trigger departments_audit after insert or update or delete on public.departments
   for each row execute function public.departments_audit();
+
+-- إضافة سنة دراسية أو حذفها (الحذف يزيل طلبتها ودرجاتها كلها)
+create or replace function public.years_audit() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.write_audit(case tg_op when 'INSERT' then 'year.create' else 'year.delete' end, 'academic_year',
+    coalesce(new.id, old.id)::text, null, case tg_op when 'INSERT' then 'إضافة السنة الدراسية ' else 'حذف السنة الدراسية ' end || coalesce(new.label, old.label), null);
+  return null;
+end $$;
+drop trigger if exists years_audit on public.academic_years;
+create trigger years_audit after insert or delete on public.academic_years
+  for each row execute function public.years_audit();
 
 -- ---------------------------------------------------------------------
 -- 6) واجهات العمليات (RPC)
@@ -1733,6 +1823,13 @@ language plpgsql stable security definer set search_path = '' as $$
 declare
   v_all boolean := public.can_view_all();
   v_dept uuid := public.my_department();
+  -- ما ينطبق على الصفوف كلها ويغيّر النتائج دون أن تتغير درجة: الاستثناء الوزاري للسنة، وإعدادات الاحتساب والسُّلّم
+  v_rules_at timestamptz := (
+    select max(l.at) from public.audit_log l
+    where (l.action = 'settings.year' and l.entity_id = p_year_id::text)
+       or (l.action = 'settings.update' and exists (
+             select 1 from unnest(array['pass_mark','grade_scale','max_failed_subjects','second_round_deduction','second_round_cap']) k
+             where l.details -> 'old' -> k is distinct from l.details -> 'new' -> k)));
 begin
   if not v_all and coalesce(public.my_role(), '') <> 'head' then
     raise exception 'ليست لديك صلاحية لتنفيذ هذه العملية.' using errcode = '42501';
@@ -1757,11 +1854,28 @@ begin
         select s.department_id, s.stage, s.shift, s.term,
                count(*)::int as subjects,
                count(*) filter (where s.status = 'approved')::int as approved,
-               greatest(max(g.at), max(s.reviewed_at), max(s.r2_reviewed_at), max(k.at)) as changed_at,
+               greatest(max(g.at), max(s.reviewed_at), max(s.r2_reviewed_at), max(k.at), max(e.at), max(w.at), v_rules_at) as changed_at,
                count(*) filter (where s.coursework_max > 0)::int as cw_subjects,
                count(*) filter (where s.coursework_max > 0 and s.cw_status = 'approved')::int as cw_approved,
-               greatest(max(g.cw_at), max(s.cw_reviewed_at)) as cw_changed_at
+               greatest(max(g.cw_at), max(s.cw_reviewed_at), max(e.at), max(w.at)) as cw_changed_at
         from public.subjects s
+        -- تعديل المادة نفسها (اسمها أو وحداتها أو فصلها أو توزيعها) أو حذفها يغيّر ما نُشر دون أن تتغير درجة،
+        -- ومن نقلها من فصل إلى آخر غيّر نتيجتيهما
+        left join (
+          select d ->> 'department_id' as department_id, d ->> 'stage' as stage, d ->> 'shift' as shift, d ->> 'term' as term, max(l.at) as at
+          from public.audit_log l
+          cross join lateral unnest(case l.action when 'subject.delete' then array[l.details] else array[l.details -> 'old', l.details -> 'new'] end) d
+          where l.action in ('subject.update','subject.delete') and d ->> 'year_id' = p_year_id::text
+            and (l.action = 'subject.delete' or exists (
+                  select 1 from unnest(array['name','units','term','ministerial','final_min','r2_deduction','coursework_max','cw_practical_max','practical_max']) q
+                  where l.details -> 'old' -> q is distinct from l.details -> 'new' -> q))
+          group by 1, 2, 3, 4) e on (e.department_id, e.stage, e.shift, e.term) = (s.department_id::text, s.stage::text, s.shift, s.term::text)
+        -- وطالب صار منسحباً أو مؤجلاً أو عاد مستمراً
+        left join (
+          select st.department_id, st.stage, st.shift, max(l.at) as at
+          from public.audit_log l join public.students st on st.id::text = l.entity_id
+          where l.action = 'student.update' and st.year_id = p_year_id and l.details -> 'old' -> 'status' is distinct from l.details -> 'new' -> 'status'
+          group by st.department_id, st.stage, st.shift) w on (w.department_id, w.stage, w.shift) = (s.department_id, s.stage, s.shift)
         left join lateral (select max(g.updated_at) as at, max(g.cw_updated_at) as cw_at
                            from public.grades g where g.subject_id = s.id) g on true
         -- اعتماد امتحان تحميل يغيّر نتيجة منشورة
@@ -2408,6 +2522,13 @@ language sql stable security definer set search_path = '' as $$
   )
 $$;
 
+-- رمز يسهل تخمينه: خانة واحدة مكررة، أو جزء مكرر (121212)، أو متسلسل (123456 و654321)، أو رقم الدخول نفسه
+create or replace function public.portal_weak_code(p_code text, p_login text) returns boolean
+language sql immutable set search_path = '' as $$
+  select p_code ~ '^(.{1,4})\1+$' or p_code = p_login
+      or position(p_code in '01234567890123456789') > 0 or position(p_code in '98765432109876543210') > 0
+$$;
+
 -- تسجيل الدخول برقم الدخول والرمز السري. تُعاد الأخطاء كبيانات (لا كاستثناء) كي تُحفظ المحاولة الفاشلة
 create or replace function public.portal_login(p_login text, p_code text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -2432,7 +2553,13 @@ begin
   end if;
   select * into a from public.portal_accounts where login_id = v_login;
   if not found or a.disabled or a.code_hash <> extensions.crypt(v_code, a.code_hash) then
-    insert into public.portal_attempts (login_id, ip) values (v_login, v_ip);
+    -- رقم غير موجود: يُعامل كالموجود (يُحسب الرمز أيضاً)، ولعدد المحاولات المسجلة له حد: 500 في ربع ساعة من كل الأجهزة
+    if a.id is null then
+      perform extensions.crypt(v_code, '$2a$06$abcdefghijklmnopqrstuu5s5cIoE3gnT3JwQfYCLPxV2pTxN3pzK');
+    end if;
+    if a.id is not null or (select count(*) from (select 1 from public.portal_attempts t where t.at > now() - interval '15 minutes' limit 500) q) < 500 then
+      insert into public.portal_attempts (login_id, ip) values (v_login, left(v_ip, 64));
+    end if;
     return jsonb_build_object('ok', false, 'code', 'invalid', 'error', 'رقم الدخول أو الرمز السري غير صحيح.');
   end if;
   v_token := encode(extensions.gen_random_bytes(32), 'hex');
@@ -2493,6 +2620,9 @@ begin
   end if;
   if length(v_new) < 6 or length(v_new) > 64 then
     return jsonb_build_object('ok', false, 'code', 'weak', 'error', 'الرمز الجديد يجب ألا يقل عن 6 خانات.');
+  end if;
+  if public.portal_weak_code(v_new, a.login_id) then
+    return jsonb_build_object('ok', false, 'code', 'weak', 'error', 'هذا الرمز سهل التخمين. لا تختر رمزاً متسلسلاً أو مكرراً مثل 123456 أو 000000.');
   end if;
   update public.portal_accounts set code_hash = extensions.crypt(v_new, extensions.gen_salt('bf', 10)),
          initial_code = null, code_changed_at = now() where id = v_acc;
@@ -2633,8 +2763,8 @@ begin
   if v_username !~ '^[a-z0-9][a-z0-9._-]{2,31}$' then
     raise exception 'اسم المستخدم يجب أن يتكون من 3 إلى 32 حرفاً إنجليزياً أو رقماً (يسمح بـ . _ -)' using errcode = '22023';
   end if;
-  if length(coalesce(p_password, '')) < 6 then
-    raise exception 'كلمة المرور يجب أن لا تقل عن 6 أحرف' using errcode = '22023';
+  if length(coalesce(p_password, '')) < 8 then
+    raise exception 'كلمة المرور يجب أن لا تقل عن 8 أحرف' using errcode = '22023';
   end if;
   if length(trim(coalesce(p_full_name, ''))) < 3 then
     raise exception 'يرجى كتابة الاسم الكامل' using errcode = '22023';
@@ -3310,6 +3440,9 @@ declare
   v_st public.students;
   v_code text := upper(regexp_replace(coalesce(p_code, ''), '[^0-9A-Za-z]', '', 'g'));
 begin
+  if public.strict_mode() then
+    raise exception 'أعد تحميل الصفحة لعرض النتيجة بنسختها الجديدة' using errcode = '22023';
+  end if;
   if length(v_code) < 12 then return null; end if;
   select * into v_st from public.students where verify_code = v_code;
   if not found then return null; end if;
@@ -3361,6 +3494,87 @@ begin
         and s.stage = v_st.stage and s.shift = v_st.shift
         and not v_st.result_withheld), '[]'::jsonb) -- النتيجة المحجوبة لا تُعرض موادها
   );
+end $$;
+
+-- التحقق من الإصدار 16: كالدالة أعلاه لكنها ترسل التقديرات لا الدرجات (المادة 17 من تعليمات 11 لسنة 2026: النتائج بالتقديرات)،
+-- إذ كان حامل الرمز يستطيع قراءة درجاته الرقمية مما يصل إلى متصفحه وإن لم تعرضها الصفحة. ومعها تقدير المعدل لكل فصل وللسنة
+create or replace function public.verified_result(p_code text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_st public.students;
+  v_code text := upper(regexp_replace(coalesce(p_code, ''), '[^0-9A-Za-z]', '', 'g'));
+begin
+  if length(v_code) < 12 then return null; end if;
+  select * into v_st from public.students where verify_code = v_code;
+  if not found then return null; end if;
+  return (
+    -- كل درجة تُحسب مرة واحدة هنا بدوال الاحتساب نفسها، ثم لا يخرج منها إلا تقديرها
+    with x as materialized (
+      select s.name, s.term, s.units, s.sort, s.ministerial, s.status = 'approved' as ok, s.status = 'approved' and s.r2_status = 'approved' as ok2,
+             g.special, g.r2_special, round(g.final_override) as fixed, coalesce(g.decision, 0) > 0 as dec, coalesce(g.r2_decision, 0) > 0 as r2_dec,
+             case when s.status = 'approved' then public.grade_total(s, g) end as t1,
+             case when s.status = 'approved' then public.grade_passed(s, g) end as p1,
+             case when s.status = 'approved' and s.r2_status = 'approved' then public.grade_r2_total(s, g) end as t2,
+             case when s.status = 'approved' and s.r2_status = 'approved' then public.grade_r2_passed(s, g) end as p2,
+             case when g.final_override is not null then public.grade_final_passed(s, g) end as fixed_passed,
+             -- امتحان التحميل المعتمد، لمن لم يجتز المادة في سنتها
+             c.exam_year, c.special as c_special, c.approved_round = 2 as c_ok2, c.r2_special as c_r2_special,
+             case when c.exam_year is not null then public.grade_total(cs, c.cg) end as ct1,
+             case when c.exam_year is not null then public.grade_passed(cs, c.cg) end as cp1,
+             case when c.approved_round = 2 then public.grade_r2_total(cs, c.cg) end as ct2,
+             case when c.approved_round = 2 then public.grade_r2_passed(cs, c.cg) end as cp2
+      from public.subjects s
+      cross join lateral public.carried_subject(s) cs
+      left join public.grades g on g.subject_id = s.id and g.student_id = v_st.id
+      left join lateral (
+        select k.special, k.r2_special, k.approved_round, y.label as exam_year, public.carried_as_grade(k) as cg
+        from public.carried_grades k join public.academic_years y on y.id = k.exam_year_id
+        where k.subject_id = s.id and k.student_id = v_st.id and k.approved_round > 0 and public.grade_final_passed(s, g) = false
+        order by y.label desc limit 1) c on true
+      where s.year_id = v_st.year_id and s.department_id = v_st.department_id and s.stage = v_st.stage and s.shift = v_st.shift
+        and not v_st.result_withheld), -- النتيجة المحجوبة لا تُعرض موادها
+    -- الدرجة السارية لكل مادة: كما في finalTotal في computeRow، وامتحان التحميل المعتمد يحل محل درجة لم يجتزها الطالب
+    f as (
+      select x.term, case when x.units > 0 then x.units else 1 end as u,
+             case when not x.ok then null
+                  when x.exam_year is not null then
+                    case when x.c_special is null and x.cp1 then x.ct1 when x.c_ok2 then case when x.c_r2_special is null then x.ct2 end else x.ct1 end
+                  when x.fixed is not null then x.fixed
+                  when x.special is null and x.p1 is not false then x.t1
+                  when x.r2_special is not null and x.ok2 then null
+                  else coalesce(x.t2, x.t1) end as v
+      from x),
+    a as (
+      select t.scope, round(sum(f.v * f.u) / sum(f.u), 2) as avg
+      from f join (values (0), (1), (2)) t(scope) on t.scope in (0, f.term)
+      where f.v is not null and (t.scope > 0 or (select count(distinct x.term) from x) = 2)
+      group by t.scope)
+    select jsonb_build_object(
+      'code', v_st.verify_code,
+      'withheld', v_st.result_withheld,
+      'student', jsonb_build_object('full_name', v_st.full_name, 'stage', v_st.stage, 'shift', v_st.shift, 'status', v_st.status, 'seq', v_st.seq),
+      'department', (select jsonb_build_object('name', d.name, 'head_name', d.head_name) from public.departments d where d.id = v_st.department_id),
+      'year', y.label,
+      'year_exceptions', jsonb_build_object('allow_r2_over_half', y.allow_r2_over_half, 'allow_r2_absent', y.allow_r2_absent),
+      'settings', (select jsonb_build_object('university_name', q.university_name, 'college_name', q.college_name, 'pass_mark', q.pass_mark,
+                                             'grade_scale', q.grade_scale, 'max_failed_subjects', q.max_failed_subjects)
+                   from public.settings q where q.id = 1),
+      'averages', coalesce((select jsonb_object_agg(a.scope, public.grade_label(a.avg)) from a), '{}'::jsonb),
+      'subjects', coalesce((
+        select jsonb_agg(jsonb_build_object(
+                 'name', x.name, 'term', x.term, 'units', x.units, 'ministerial', x.ministerial, 'approved', x.ok,
+                 'special', case when x.ok then x.special end, 'label', public.grade_label(x.t1, x.p1), 'passed', x.p1,
+                 'r2_approved', x.ok2,
+                 'r2_special', case when x.ok2 then x.r2_special end, 'r2_label', public.grade_label(x.t2, x.p2), 'r2_passed', x.p2,
+                 -- الدرجة المثبتة (بيانات النظام السابق): تقديرها وهل بلغت النجاح
+                 'fixed', case when x.ok and x.fixed is not null then jsonb_build_object('label', public.grade_label(x.fixed), 'passed', x.fixed_passed) end,
+                 'by_decision', x.ok and x.dec, 'r2_by_decision', x.ok2 and x.r2_dec,
+                 'carried', case when x.exam_year is not null then jsonb_build_object(
+                   'year', x.exam_year, 'special', x.c_special, 'label', public.grade_label(x.ct1, x.cp1), 'passed', x.cp1,
+                   'r2_approved', x.c_ok2, 'r2_special', case when x.c_ok2 then x.c_r2_special end,
+                   'r2_label', public.grade_label(x.ct2, x.cp2), 'r2_passed', x.cp2) end
+               ) order by x.term, x.sort, x.name) from x), '[]'::jsonb))
+    from public.academic_years y where y.id = v_st.year_id);
 end $$;
 
 -- الأقسام الإضافية التي يدرّس فيها التدريسي: الإدارة تحدد أي قائمة، ومقرر القسم يربط قسمه أو يلغي ربطه فقط
@@ -3415,8 +3629,8 @@ begin
   if not public.can_manage_user(p_user_id) then
     raise exception 'ليست لديك صلاحية على هذا الحساب' using errcode = '42501';
   end if;
-  if length(coalesce(p_password, '')) < 6 then
-    raise exception 'كلمة المرور يجب أن لا تقل عن 6 أحرف' using errcode = '22023';
+  if length(coalesce(p_password, '')) < 8 then
+    raise exception 'كلمة المرور يجب أن لا تقل عن 8 أحرف' using errcode = '22023';
   end if;
   update auth.users set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf', 10)), updated_at = now()
   where id = p_user_id;
@@ -3454,8 +3668,8 @@ declare
   v_session text := nullif(nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'session_id', '');
 begin
   if auth.uid() is null then raise exception 'غير مسجل الدخول' using errcode = '42501'; end if;
-  if length(coalesce(p_new, '')) < 6 then
-    raise exception 'كلمة المرور الجديدة يجب أن لا تقل عن 6 أحرف' using errcode = '22023';
+  if length(coalesce(p_new, '')) < 8 then
+    raise exception 'كلمة المرور الجديدة يجب أن لا تقل عن 8 أحرف' using errcode = '22023';
   end if;
   if not exists (select 1 from auth.users where id = auth.uid()
                  and encrypted_password = extensions.crypt(p_current, encrypted_password)) then
@@ -3481,6 +3695,20 @@ begin
   v_uid := public._create_user(p_username, p_password, p_full_name, 'admin', null, null);
   update public.profiles set must_change_password = false where id = v_uid;
   return v_uid;
+end $$;
+
+-- مدير نظام نسي كلمة مروره ولا مدير غيره يعيد تعيينها: تُشغَّل من SQL Editor وحده (README)
+create or replace function public.recover_admin(p_username text, p_password text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_id uuid := (select id from public.profiles where username = lower(trim(p_username)) and role = 'admin');
+begin
+  if v_id is null then raise exception 'لا يوجد حساب مدير نظام باسم «%»', p_username using errcode = '22023'; end if;
+  if length(coalesce(p_password, '')) < 8 then raise exception 'كلمة المرور يجب أن لا تقل عن 8 أحرف' using errcode = '22023'; end if;
+  update auth.users set encrypted_password = extensions.crypt(p_password, extensions.gen_salt('bf', 10)), banned_until = null, updated_at = now() where id = v_id;
+  -- كُتبت في محرر SQL فقد تبقى في سجل استعلاماته: تُغيَّر عند أول دخول
+  update public.profiles set active = true, must_change_password = true where id = v_id;
+  perform public.end_sessions(v_id);
+  perform public.write_audit('user.reset_password', 'profile', v_id::text, null, 'إعادة تعيين كلمة مرور مدير النظام من محرر SQL', null);
 end $$;
 
 -- ---------------------------------------------------------------------
@@ -3516,7 +3744,11 @@ left join lateral (
          count(*) filter (where b.r2) as n_r2_needed,
          count(*) filter (where b.r2 and x.r2_done) as n_r2_done,
          count(*) filter (where x.cw_done) as n_cw_complete
-  from public.students st
+  from (
+    select a.id, a.year_id, a.department_id, a.stage, a.shift from public.students a where a.status = 'active'
+    union all
+    select * from public.my_class_roster()
+  ) st
   left join public.grades g on g.subject_id = s.id and g.student_id = st.id
   cross join lateral (
     select g.special,
@@ -3547,7 +3779,7 @@ left join lateral (
   -- له الدور الثاني: لم يجتز الأول، وليس راسباً فيه بحكم المادة 8
   cross join lateral (select (x.special is not null or not x.passed) and not (st.id = any (yr.barred)) as r2) b
   where st.year_id = s.year_id and st.department_id = s.department_id
-    and st.stage = s.stage and st.shift = s.shift and st.status = 'active'
+    and st.stage = s.stage and st.shift = s.shift
 ) c on true;
 
 -- ---------------------------------------------------------------------
@@ -3587,22 +3819,32 @@ drop policy if exists legacy_imports_read on public.legacy_imports;
 create policy legacy_imports_read on public.legacy_imports for select to authenticated using ((select public.is_super()));
 
 drop policy if exists departments_read on public.departments;
-create policy departments_read on public.departments for select to authenticated using (true);
+create policy departments_read on public.departments for select to authenticated using ((select public.my_role()) is not null);
+-- الإضافة والتعديل للإدارة العليا، والحذف (يزيل الطلبة والدرجات) لمدير النظام والعميد كما في صفحة الإعدادات
 drop policy if exists departments_write on public.departments;
-create policy departments_write on public.departments for all to authenticated
-  using (public.is_super()) with check (public.is_super());
+drop policy if exists departments_insert on public.departments;
+create policy departments_insert on public.departments for insert to authenticated with check (public.is_super());
+drop policy if exists departments_update on public.departments;
+create policy departments_update on public.departments for update to authenticated using (public.is_super()) with check (public.is_super());
+drop policy if exists departments_delete on public.departments;
+create policy departments_delete on public.departments for delete to authenticated using (public.my_role() in ('admin','dean'));
 
 drop policy if exists years_read on public.academic_years;
-create policy years_read on public.academic_years for select to authenticated using (true);
+create policy years_read on public.academic_years for select to authenticated using ((select public.my_role()) is not null);
 drop policy if exists years_write on public.academic_years;
-create policy years_write on public.academic_years for all to authenticated
-  using (public.is_super()) with check (public.is_super());
+drop policy if exists years_insert on public.academic_years;
+create policy years_insert on public.academic_years for insert to authenticated with check (public.is_super());
+drop policy if exists years_update on public.academic_years;
+create policy years_update on public.academic_years for update to authenticated using (public.is_super()) with check (public.is_super());
+drop policy if exists years_delete on public.academic_years;
+create policy years_delete on public.academic_years for delete to authenticated using (public.my_role() in ('admin','dean'));
 
 drop policy if exists profiles_read on public.profiles;
-create policy profiles_read on public.profiles for select to authenticated using (true);
+-- الحساب المعطّل يقرأ سجله وحده (فتعرف الواجهة أنه معطّل وتُخرجه)، ومن لا حساب له في النظام لا يقرأ شيئاً
+create policy profiles_read on public.profiles for select to authenticated using (id = (select auth.uid()) or (select public.my_role()) is not null);
 
 drop policy if exists settings_read on public.settings;
-create policy settings_read on public.settings for select to authenticated using (true);
+create policy settings_read on public.settings for select to authenticated using ((select public.my_role()) is not null);
 drop policy if exists settings_write on public.settings;
 create policy settings_write on public.settings for update to authenticated
   using (public.my_role() in ('admin','dean')) with check (public.my_role() in ('admin','dean'));
@@ -3612,7 +3854,8 @@ drop policy if exists students_read on public.students;
 create policy students_read on public.students for select to authenticated using (
   (select public.can_view_all())
   or ((select public.my_role()) = 'head' and department_id = (select public.my_department()))
-  or (year_id, department_id, stage, shift) in (select t.year_id, t.department_id, t.stage, t.shift from public.my_teacher_classes() t)
+  -- التدريسي يقرأ طلبته بالدالة my_class_students؛ والقراءة المباشرة لنسخ الواجهة الأقدم من الإصدار 16 حتى تنتهي مهلتها
+  or (not (select public.strict_mode()) and (year_id, department_id, stage, shift) in (select t.year_id, t.department_id, t.stage, t.shift from public.my_teacher_classes() t))
 );
 drop policy if exists students_insert on public.students;
 create policy students_insert on public.students for insert to authenticated
@@ -3628,7 +3871,7 @@ drop policy if exists subjects_read on public.subjects;
 create policy subjects_read on public.subjects for select to authenticated using (
   (select public.can_view_all())
   or ((select public.my_role()) = 'head' and department_id = (select public.my_department()))
-  or (select auth.uid()) = any (teacher_ids)
+  or ((select public.my_role()) is not null and (select auth.uid()) = any (teacher_ids))
 );
 drop policy if exists subjects_insert on public.subjects;
 create policy subjects_insert on public.subjects for insert to authenticated
@@ -3668,7 +3911,7 @@ create policy announcements_delete on public.announcements for delete to authent
   using (public.is_super() or (public.my_role() = 'head' and created_by = auth.uid()));
 
 drop policy if exists curriculum_read on public.curriculum;
-create policy curriculum_read on public.curriculum for select to authenticated using (true);
+create policy curriculum_read on public.curriculum for select to authenticated using ((select public.my_role()) is not null);
 drop policy if exists curriculum_write on public.curriculum;
 create policy curriculum_write on public.curriculum for all to authenticated
   using (public.can_manage_department(department_id)) with check (public.can_manage_department(department_id));
@@ -3715,9 +3958,12 @@ revoke insert, update, delete, truncate on public.carried_grades from anon, auth
 grant select on public.mark_decisions, public.decision_grants to authenticated;
 revoke insert, update, delete, truncate on public.mark_decisions, public.decision_grants from anon, authenticated;
 
+-- لا يحتاجها التطبيق (إفراغ الجداول لا تمنعه سياسات الصفوف)
+revoke truncate, references, trigger on all tables in schema public from anon, authenticated;
+
 revoke execute on all functions in schema public from public, anon;
 revoke execute on function public._create_user(text, text, text, text, uuid, text) from authenticated;
-revoke execute on function public.create_first_admin(text, text, text) from authenticated;
+revoke execute on function public.create_first_admin(text, text, text), public.recover_admin(text, text) from authenticated;
 revoke execute on function public.write_audit(text, text, text, uuid, text, jsonb) from authenticated;
 revoke execute on function public.end_sessions(uuid, uuid) from authenticated;
 revoke execute on function public.decision_left(public.mark_decisions, uuid), public.decision_title(public.mark_decisions),
@@ -3726,7 +3972,7 @@ revoke execute on function public.decision_left(public.mark_decisions, uuid), pu
 grant execute on function
   public.my_role(), public.my_department(), public.is_super(), public.can_view_all(),
   public.can_manage_department(uuid), public.is_class_teacher(uuid, uuid, smallint, text),
-  public.my_teacher_classes(), public.my_grade_subjects(),
+  public.my_teacher_classes(), public.my_class_students(uuid, uuid, smallint, text), public.my_class_roster(), public.strict_mode(), public.my_grade_subjects(),
   public.can_write_subject(uuid), public.grade_edit_block_reason(uuid), public.grade_r2_block_reason(uuid),
   public.grade_cw_block_reason(uuid), public.my_coursework_grades(uuid[]), public.set_cw_status(uuid, text, text),
   public.apply_rounding(numeric), public.grade_total(public.subjects, public.grades),
@@ -3755,7 +4001,7 @@ grant execute on function
   public.delete_account(uuid),
   public.change_my_password(text, text),
   public.set_teacher_departments(uuid, uuid[]),
-  public.verify_result(text),
+  public.verify_result(text), public.verified_result(text), public.grade_label(numeric, boolean),
   public.legacy_mode(),
   public.portal_can_manage(), public.portal_can_cards(uuid),
   public.portal_overview(uuid), public.portal_save_settings(boolean, text, text, text),
@@ -3770,7 +4016,7 @@ to authenticated;
 
 -- دوال داخلية للبوابة لا تُستدعى مباشرة
 revoke execute on function public.portal_payload(uuid), public.portal_session_account(text), public.portal_random_digits(int),
-  public.portal_link_records(uuid), public.portal_appeal_json(public.grade_appeals)
+  public.portal_link_records(uuid), public.portal_appeal_json(public.grade_appeals), public.portal_weak_code(text, text)
   from public, anon, authenticated;
 -- واجهة الطالب: متاحة دون حساب في نظام اللجنة (التحقق برقم الدخول والرمز ثم برمز الجلسة)
 grant execute on function public.portal_login(text, text), public.portal_me(text),
@@ -3780,7 +4026,7 @@ to anon, authenticated;
 
 -- صفحة التحقق من النتيجة عامة: يستطيع أي شخص يحمل رمز النتيجة التحقق منها دون حساب
 grant usage on schema public to anon;
-grant execute on function public.verify_result(text) to anon;
+grant execute on function public.verify_result(text), public.verified_result(text) to anon;
 
 -- ---------------------------------------------------------------------
 -- 11) البيانات الأولية
