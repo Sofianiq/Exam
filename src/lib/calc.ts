@@ -372,7 +372,7 @@ export function summarizeStudent(
   // لا حكم بالرسوب في الدور الأول قبل اكتمال درجاته
   const ownBar = missing > 0 || lacking ? null : round1Bar(results, settings.round1_rules?.[subjects[0]?.year_id ?? ''], scope)
   const bar = ownBar ?? (scope === 'term' && missing === 0 && yearBar && results.some(openAfterRound1) ? yearBar : null)
-  const finalFailed = results.flatMap((r, i) => ((bar ? openAfterRound1(r) : r.complete && r.finalPassed === false) ? [name(i)] : []))
+  const finalFailed = results.flatMap((r, i) => ((bar ? openAfterRound1(r) : (r.complete || r.overridden) && r.finalPassed === false) ? [name(i)] : []))
   // من ينتظر الدور الثاني لامتحان التحميل يبقى «ناجحاً بالتحميل» لا «مكملاً»
   const pendingR2 = bar ? [] : results.flatMap((r, i) => (r.complete && r.needsR2 && !r.r2Complete && !r.overridden && !r.carried ? [name(i)] : []))
   const byDecision = results.flatMap((r, i) => (r.byDecision ? [name(i)] : []))

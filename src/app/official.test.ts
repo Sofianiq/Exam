@@ -257,6 +257,16 @@ describe('القوائم الرسمية (CLAUDE.md الأقسام 3 و5 و12)', 
     }
   })
 
+  it('الدرجة المثبتة الراسبة لمادة وزارية: بلا سبب الامتحان، وتتطابق في الاحتسابين', () => {
+    const list = [subject('a', 1, { ministerial: true, final_min: 30 }), subject('b', 1), subject('c', 2), subject('d', 2)]
+    for (const parts of [{}, { final_theory: null }]) {
+      const g = marks('s1', [[20, 10], ok, ok, ok], list).map((x, i) => (i ? x : { ...x, ...parts, final_override: 38 }))
+      const { groups, report } = run([student('s1', 'علي حسن')], g, list)
+      expect(groups[0].lists.carry[0].lines).toEqual([{ term: 'الأول', subject: 'مادة a', grade: '38', reason: '' }])
+      expect(report.differences).toEqual([])
+    }
+  })
+
   it('T32: التقدير من المعدل الموزون بوحدات الفصلين معاً، لا متوسط الفصلين', () => {
     // الفصل الأول وحداته أكثر ومعدله أقل: 68 موزوناً على الكل، و72 بمتوسط الفصلين
     const list = [subject('a', 1, { units: 10 }), subject('b', 1, { units: 10 }), subject('c', 2, { units: 2 }), subject('d', 2, { units: 2 })]

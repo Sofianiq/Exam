@@ -124,7 +124,8 @@ export function outcomeOf(sub: Subject, g: Grade | undefined, settings: Settings
     const exam = entered && exam2 != null ? exam2 : exam1
     const belowExam = sub.ministerial && exam != null && exam < MINISTERIAL_EXAM
     const ok = total >= PASS
-    return { ...out, state: ok ? 'pass' : 'fail', total, exam, second: failed1 === true, fixedBelowExam: ok && belowExam, blank: blankMarks && total === 0 }
+    // الراسبة المثبتة لم تُحسم بالامتحان، فلا يُذكر سبباً
+    return { ...out, state: ok ? 'pass' : 'fail', total, exam: ok ? exam : null, second: failed1 === true, fixedBelowExam: ok && belowExam, blank: blankMarks && total === 0 }
   }
   if (failed1 == null) return { ...out, why: 'missing' }
   if (!failed1) return { ...out, state: 'pass', total: raw1, exam: exam1 }
