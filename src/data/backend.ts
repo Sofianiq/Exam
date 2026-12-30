@@ -26,6 +26,7 @@ import type { AppealStatus, GradeAppeal,
   GrantInput,
   GrantKey,
   Profile,
+  PromotionRow,
   Round,
   Settings,
   Student,
@@ -61,7 +62,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 15
+export const SCHEMA_VERSION = 17
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -104,6 +105,13 @@ export interface Backend {
   setStudentDetails(rows: ({ id: string } & StudentDetails)[]): Promise<number>
   deleteStudent(id: string): Promise<void>
   reorderStudents(ids: string[]): Promise<void>
+  /**
+   * ترحيل طلبة إلى السنة التالية (CLAUDE.md القسم 3-د): كلهم أو لا أحد. seen طلبة السنة الجديدة كما عُرضوا على المستخدم؛
+   * فإن أُضيف إليها أحد، أو تغيّرت نتيجة بعد المراجعة، رُفض الترحيل. يعيد عدد من أُضيفوا
+   */
+  promoteStudents(fromYearId: string, toYearId: string, rows: PromotionRow[], seen: string[]): Promise<number>
+  /** التراجع عن ترحيل صف (بصفه في السنة المنتهية)، ما لم تُدخل درجة لأحد طلبته في السنة الجديدة. يعيد عدد من حُذفوا */
+  undoPromotion(from: ClassKey): Promise<number>
 
   listSubjects(f: SubjectFilter): Promise<Subject[]>
   getSubject(id: string): Promise<Subject | null>

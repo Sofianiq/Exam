@@ -240,6 +240,16 @@ describe('decision marks, round-2 deduction and overrides (legacy rules)', () =>
     const z = computeRow(legacy, { special: 'absent', final_override: 0 }, ded)
     expect(z).toMatchObject({ finalTotal: 0, finalSpecial: null, finalPassed: false })
   })
+
+  it('الدرجة المثبتة دون 50 غير مجتازة، ولو نقصت أجزاؤها', () => {
+    const subjects = [{ name: 'أ', units: 2, term: 1 as const }, { name: 'ب', units: 2, term: 2 as const }]
+    const ok = computeRow(legacy, { cw_theory: 30, final_theory: 40 }, ded)
+    for (const parts of [{}, { cw_theory: 20 }, { cw_theory: 20, final_theory: 20 }]) {
+      const failed = summarizeStudent(subjects, [computeRow(legacy, { ...parts, final_override: 40 }, ded), ok], ded, 'annual', 1)
+      expect([failed.status, failed.finalFailed]).toEqual(['pass_carry', ['أ']])
+    }
+    expect(summarizeStudent(subjects, [computeRow(legacy, { final_override: 50 }, ded), ok], ded, 'annual', 1).status).toBe('pass')
+  })
 })
 
 describe('student result', () => {

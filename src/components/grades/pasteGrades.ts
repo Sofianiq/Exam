@@ -4,6 +4,7 @@ import { nameKey } from '../../app/health'
 import { parseClipboardGrid, parseGradeInput } from '../../lib/parse'
 import type { Student } from '../../lib/types'
 import type { DraftRow } from './useGradeEditor'
+import { ofStudents } from '../../lib/format'
 
 export interface PastePlan {
   /** خلايا الدرجات لكل طالب، أولها للعمود الذي بدأ منه اللصق */
@@ -77,9 +78,9 @@ export function pasteMessage(p: PastePlan): { tone: 'info' | 'warning' | 'error'
   if (p.foreign) return { tone: 'error', text: 'لم يُلصق شيء: الأسماء الملصقة ليست أسماء طلبة هذه القائمة.' }
   if (p.byName)
     return p.unmatched.length
-      ? { tone: 'warning', text: `لُصقت درجات ${p.rows.length} طالب بمطابقة الأسماء، ولم يُطابَق ${p.unmatched.length}: ${some(p.unmatched)}. أدخل درجاتهم يدوياً.` }
-      : { tone: 'info', text: `لُصقت درجات ${p.rows.length} طالب بمطابقة الأسماء` }
+      ? { tone: 'warning', text: `لُصقت درجات ${ofStudents(p.rows.length)} بمطابقة الأسماء، ولم يُطابَق ${p.unmatched.length}: ${some(p.unmatched)}. أدخل درجاتهم يدوياً.` }
+      : { tone: 'info', text: `لُصقت درجات ${ofStudents(p.rows.length)} بمطابقة الأسماء` }
   return p.overflow
     ? { tone: 'warning', text: `زاد اللصق ${p.overflow} صفاً على القائمة. تأكد من أن الملف بترتيب القائمة نفسه، أو الصق عمود الاسم مع الدرجة لتُطابَق بالأسماء.` }
-    : { tone: 'info', text: `تم لصق درجات ${p.rows.length} طالب` }
+    : { tone: 'info', text: `تم لصق درجات ${ofStudents(p.rows.length)}` }
 }

@@ -95,12 +95,27 @@ export interface Student extends ClassKey {
   gender?: 'male' | 'female' | null
   /** عملية الترحيل التي أنشأت الطالب (للتراجع) */
   legacy_import_id?: string | null
+  /** سجل الطالب في السنة السابقة، إن رُحّل منها (CLAUDE.md القسم 3-د) */
+  promoted_from?: string | null
+  /** حساب الطالب في البوابة: يجمع سجلاته في كل السنوات */
+  portal_account_id?: string | null
   /** النتيجة محجوبة مؤقتاً عن بوابة الطالب وصفحة التحقق (الدرجات لا تتغير) */
   result_withheld?: boolean
   /** ملاحظة تظهر للطالب في البوابة */
   withheld_reason?: string | null
   withheld_at?: string | null
   withheld_by_name?: string | null
+}
+
+/** سطر ترحيل واحد كما راجعه المستخدم؛ وتعيد قاعدة البيانات احتساب النتيجة قبل قبوله */
+export interface PromotionRow {
+  /** سجل الطالب في السنة المنتهية */
+  id: string
+  result: 'pass' | 'carry' | 'fail' | 'postponed'
+  /** next: إلى المرحلة التالية، stay: يبقى في مرحلته */
+  move: 'next' | 'stay'
+  /** ما احتاج إلى قرار المستخدم؛ null = تحسمه القواعد */
+  reason: string | null
 }
 
 export interface Subject extends ClassKey {
@@ -443,29 +458,34 @@ export interface Announcement {
 
 export type AnnouncementInput = Pick<Announcement, 'title' | 'body' | 'level' | 'department_id' | 'audience' | 'pinned' | 'expires_at'> & { id?: string }
 
+/** نتيجة مادة في دوريها كما تصل إلى صفحة التحقق: التقدير وهل اجتازها، دون الدرجة */
+export interface VerifiedRounds {
+  special: SpecialCode | null
+  /** تقدير الدور الأول؛ فارغ لحالة خاصة أو درجة لم تُدخل أو لم تُعتمد */
+  label: string | null
+  passed: boolean | null
+  r2_approved: boolean
+  r2_special: SpecialCode | null
+  r2_label: string | null
+  r2_passed: boolean | null
+}
+
 /** بيانات التحقق من نتيجة طالب (عبر رمز QR) — تُعاد للمواد المعتمدة فقط */
-export interface VerifiedSubject {
+export interface VerifiedSubject extends VerifiedRounds {
   name: string
   term: Term
   units: number | null
   ministerial: boolean
   approved: boolean
-  special: SpecialCode | null
-  total: number | null
-  passed: boolean | null
-  r2_approved: boolean
-  r2_special: SpecialCode | null
-  r2_total: number | null
-  r2_passed: boolean | null
-  /** الدرجة النهائية المثبتة (بيانات مرحّلة) */
-  override?: number | null
+  /** درجة نهائية مثبتة (بيانات النظام السابق): تقديرها وهل بلغت النجاح */
+  fixed?: { label: string; passed: boolean } | null
   by_decision?: boolean
   r2_by_decision?: boolean
   /** امتحان تحميل معتمد أداه في سنة لاحقة: يحل محل النتيجة أعلاه (الإصدار 13) */
   carried?: VerifiedCarried | null
 }
 
-export interface VerifiedCarried extends Pick<VerifiedSubject, 'special' | 'total' | 'passed' | 'r2_approved' | 'r2_special' | 'r2_total' | 'r2_passed'> {
+export interface VerifiedCarried extends VerifiedRounds {
   /** السنة الدراسية التي أُدّي فيها الامتحان */
   year: string
 }
@@ -477,6 +497,8 @@ export interface VerifiedResult {
   year: string | null
   settings: Pick<Settings, 'university_name' | 'college_name' | 'pass_mark' | 'grade_scale' | 'max_failed_subjects'>
   subjects: VerifiedSubject[]
+  /** تقدير المعدل لكل فصل، وللسنة (0) متى وُجدت مواد الفصلين */
+  averages: Partial<Record<0 | Term, string | null>>
   /** الاستثناءات الوزارية لسنة النتيجة (الإصدار 14) */
   year_exceptions?: Pick<AcademicYear, 'allow_r2_over_half' | 'allow_r2_absent'> | null
   /** النتيجة محجوبة مؤقتاً: لا تُعرض موادها في صفحة التحقق */

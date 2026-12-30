@@ -119,6 +119,13 @@ ${(admins.length ? admins : ['admin']).map((u) => `-- update auth.users set encr
 /** أعمدة لا معنى لاستعادتها: حسابات بوابة الطلبة ليست في النسخة */
 const DROP: Record<string, string[]> = { students: ['portal_account_id'] }
 
+/** الأقدم أولاً: سجل الطالب المرحَّل يشير إلى سجله في السنة السابقة (promoted_from)، وقد يقع كل منهما في ملف */
+function byYear(s: Snapshot): Row[] {
+  const label = new Map(rowsOf(s, 'academic_years').map((y) => [y.id, String(y.label ?? '')]))
+  const of = (r: Row) => label.get(r.year_id) ?? ''
+  return [...rowsOf(s, 'students')].sort((a, b) => of(a).localeCompare(of(b)))
+}
+
 /** ملفات SQL بالترتيب؛ حجم كل منها دون حد محرر Supabase (نحو 1 ميغابايت) */
 export function buildRestoreSql(snapshot: Snapshot, maxBytes = 700_000): string[] {
   const size = (s: string) => new TextEncoder().encode(s).length
@@ -157,7 +164,7 @@ export function buildRestoreSql(snapshot: Snapshot, maxBytes = 700_000): string[
   const profiles = rowsOf(snapshot, 'profiles').map((p) => ({ ...p, must_change_password: true }) as Row)
   for (const t of TABLES) {
     if (t === 'profiles') load('profiles', profiles.map(({ id, username, full_name }) => ({ id, username, full_name })), 'restore_users')
-    load(t, t === 'profiles' ? profiles : rowsOf(snapshot, t))
+    load(t, t === 'profiles' ? profiles : t === 'students' ? byYear(snapshot) : rowsOf(snapshot, t))
   }
   load('settings', rowsOf(snapshot, 'settings').slice(0, 1))
   add(

@@ -8,7 +8,7 @@ import { DecisionWorkspace } from '../components/decisions/DecisionWorkspace'
 import { LoadError } from '../components/LoadError'
 import { Button, Callout, Card, EmptyState, LoadingBlock, PageHeader, StatusMark, cx } from '../components/ui'
 import { decisionTitle, hasLetter, letterText } from '../lib/decisions'
-import { studentsText, yearLabel } from '../lib/format'
+import { ofStudents, yearLabel } from '../lib/format'
 import { canApproveDecisions, canPrepareDecisions, canViewAll } from '../lib/perm'
 import type { DecisionBook, MarkDecision } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
@@ -132,7 +132,7 @@ function DecisionPicker({ book, current, onPick }: { book: DecisionBook; current
             <span className="mt-2.5 flex flex-wrap gap-2">
               {approved > 0 && (
                 <StatusMark tone="success" shape="dot">
-                  اعتُمد لـ {studentsText(approved)}
+                  اعتُمد لـ {ofStudents(approved)}
                 </StatusMark>
               )}
               {waiting > 0 && (

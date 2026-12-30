@@ -5,7 +5,7 @@ import { useCurriculum, useInvalidate, useProgress, useSubjects } from '../app/q
 import { useSession } from '../app/session'
 import { backend } from '../data'
 import { schemeForPlan } from '../lib/calc'
-import { displayName, unitsLabel } from '../lib/format'
+import { displayName, ofSubjects, unitsLabel } from '../lib/format'
 import { SHIFT_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { canManageDepartment } from '../lib/perm'
 import type { ClassKey, Shift, Subject, Term } from '../lib/types'
@@ -218,7 +218,7 @@ function CopySubjectsDialog({ open, onClose, target }: { open: boolean; onClose:
     setBusy(true)
     try {
       const n = await backend.copySubjects({ year_id: yearId, department_id: target.department_id, stage, shift, term }, target, withTeachers)
-      toast.success(n ? `تم نسخ ${n} مادة` : 'لا توجد مواد جديدة للنسخ (المواد موجودة مسبقاً أو المصدر فارغ)')
+      toast.success(n ? `تم نسخ ${ofSubjects(n)}` : 'لا توجد مواد جديدة للنسخ (المواد موجودة مسبقاً أو المصدر فارغ)')
       void invalidate()
       onClose()
     } catch (e) {
@@ -333,7 +333,7 @@ function ImportPlanDialog({
         })
         n++
       }
-      toast.success(`تمت إضافة ${n} مادة من الخطة الدراسية — حدّد التدريسي لكل مادة`)
+      toast.success(`تمت إضافة ${ofSubjects(n)} من الخطة الدراسية — حدّد التدريسي لكل مادة`)
       setPicked(null)
       void invalidate()
       onClose()
@@ -355,7 +355,7 @@ function ImportPlanDialog({
         <>
           <Button onClick={onClose}>إلغاء</Button>
           <Button variant="primary" loading={busy} disabled={selected.size === 0} onClick={run}>
-            إضافة {selected.size || ''} مادة
+            إضافة {selected.size ? ofSubjects(selected.size) : 'المواد'}
           </Button>
         </>
       }

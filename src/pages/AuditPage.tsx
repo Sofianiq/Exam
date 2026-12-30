@@ -7,10 +7,10 @@ import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Card, EmptyState, LoadingBlock, PageHeader, Select, StatusMark } from '../components/ui'
 import { backend } from '../data'
 import { SCOPE_LABEL, letterDate } from '../lib/decisions'
-import { fmtDateTime, fmtNum } from '../lib/format'
-import { ACTION_LABEL, GENDER_LABEL, GRADE_FIELD_LABEL, RECORD_FIELD_LABEL, ROLE_LABEL, SHIFT_LABEL, SPECIAL_LABEL, STATUS_LABEL, STUDENT_STATUS_LABEL, stageShort } from '../lib/labels'
+import { fmtDateTime, fmtNum, withYears } from '../lib/format'
+import { ACTION_LABEL, GENDER_LABEL, GRADE_FIELD_LABEL, OUTCOME_LABEL, RECORD_FIELD_LABEL, ROLE_LABEL, SHIFT_LABEL, SPECIAL_LABEL, STATUS_LABEL, STUDENT_STATUS_LABEL, stageShort } from '../lib/labels'
 import { canSeeAudit } from '../lib/perm'
-import type { AuditEntry, MarkDecision, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from '../lib/types'
+import type { AuditEntry, MarkDecision, PromotionRow, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
 
 const CATEGORIES: { value: string; label: string }[] = [
@@ -29,13 +29,14 @@ const CATEGORIES: { value: string; label: string }[] = [
   { value: 'portal.', label: 'بوابة الطالب' },
   { value: 'appeal.', label: 'طلبات إعادة النظر' },
   { value: 'department.', label: 'الأقسام' },
+  { value: 'year.', label: 'السنوات الدراسية' },
   { value: 'backup.', label: 'النسخ الاحتياطي' },
   { value: 'legacy.', label: 'ترحيل البيانات' },
 ]
 
 const PAGE = 50
 const tone = (a: string) =>
-  a.startsWith('grade.update') || a.startsWith('subject.returned') || a === 'entry.close' || a === 'carried.reopen' || a === 'decision.revoke'
+  a.startsWith('grade.update') || a.startsWith('subject.returned') || a === 'entry.close' || a === 'carried.reopen' || a === 'decision.revoke' || a === 'student.promote_undo'
     ? 'warning'
     : a.startsWith('subject.approved') || a === 'entry.open' || a === 'carried.approve' || a === 'decision.approve'
       ? 'success'
@@ -141,7 +142,8 @@ export function AuditPage() {
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                     <span className="w-36 shrink-0 text-xs tabular-nums text-muted">{fmtDateTime(a.at)}</span>
                     <StatusMark tone={tone(a.action)} shape={tone(a.action) === 'danger' ? 'cross' : tone(a.action) === 'warning' ? 'triangle' : tone(a.action) === 'success' ? 'dot' : 'ring'}>{ACTION_LABEL[a.action] ?? a.action}</StatusMark>
-                    <span className="min-w-0 flex-1 text-sm">
+                    {/* على الهاتف نص العملية في سطر كامل تحت الوقت والنوع، لا في عمود ضيق يتجاوز الشاشة */}
+                    <span className="min-w-0 flex-1 text-sm break-words max-sm:basis-full">
                       <b>{a.user_name}</b>
                       <span className="text-muted"> — {a.summary}</span>
                       {a.department_id && <span className="text-xs text-faint"> ({s.deptById(a.department_id)?.name})</span>}
@@ -181,13 +183,22 @@ interface Change {
   next: unknown
 }
 
+/** طالب في عملية ترحيل أو تراجع عنه */
+interface PromotedEntry {
+  name: string
+  result?: PromotionRow['result']
+  move?: PromotionRow['move']
+  reason?: string | null
+  stage?: number
+}
+
 /** حقول تتغير تلقائياً مع كل حفظ ولا تعني القارئ */
-const NOISE = new Set(['id', 'updated_at', 'updated_by', 'created_at', 'created_by', 'verify_code', 'legacy_meta', 'legacy_import_id', 'portal_account_id', 'year_id', 'sort', 'seq'])
+const NOISE = new Set(['id', 'updated_at', 'updated_by', 'created_at', 'created_by', 'verify_code', 'legacy_meta', 'legacy_import_id', 'portal_account_id', 'promoted_from', 'year_id', 'sort', 'seq'])
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 /** ما تغيّر فعلاً في العملية، بأي شكل سُجلت تفاصيلها */
 function changesOf(a: AuditEntry): Change[] {
-  const d = a.details as { old?: Vals; new?: Vals; changes?: { name: string; old?: Vals; new?: Vals }[]; from?: string; to?: string; items?: { student: string; subject: string; before: number; after: number }[] } | null
+  const d = a.details as { old?: Vals; new?: Vals; changes?: { name: string; old?: Vals; new?: Vals }[]; from?: string; to?: string; items?: { student: string; subject: string; before: number; after: number }[]; students?: PromotedEntry[]; stage?: number } | null
   if (!d) return []
   const diff = (old: Vals, next: Vals, who?: string): Change[] => {
     const order = isGrade(a) ? Object.keys(GRADE_FIELD_LABEL) : [...new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])]
@@ -196,6 +207,15 @@ function changesOf(a: AuditEntry): Change[] {
   if (Array.isArray(d.changes)) return d.changes.flatMap((c) => diff(c.old, c.new, c.name))
   // درجات القرار: كل طالب ومادة، والدرجة قبل القرار وبعده (وعند الإلغاء تعود كما كانت)
   if (Array.isArray(d.items)) return d.items.map((x) => ({ who: `${x.student} — ${x.subject}`, field: 'total', old: a.action === 'decision.revoke' ? x.after : x.before, next: a.action === 'decision.revoke' ? x.before : x.after }))
+  // ترحيل الطلبة: نتيجة كل طالب ومرحلته قبل الترحيل وبعده، وسبب القرار إن وُجد. وفي التراجع: المرحلة التي حُذف منها
+  if (Array.isArray(d.students)) {
+    const stage = d.stage ?? 0
+    return d.students.map((x) =>
+      x.move
+        ? { who: [x.name, x.result && OUTCOME_LABEL[x.result], x.reason && withYears(x.reason)].filter(Boolean).join(' — '), field: 'stage', old: stage, next: x.move === 'next' ? stage + 1 : stage }
+        : { who: x.name, field: 'stage', old: x.stage, next: null },
+    )
+  }
   if (d.old || d.new) return diff(d.old, d.new)
   if (d.from && d.to) return [{ field: 'status', old: d.from, next: d.to }]
   return []

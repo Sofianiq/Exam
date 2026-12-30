@@ -1,4 +1,4 @@
-import type { ResultStatus, Round1Bar } from './calc'
+import type { AnnualOutcome, ResultStatus, Round1Bar } from './calc'
 import type { AppealStatus, Role, Round1Rules, Shift, SpecialCode, StudentStatus, SubjectStatus } from './types'
 
 export const ROLE_LABEL: Record<Role, string> = {
@@ -48,6 +48,16 @@ export const STUDENT_STATUS_LABEL: Record<StudentStatus, string> = {
   postponed: 'مؤجل',
 }
 
+/** نتيجة السنة في ترحيل الطلبة (CLAUDE.md القسم 3-د) */
+export const OUTCOME_LABEL: Record<AnnualOutcome | 'open' | 'postponed' | 'withdrawn', string> = {
+  pass: 'ناجح',
+  carry: 'ناجح بالتحميل',
+  fail: 'راسب',
+  open: 'لم تُحسم',
+  postponed: STUDENT_STATUS_LABEL.postponed,
+  withdrawn: STUDENT_STATUS_LABEL.withdrawn,
+}
+
 export const GENDER_LABEL: Record<'male' | 'female', string> = { male: 'ذكر', female: 'أنثى' }
 
 export const ACTION_LABEL: Record<string, string> = {
@@ -80,10 +90,14 @@ export const ACTION_LABEL: Record<string, string> = {
   'student.update': 'تعديل طالب',
   'student.details': 'إكمال بيانات طلبة',
   'student.delete': 'حذف طالب',
+  'student.promote': 'ترحيل طلبة إلى السنة الجديدة',
+  'student.promote_undo': 'التراجع عن ترحيل طلبة',
   'entry.open': 'فتح الإدخال',
   'entry.close': 'غلق الإدخال',
   'settings.update': 'تعديل الإعدادات',
   'settings.year': 'استثناء وزاري لسنة',
+  'year.create': 'إضافة سنة دراسية',
+  'year.delete': 'حذف سنة دراسية',
   'department.create': 'إضافة قسم',
   'department.update': 'تعديل قسم',
   'department.delete': 'حذف قسم',

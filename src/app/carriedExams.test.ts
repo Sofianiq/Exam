@@ -120,14 +120,13 @@ describe('امتحان المواد المحمل بها (CLAUDE.md القسم 3-
   })
 
   it('صفحة التحقق تحسب النتيجة نفسها مما تعيده قاعدة البيانات', () => {
-    const base = { name: 'مادة a', term: 1, units: 3, ministerial: false, approved: true, special: null, total: 33, passed: false, r2_approved: true, r2_special: null, r2_total: 38, r2_passed: false } as VerifiedSubject
-    const exam = { year: '2026-2027', special: null, total: 44, passed: false, r2_approved: true, r2_special: null, r2_total: 55, r2_passed: true }
-    const cfg = settings as unknown as Parameters<typeof rowFromVerified>[1]
-    expect(rowFromVerified({ ...base, carried: exam }, cfg)).toMatchObject({ finalTotal: 55, finalPassed: true, finalRound: 2, carried: { year: '2026-2027', before: { finalTotal: 38 } } })
-    expect(rowFromVerified({ ...base, carried: { ...exam, r2_approved: false, r2_total: null, r2_passed: null } }, cfg)).toMatchObject({ finalTotal: 44, finalPassed: false })
+    const base: VerifiedSubject = { name: 'مادة a', term: 1, units: 3, ministerial: false, approved: true, special: null, label: 'ضعيف', passed: false, r2_approved: true, r2_special: null, r2_label: 'ضعيف', r2_passed: false }
+    const exam = { year: '2026-2027', special: null, label: 'ضعيف', passed: false, r2_approved: true, r2_special: null, r2_label: 'مقبول', r2_passed: true }
+    expect(rowFromVerified({ ...base, carried: exam })).toMatchObject({ finalLabel: 'مقبول', finalPassed: true, finalRound: 2, carried: { year: '2026-2027', before: { finalPassed: false } } })
+    expect(rowFromVerified({ ...base, carried: { ...exam, r2_approved: false, r2_label: null, r2_passed: null } })).toMatchObject({ finalLabel: 'ضعيف', finalPassed: false, finalRound: 1 })
     // مادة اجتازها أصلاً: لا أثر لامتحان تحميل
-    expect(rowFromVerified({ ...base, r2_total: 60, r2_passed: true, carried: exam }, cfg)).toMatchObject({ finalTotal: 60 })
-    expect(rowFromVerified(base, cfg).carried).toBeUndefined()
+    expect(rowFromVerified({ ...base, r2_label: 'متوسط', r2_passed: true, carried: exam })).toMatchObject({ finalLabel: 'متوسط' })
+    expect(rowFromVerified(base).carried).toBeUndefined()
   })
 
   it('T36: القوائم الرسمية والإحصاءات وقائمة المحملين لا تتغير', () => {

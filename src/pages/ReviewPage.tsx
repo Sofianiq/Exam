@@ -8,7 +8,7 @@ import { CourseworkBadge } from '../components/grades/CourseworkPanel'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Card, EmptyState, LoadingBlock, PageHeader, ProgressBar, Segmented, Select, StatusBadge, buttonClass } from '../components/ui'
 import { backend } from '../data'
-import { displayName, fmtDateTime } from '../lib/format'
+import { displayName, fmtDateTime, studentsText } from '../lib/format'
 import { CW_STATUS_LABEL, SHIFT_LABEL, STATUS_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { canReview } from '../lib/perm'
 import type { Round, SubjectStatus } from '../lib/types'
@@ -56,7 +56,7 @@ export function ReviewPage() {
       message:
         incomplete > 0 ? (
           <span className="text-warning">
-            تنبيه: يوجد {incomplete} طالب {cw ? 'لم يُدخل سعيهم' : 'بدرجات ناقصة'} في «{name}». هل تريد الاعتماد؟
+            تنبيه: يوجد {studentsText(incomplete)} {cw ? 'لم يُدخل سعيهم' : 'بدرجات ناقصة'} في «{name}». هل تريد الاعتماد؟
           </span>
         ) : cw ? (
           <>اعتماد سعي «{name}»؟ بعد الاعتماد يمكن نشره للطلبة في تطبيق الطالب.</>
@@ -124,10 +124,11 @@ export function ReviewPage() {
             <option value={2}>{TERM_LABEL[2]}</option>
           </Select>
         </div>
-        {subjectsQ.isLoading ? (
+        {/* لا اعتماد قبل معرفة من لم تُدخل درجاته: فلا تُعرض القوائم إن تعذر تحميل الاكتمال */}
+        {subjectsQ.isLoading || progressQ.isLoading ? (
           <LoadingBlock />
-        ) : failedQueries(subjectsQ).length ? (
-          <LoadError queries={failedQueries(subjectsQ)} title="تعذر تحميل القوائم" />
+        ) : failedQueries(subjectsQ, progressQ).length ? (
+          <LoadError queries={failedQueries(subjectsQ, progressQ)} title="تعذر تحميل القوائم" />
         ) : list.length === 0 ? (
           <EmptyState icon={<ClipboardCheck />} title={round === 'cw' ? 'لا يوجد سعي في هذا التصنيف' : 'لا توجد قوائم في هذا التصنيف'} />
         ) : (

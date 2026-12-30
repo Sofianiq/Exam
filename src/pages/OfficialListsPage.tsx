@@ -11,7 +11,7 @@ import { OFFICIAL_SECTIONS, OfficialSheets, SECTION_NAME, type OfficialMeta, typ
 import { useToast } from '../components/feedback'
 import { Button, Card, CardHeader, Checkbox, EmptyState, Figures, LoadingBlock, PageHeader, Segmented, Select, StatusMark } from '../components/ui'
 import { backend } from '../data'
-import { fmtPct, yearLabel } from '../lib/format'
+import { fmtPct, studentsText, yearLabel } from '../lib/format'
 import { SHIFT_LONG, stageLabel, stageShort } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
 import type { Shift } from '../lib/types'
@@ -73,7 +73,7 @@ function OfficialLists() {
   const allowed = clean && (report.confirm.length === 0 || confirmed === input)
   const department = s.deptById(dept)
   const scopeText = [department ? `قسم ${department.name}` : 'الكلية', stage && stageLabel(stage), shift && SHIFT_LONG[shift]].filter(Boolean).join(' — ')
-  const describe = () => `${scopeText} — ${report?.students} طالب (ناجح ${report?.pass}، ناجح بالتحميل ${report?.carry}، راسب ${report?.fail})`
+  const describe = () => `${scopeText} — ${studentsText(report?.students ?? 0)} (ناجح ${report?.pass}، ناجح بالتحميل ${report?.carry}، راسب ${report?.fail})`
 
   const print = () => {
     void backend.logEvent('report.print', `طباعة القوائم الرسمية (${show === 'all' ? 'كلها' : SECTION_NAME[show]}) — ${describe()}`)

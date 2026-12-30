@@ -5,10 +5,10 @@ import { useSession } from '../app/session'
 import { useConfirm, useToast } from '../components/feedback'
 import { Button, Callout, Card, Checkbox, EmptyState, Field, IconButton, Input, Modal, PageHeader, Select, Textarea, cx, StatusMark } from '../components/ui'
 import { backend, isDemo } from '../data'
-import { displayName, fmtDate } from '../lib/format'
+import { accountsText, displayName, fmtDate, ofAccounts } from '../lib/format'
 import { ROLE_LABEL, ROLE_ORDER, TITLES } from '../lib/labels'
 import { normalizeArabic, parseNameList } from '../lib/parse'
-import { USERNAME_RE, generatePassword, suggestUsername } from '../lib/password'
+import { MIN_PASSWORD, USERNAME_RE, generatePassword, passwordTooShort, suggestUsername } from '../lib/password'
 import { belongsTo, canDeleteUser, canManageUser, canManageUsers, isSuper, manageableRoles } from '../lib/perm'
 import type { Profile, Role } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
@@ -163,7 +163,7 @@ export function UsersPage() {
                 </option>
               ))}
             </Select>
-            <span className="ms-auto text-xs text-muted">{list.length} حساب</span>
+            <span className="ms-auto text-xs text-muted">{accountsText(list.length)}</span>
           </div>
           {list.length === 0 ? (
             <EmptyState icon={<Users className="size-5" />} title="لا توجد حسابات مطابقة" />
@@ -436,7 +436,7 @@ function AccountDialog({
       } else {
         const u = username.trim().toLowerCase()
         if (!USERNAME_RE.test(u)) throw new Error('اسم المستخدم: 3–32 حرفاً إنجليزياً صغيراً أو رقماً (يسمح بـ . _ -)')
-        if (password.length < 6) throw new Error('كلمة المرور يجب أن لا تقل عن 6 أحرف')
+        if (passwordTooShort(password)) throw new Error(`كلمة المرور يجب أن لا تقل عن ${MIN_PASSWORD} أحرف`)
         const id = await backend.createAccount({ username: u, password, full_name: fullName, title: title || null, role, department_id: dept || null })
         if (canSetExtras && wanted.length) await backend.setTeacherDepartments(id, wanted)
         onCreated({ full_name: `${title ? `${title} ` : ''}${fullName.trim()}`, role, department: s.deptById(dept)?.name ?? '', username: u, password })
@@ -593,9 +593,9 @@ function BulkDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
       setProgress(i + 1)
     }
     setBusy(false)
-    if (failed.length) toast.error(`تعذر إنشاء ${failed.length} حساب: ${failed.slice(0, 2).join(' | ')}`)
+    if (failed.length) toast.error(`تعذر إنشاء ${ofAccounts(failed.length)}: ${failed.slice(0, 2).join(' | ')}`)
     if (done.length) {
-      toast.success(`تم إنشاء ${done.length} حساب`)
+      toast.success(`تم إنشاء ${ofAccounts(done.length)}`)
       setText('')
       onClose()
       onDone(done)
@@ -614,7 +614,7 @@ function BulkDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
             إلغاء
           </Button>
           <Button variant="primary" loading={busy} disabled={preview.length === 0} onClick={run}>
-            {busy ? `جارٍ الإنشاء ${progress}/${preview.length}` : `إنشاء ${preview.length || ''} حساب`}
+            {busy ? `جارٍ الإنشاء ${progress}/${preview.length}` : `إنشاء ${preview.length ? ofAccounts(preview.length) : 'الحسابات'}`}
           </Button>
         </>
       }

@@ -9,7 +9,7 @@ import { errorText } from '../components/feedback'
 import { AttendancePrint, type AttendanceInfo, type AttendanceSheet } from '../components/grades/AttendancePrint'
 import { Button, Callout, Card, Checkbox, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, ProgressBar, Segmented, Select, StatCard, cx, buttonClass, StatusMark, type ShapeKind } from '../components/ui'
 import { backend } from '../data'
-import { displayName, yearLabel } from '../lib/format'
+import { counted, displayName, studentsText, subjectsText, yearLabel } from '../lib/format'
 import { normalizeArabic } from '../lib/parse'
 import { SHIFT_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { gradeEditBlockR2 } from '../lib/perm'
@@ -230,7 +230,7 @@ export function Round2Page() {
             onPrint={(p) => {
               setAttOpen(false)
               setAttPrint(p)
-              void backend.logEvent('report.print', `قوائم حضور الدور الثاني — ${p.sheets.length} مادة`)
+              void backend.logEvent('report.print', `قوائم حضور الدور الثاني — ${subjectsText(p.sheets.length)}`)
               // تُرسم القوائم أولاً ثم تُفتح نافذة الطباعة
               setTimeout(() => printPage(), 0)
             }}
@@ -291,7 +291,7 @@ function AttendanceDialog({ rows, onClose, onPrint }: { rows: Round2Row[]; onClo
             إلغاء
           </Button>
           <Button variant="primary" icon={<Printer className="size-4" />} disabled={!chosen.length || loading || !!error} loading={loading} onClick={print} data-attendance-print>
-            طباعة {chosen.length} {chosen.length === 1 ? 'قائمة' : 'قوائم'}
+            طباعة {counted(chosen.length, 'قائمة واحدة', 'قائمتين', 'قوائم', 'قائمة')}
           </Button>
         </>
       }
@@ -331,7 +331,7 @@ function AttendanceDialog({ rows, onClose, onPrint }: { rows: Round2Row[]; onClo
                     </span>
                   }
                 />
-                <span className="shrink-0 text-xs tabular-nums text-muted">{r.needed} طالب</span>
+                <span className="shrink-0 text-xs tabular-nums text-muted">{studentsText(r.needed)}</span>
               </li>
             ))}
           </ul>

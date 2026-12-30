@@ -1,15 +1,15 @@
 // القوائم الرسمية للطلبة (ناجح / ناجح بالتحميل / راسب) وفق CLAUDE.md الأقسام 3 و5 و12.
 // الحالة تأتي من محرك النتائج وحده (buildClassResults)، وما هنا ترتيب وصياغة فقط.
 // ما تعيده الدوال نصوص جاهزة للعرض: تطبعها الصفحة كما هي، ثم يقرأها المدقّق المستقل (officialVerify.ts) من الصفحة نفسها.
-import type { ResultStatus } from '../lib/calc'
-import { fmtNum } from '../lib/format'
+import { annualOutcome, type AnnualOutcome, type ResultStatus } from '../lib/calc'
+import { fmtNum, subjectsText } from '../lib/format'
 import { SHIFT_LONG, SPECIAL_LABEL, stageLabel } from '../lib/labels'
 import { collapseSpaces } from '../lib/parse'
 import type { Department, Grade, Settings, Shift, Student, Subject, Term } from '../lib/types'
 import { buildClassResults, noMarks, officialGrade, type StudentResultRow } from './results'
 import { stripCarried } from '../lib/carried'
 
-export type ListKind = 'pass' | 'carry' | 'fail'
+export type ListKind = AnnualOutcome
 export const LIST_KINDS: ListKind[] = ['pass', 'carry', 'fail']
 
 export const LIST_NAME: Record<ListKind, string> = { pass: 'الناجحون', carry: 'المحملون', fail: 'الراسبون' }
@@ -75,8 +75,7 @@ export const inOfficialScope = (scope: OfficialScope) => (x: { department_id: st
 
 export const officialKey = (x: { department_id: string; stage: number; shift: Shift }) => `${x.department_id}|${x.stage}|${x.shift}`
 
-/** المعدود «مادة»: مادة واحدة، مادتان، 3 مواد، 11 مادة */
-export const subjectsText = (n: number) => (n === 1 ? 'مادة واحدة' : n === 2 ? 'مادتان' : n <= 10 ? `${n} مواد` : `${n} مادة`)
+export { subjectsText }
 
 const genderText = (g: Student['gender']) => (g === 'male' ? 'ذكر' : g === 'female' ? 'أنثى' : '')
 
@@ -90,7 +89,10 @@ export const sortKey = (name: string) =>
 const collator = new Intl.Collator('ar')
 export const byName = (a: { name: string; id: string }, b: { name: string; id: string }) => collator.compare(sortKey(a.name), sortKey(b.name)) || a.id.localeCompare(b.id)
 
-const LIST_OF: Partial<Record<ResultStatus, ListKind>> = { pass: 'pass', pass_r2: 'pass', pass_carry: 'carry', fail: 'fail' }
+/** ما يُكتب محل الدرجة في سطر «جميع مواد الفصل» لمن لم تُرصد له فيه أي درجة */
+const NO_MARKS = '—'
+/** الفصول التي لم تُرصد فيها للراسب أي درجة: «الأول» أو «الثاني» أو كلاهما */
+export const absentTerms = (x: OfficialStudent): string[] => x.lines.filter((l) => l.grade === NO_MARKS).map((l) => l.term)
 
 /** أسطر المواد غير المجتازة؛ والغائب عن فصل كامل يُذكر بسطر واحد للفصل (CLAUDE.md القسم 5) */
 function failedLines(row: StudentResultRow, subjects: Subject[], list: ListKind): OfficialLine[] {
@@ -99,7 +101,7 @@ function failedLines(row: StudentResultRow, subjects: Subject[], list: ListKind)
     const idx = subjects.flatMap((x, i) => (x.term === term ? [i] : []))
     if (list === 'fail' && idx.length > 1 && idx.every((i) => noMarks(row.results[i], row.grades[i]))) {
       const whom = row.student.gender === 'male' ? 'له' : row.student.gender === 'female' ? 'لها' : 'له/لها'
-      out.push({ term: TERM_TEXT[term], subject: `جميع مواد الفصل (${subjectsText(idx.length)}) – لم تُرصد ${whom} أي درجة`, grade: '—', reason: '' })
+      out.push({ term: TERM_TEXT[term], subject: `جميع مواد الفصل (${subjectsText(idx.length)}) – لم تُرصد ${whom} أي درجة`, grade: NO_MARKS, reason: '' })
       continue
     }
     for (const i of idx) {
@@ -162,11 +164,11 @@ export function buildOfficialGroups({ subjects, students, grades, settings, depa
     for (const row of res.rows) {
       const st = row.student
       const name = collapseSpaces(st.full_name)
-      const kind = LIST_OF[row.summary.status]
-      // لا يُدرج في أي قائمة: من نتيجته غير محسومة، والراسب الذي ما زالت له مواد تنتظر دورها الثاني (مواده لم تكتمل)،
-      // والمؤجل في الدور الثاني أيضاً (لا يجوز تأجيله: المادة 9 من تعليمات 11 لسنة 2026)
-      if (!kind || (!row.summary.bar && (row.summary.pendingR2.length > 0 || row.results.some((r) => r.finalSpecial === 'postponed')))) {
-        g.open.push({ id: st.id, name, status: kind ? 'incomplete' : row.summary.status })
+      const kind = annualOutcome(row.summary, row.results)
+      // من لم تُحسم نتيجته لا يُدرج في أي قائمة
+      if (!kind) {
+        const { status } = row.summary
+        g.open.push({ id: st.id, name, status: status === 'none' || status === 'carry' ? status : 'incomplete' })
         continue
       }
       g.lists[kind].push({

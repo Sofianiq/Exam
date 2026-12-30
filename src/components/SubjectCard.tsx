@@ -1,7 +1,7 @@
 import { ArrowLeft, Check, MessageSquareWarning } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useSession } from '../app/session'
-import { displayName, fmtDateTime } from '../lib/format'
+import { displayName, fmtDateTime, ofStudents } from '../lib/format'
 import { SHIFT_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import type { Subject, SubjectProgress } from '../lib/types'
 import { CourseworkBadge } from './grades/CourseworkPanel'
@@ -66,7 +66,7 @@ export function SubjectCard({ subject, progress, coursework }: { subject: Subjec
         <div>
           <div className="mb-1.5 flex items-center justify-between text-caption text-muted">
             <span>
-              {coursework ? 'السعي' : 'الإنجاز'}: <b className="font-semibold text-ink tabular-nums">{done}</b> من <span className="tabular-nums">{total}</span> طالب
+              {coursework ? 'السعي' : 'الإنجاز'}: <b className="font-semibold text-ink tabular-nums">{done}</b> من <span className="tabular-nums">{ofStudents(total)}</span>
             </span>
             <span className="tabular-nums">{Math.round(ratio * 100)}%</span>
           </div>

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { englishNames, formatCode, resultTitle, slipModel, slipNotes } from '../components/ResultSlip'
-import type { CurriculumItem, Grade, Settings, Student, Subject, VerifiedResult, VerifiedSubject } from '../lib/types'
-import { buildClassResults, buildStudentReport, buildVerifiedReport, officialGrade, rowFromVerified } from './results'
+import type { CurriculumItem, Grade, Settings, Student, Subject } from '../lib/types'
+import { withoutMarks, type MarkedSubject } from '../lib/verified'
+import { buildClassResults, buildStudentReport, buildVerifiedReport, officialGrade } from './results'
 
 const settings: Settings = {
   university_name: 'جامعة السراج الأهلية',
@@ -241,7 +242,7 @@ describe('T45: نتيجة الفصل الواحد للراسب في الدور �
 })
 
 describe('public verification', () => {
-  const vs = (name: string, term: 1 | 2, extra: Partial<VerifiedSubject>): VerifiedSubject => ({
+  const vs = (name: string, term: 1 | 2, extra: Partial<MarkedSubject>): MarkedSubject => ({
     name,
     term,
     units: 3,
@@ -256,7 +257,7 @@ describe('public verification', () => {
     r2_passed: null,
     ...extra,
   })
-  const v: VerifiedResult = {
+  const v = withoutMarks({
     code: 'ABCDABCDABCDABCD',
     student: { full_name: 'طالب', stage: 2, shift: 'morning', status: 'active', seq: 1 },
     department: { name: 'قسم', head_name: null },
@@ -268,9 +269,9 @@ describe('public verification', () => {
       vs('ب', 1, { total: 64, passed: false, ministerial: true }),
       vs('ج', 2, { approved: false }),
     ],
-  }
+  })
 
-  it('rebuilds labels and statuses from approved totals', () => {
+  it('rebuilds statuses from the approved labels', () => {
     const r = buildVerifiedReport(v)
     expect(r.sections).toHaveLength(2)
     const [a, b] = r.sections[0].items.map((x) => x.result)
@@ -282,8 +283,8 @@ describe('public verification', () => {
   })
 
   it('uses the approved second round as the final result', () => {
-    const row = rowFromVerified(vs('ب', 1, { total: 40, passed: false, r2_approved: true, r2_total: 58, r2_passed: true }), settings)
-    expect(row).toMatchObject({ finalRound: 2, finalTotal: 58, finalPassed: true, finalLabel: 'مقبول' })
+    const [row] = buildVerifiedReport(withoutMarks({ ...v, subjects: [vs('ب', 1, { total: 40, passed: false, r2_approved: true, r2_total: 58, r2_passed: true })] })).sections[0].items
+    expect(row.result).toMatchObject({ finalRound: 2, finalTotal: null, finalPassed: true, finalLabel: 'مقبول' })
   })
 
   it('ملاحظات النتيجة المطبوعة بنص القواعد، ولا تُفهم نتيجة الفصل نهائيةً', () => {

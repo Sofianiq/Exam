@@ -77,6 +77,3 @@ export function reconcile(row: StoredRow, server: DraftRow): { patch: Partial<Dr
   }
   return { patch, conflicts }
 }
-
-/** نص مختصر لعدد الطلبة: «طالب واحد»، «طالبين»، «3 طلبة»، «11 طالباً» (في محل جر أو نصب) */
-export const studentsText = (n: number) => (n === 1 ? 'طالب واحد' : n === 2 ? 'طالبين' : n <= 10 ? `${n} طلبة` : `${n} طالباً`)

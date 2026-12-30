@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { applySaved } from '../../app/queries'
 import type { Grade } from '../../lib/types'
-import { DRAFT_MAX_AGE_MS, readDrafts, reconcile, studentsText, writeDrafts } from './localDrafts'
+import { ofStudents } from '../../lib/format'
+import { DRAFT_MAX_AGE_MS, readDrafts, reconcile, writeDrafts } from './localDrafts'
 import { toDraft } from './useGradeEditor'
 
 const memory = () => {
@@ -36,7 +37,7 @@ describe('التعديلات غير المحفوظة على الجهاز', () =>
     expect(reconcile(stored, row('15', 'ملاحظة'))).toEqual({ patch: {}, conflicts: [] })
   })
   it('صياغة عدد الطلبة', () => {
-    expect([1, 2, 5, 12].map(studentsText)).toEqual(['طالب واحد', 'طالبين', '5 طلبة', '12 طالباً'])
+    expect([1, 2, 5, 12].map(ofStudents)).toEqual(['طالب واحد', 'طالبين', '5 طلبة', '12 طالباً'])
   })
 })
 

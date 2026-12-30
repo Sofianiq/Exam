@@ -38,8 +38,9 @@ async function main() {
   await page.click('[role="tab"]:has-text("درجات امتحان التحميل")')
   await page.waitForSelector('[data-carried-exam="waiting"]')
   const stateOf = (st) => page.locator(`[data-carried-exam="${st}"]`).count()
-  assert((await stateOf('waiting')) === 1 && (await stateOf('entered')) === 1 && (await stateOf('round2')) === 1 && (await stateOf('passed')) === 1, 'carried students of the previous year with the state of each exam')
-  const examRow = page.locator('[data-carried-exam="waiting"]')
+  // صباحي المرحلة الأولى فيه الحالات الأربع، وفي المسائي ثلاث مواد لمحمّلَين تنتظر
+  assert((await stateOf('waiting')) === 4 && (await stateOf('entered')) === 1 && (await stateOf('round2')) === 1 && (await stateOf('passed')) === 1, 'carried students of the previous year with the state of each exam')
+  const examRow = page.locator('[data-carried-exam="waiting"]').first()
   const examName = await examRow.locator('a').innerText()
   await examRow.locator('button').click()
   const mark = (k) => page.locator(`[role="dialog"] input[data-mark="${k}"]`)

@@ -10,6 +10,7 @@ import { Button, Callout, Card, Checkbox, EmptyState, Field, IconButton, Input, 
 import { backend } from '../data'
 import { stageLabel, TERM_LABEL } from '../lib/labels'
 import { schemeForPlan } from '../lib/calc'
+import { ofSubjects } from '../lib/format'
 import { parsePlanRows } from '../lib/parse'
 import { canManageDepartment, canSeeDepartment } from '../lib/perm'
 import type { CurriculumInput, CurriculumItem, Term } from '../lib/types'
@@ -310,7 +311,7 @@ function PastePlanDialog({
     let sort = (existing[existing.length - 1]?.sort ?? 0) + 1
     try {
       for (const r of fresh) await backend.saveCurriculum({ department_id: departmentId, stage, term, sort: sort++, ...r })
-      toast.success(`تمت إضافة ${fresh.length} مادة إلى الخطة`)
+      toast.success(`تمت إضافة ${ofSubjects(fresh.length)} إلى الخطة`)
       setText('')
       onSaved()
       onClose()
@@ -331,7 +332,7 @@ function PastePlanDialog({
         <>
           <Button onClick={onClose}>إلغاء</Button>
           <Button variant="primary" loading={busy} disabled={fresh.length === 0} onClick={save}>
-            إضافة {fresh.length || ''} مادة
+            إضافة {fresh.length ? ofSubjects(fresh.length) : 'المواد'}
           </Button>
         </>
       }

@@ -4,7 +4,7 @@ import { completionOf, studentCount, useProgress } from '../app/queries'
 import { useSession } from '../app/session'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Card, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, Shape, StatusMark, buttonClass } from '../components/ui'
-import { yearLabel } from '../lib/format'
+import { studentsText, subjectsText, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, stageLabel } from '../lib/labels'
 import { canSeeDepartment, entryOpenFor } from '../lib/perm'
 import type { Shift } from '../lib/types'
@@ -15,6 +15,7 @@ export function DepartmentsPage() {
   const progressQ = useProgress(s.yearId)
   const rows = progressQ.data ?? []
   const visible = s.departments.filter((d) => canSeeDepartment(s.profile, d.id))
+  if (!visible.length && s.departments.length) return <NotFoundPage /> // التدريسي: صفحته «موادي الدراسية»
   return (
     <div>
       <PageHeader title="الأقسام العلمية" subtitle={`${s.settings.college_name} — السنة الدراسية ${yearLabel(s.year?.label)}`} />
@@ -157,7 +158,7 @@ export function DepartmentPage() {
                             الدراسة {SHIFT_LABEL[shift] === 'صباحي' ? 'الصباحية' : 'المسائية'}
                           </span>
                           <span className="flex items-center gap-1 text-meta text-muted">
-                            <GraduationCap className="size-4 text-faint" /> {students || '—'} طالب
+                            <GraduationCap className="size-4 text-faint" /> {students ? studentsText(students) : 'لا طلبة'}
                           </span>
                         </div>
                         {cr.length === 0 ? (
@@ -165,10 +166,10 @@ export function DepartmentPage() {
                         ) : (
                           <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted">
                             <span>
-                              الفصل الأول: <b className="font-semibold text-ink tabular-nums">{t1}</b> مادة
+                              الفصل الأول: <b className="font-semibold text-ink tabular-nums">{subjectsText(t1)}</b>
                             </span>
                             <span>
-                              الفصل الثاني: <b className="font-semibold text-ink tabular-nums">{t2}</b> مادة
+                              الفصل الثاني: <b className="font-semibold text-ink tabular-nums">{subjectsText(t2)}</b>
                             </span>
                             {n('submitted') > 0 && (
                               <span className="inline-flex items-center gap-1">

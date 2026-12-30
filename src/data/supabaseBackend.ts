@@ -30,6 +30,7 @@ import type { AppealStatus, GradeAppeal,
   GrantKey,
   MarkDecision,
   Profile,
+  PromotionRow,
   Round,
   Settings,
   Student,
@@ -43,6 +44,8 @@ import type { AppealStatus, GradeAppeal,
 } from '../lib/types'
 import { attachCarried } from '../lib/carried'
 import { arabicPattern, toLatinDigits } from '../lib/parse'
+import { teacherStudent } from '../lib/students'
+import { withoutMarks, type MarkedResult } from '../lib/verified'
 import { AppError, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
 
 interface PgError {
@@ -164,6 +167,10 @@ export class SupabaseBackend implements Backend {
 
   /** دور المستخدم الحالي: التدريسي يقرأ سعي مواده فقط بدالة خاصة (لا يقرأ جدول الدرجات) */
   private role: Profile['role'] | null = null
+  /** قسم المستخدم: مقرر القسم يقرأ جدول طلبة قسمه، وما يدرّسه في قسم آخر يقرؤه كالتدريسي */
+  private departmentId: string | null = null
+  /** قاعدة بيانات أقدم من الإصدار 16 لا دالة فيها لطلبة صفوف التدريسي: يُقرأ الجدول كما في السابق */
+  private noClassStudents = false
   /** قاعدة بيانات أقدم من الإصدار 13 لا جدول فيها لامتحانات التحميل: لا يُعاد طلبه مع كل قراءة درجات */
   private noCarried = false
 
@@ -194,6 +201,7 @@ export class SupabaseBackend implements Backend {
       return null
     }
     this.role = p.role
+    this.departmentId = p.department_id
     return p
   }
 
@@ -213,6 +221,7 @@ export class SupabaseBackend implements Backend {
       throw new AppError('الحساب غير مفعل. راجع إدارة النظام.')
     }
     this.role = p.role
+    this.departmentId = p.department_id
     void this.logEvent('auth.login', 'تسجيل دخول')
     return p
   }
@@ -223,6 +232,7 @@ export class SupabaseBackend implements Backend {
     await Promise.race([this.logEvent('auth.logout', 'تسجيل خروج'), new Promise((r) => setTimeout(r, 3000))])
     await this.sb.auth.signOut({ scope: 'local' })
     this.role = null
+    this.departmentId = null
   }
 
   async changeOwnPassword(current: string, next: string): Promise<void> {
@@ -277,7 +287,8 @@ export class SupabaseBackend implements Backend {
   }
 
   async deleteDepartment(id: string): Promise<void> {
-    must(await this.sb.from('departments').delete().eq('id', id))
+    const rows = must(await this.sb.from('departments').delete().eq('id', id).select('id'))
+    if (!rows || rows.length === 0) throw new AppError('حذف القسم من صلاحية مدير النظام والعميد.')
   }
 
   async listYears(): Promise<AcademicYear[]> {
@@ -289,7 +300,8 @@ export class SupabaseBackend implements Backend {
   }
 
   async deleteYear(id: string): Promise<void> {
-    must(await this.sb.from('academic_years').delete().eq('id', id))
+    const rows = must(await this.sb.from('academic_years').delete().eq('id', id).select('id'))
+    if (!rows || rows.length === 0) throw new AppError('حذف السنة الدراسية من صلاحية مدير النظام والعميد.')
   }
 
   async setYearExceptions(id: string, e: { allow_r2_over_half: boolean; allow_r2_absent: boolean }): Promise<void> {
@@ -333,7 +345,36 @@ export class SupabaseBackend implements Backend {
   }
 
   // ---------- الطلبة ----------
+  /**
+   * طلبة صفوف التدريسي بما تحتاجه قائمة السعي وحده (الإصدار 16): رمز التحقق يفتح نتيجة الطالب في كل مواده،
+   * فلا يُرسل إليه. null = قاعدة بيانات أقدم لا دالة فيها، فيُقرأ الجدول كما في السابق
+   */
+  private async classStudents(k: { year_id: string } & Partial<ClassKey>): Promise<Student[] | null> {
+    if (this.noClassStudents) return null
+    try {
+      const rows = await fetchAll<Omit<Student, 'notes' | 'verify_code'>>((a, b) =>
+        this.sb
+          .rpc('my_class_students', { p_year_id: k.year_id, p_department_id: k.department_id ?? null, p_stage: k.stage ?? null, p_shift: k.shift ?? null })
+          .order('department_id')
+          .order('stage')
+          .order('shift')
+          .order('seq')
+          .order('id')
+          .range(a, b),
+      )
+      return rows.map(teacherStudent)
+    } catch (e) {
+      if (!(e instanceof AppError) || !e.outdated) throw e
+      this.noClassStudents = true
+      return null
+    }
+  }
+
   async listStudents(k: ClassKey): Promise<Student[]> {
+    if (this.role === 'teacher' || (this.role === 'head' && this.departmentId !== k.department_id)) {
+      const rows = await this.classStudents(k)
+      if (rows) return rows
+    }
     return fetchAll<Student>((a, b) =>
       this.sb
         .from('students')
@@ -349,6 +390,10 @@ export class SupabaseBackend implements Backend {
   }
 
   async listYearStudents(yearId: string): Promise<Student[]> {
+    if (this.role === 'teacher') {
+      const rows = await this.classStudents({ year_id: yearId })
+      if (rows) return rows
+    }
     return fetchAll<Student>((a, b) =>
       this.sb.from('students').select('*').eq('year_id', yearId).order('department_id').order('stage').order('shift').order('seq').order('id').range(a, b),
     )
@@ -413,6 +458,14 @@ export class SupabaseBackend implements Backend {
 
   async reorderStudents(ids: string[]): Promise<void> {
     await this.rpc('reorder_students', { p_ids: ids })
+  }
+
+  async promoteStudents(fromYearId: string, toYearId: string, rows: PromotionRow[], seen: string[]): Promise<number> {
+    return this.rpc<number>('promote_students', { p_from_year_id: fromYearId, p_to_year_id: toYearId, p_rows: rows, p_seen: seen })
+  }
+
+  async undoPromotion(k: ClassKey): Promise<number> {
+    return this.rpc<number>('undo_promotion', { p_from_year_id: k.year_id, p_department_id: k.department_id, p_stage: k.stage, p_shift: k.shift })
   }
 
   // ---------- المواد ----------
@@ -525,11 +578,17 @@ export class SupabaseBackend implements Backend {
   }
 
   async verifyResult(code: string): Promise<VerifiedResult | null> {
-    const data = await this.rpc<VerifiedResult | null>('verify_result', { p_code: code })
-    if (!data) return null
-    const r = data
+    try {
+      const v = await this.rpc<VerifiedResult | null>('verified_result', { p_code: code })
+      return v && { ...v, settings: { ...v.settings, pass_mark: Number(v.settings.pass_mark) } }
+    } catch (e) {
+      if (!(e instanceof AppError) || !e.outdated) throw e
+    }
+    // قاعدة بيانات أقدم من الإصدار 16: ترسل الدرجات، فتُحوَّل هنا إلى تقديراتها
+    const r = await this.rpc<MarkedResult | null>('verify_result', { p_code: code })
+    if (!r) return null
     const n = (v: unknown) => (v == null ? null : Number(v))
-    return {
+    return withoutMarks({
       ...r,
       settings: { ...r.settings, pass_mark: Number(r.settings.pass_mark) },
       subjects: r.subjects.map((x) => ({
@@ -540,7 +599,7 @@ export class SupabaseBackend implements Backend {
         override: n(x.override),
         carried: x.carried ? { ...x.carried, total: n(x.carried.total), r2_total: n(x.carried.r2_total) } : null,
       })),
-    }
+    })
   }
 
   // ---------- بوابة الطالب ----------

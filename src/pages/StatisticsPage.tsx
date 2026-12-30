@@ -9,7 +9,7 @@ import { PrintHeader, PrintSignatures } from '../components/PrintParts'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, Card, CardHeader, Checkbox, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, StatusMark, RESULT_MARK } from '../components/ui'
 import { backend } from '../data'
-import { fmtNum, fmtPct, yearLabel } from '../lib/format'
+import { counted, fmtNum, fmtPct, studentsText, subjectsText, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, round1RuleText, stageLabel } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
@@ -144,7 +144,7 @@ function Statistics() {
         {!loading && <LoadError queries={failed} title="تعذر تحميل بيانات الإحصائيات" />}
         {stats && stats.unapproved > 0 && official && (
           <Callout tone="warning" icon={<AlertTriangle className="size-5" />}>
-            {stats.unapproved} {stats.unapproved === 1 ? 'قائمة لم تُعتمد' : 'قوائم لم تُعتمد'} بعد في {SCOPE_LABEL[scope]}؛ طلبتها يظهرون «غير مكتملة» في الإحصائية الرسمية. ألغِ
+            بقيت {counted(stats.unapproved, 'قائمة واحدة', 'قائمتان', 'قوائم', 'قائمة')} دون اعتماد في {SCOPE_LABEL[scope]}؛ طلبتها يظهرون «غير مكتملة» في الإحصائية الرسمية. ألغِ
             خيار «النتائج المعتمدة فقط» لرؤية الإحصائية الأولية بكل الدرجات المدخلة.
           </Callout>
         )}
@@ -253,7 +253,7 @@ function Kpis({ c, excluded }: { c: Counts; excluded: Excluded }) {
       <StatCard
         label="نسبة النجاح"
         value={fmtPct(c.passRate)}
-        hint={isFinal(c) ? '(ناجح + ناجح بالتحميل) ÷ عدد الطلبة' : `أولية: من ${c.decided} طالب حُسمت نتيجتهم أو مكملين`}
+        hint={isFinal(c) ? '(ناجح + ناجح بالتحميل) ÷ عدد الطلبة' : `أولية، لمن حُسمت نتيجته أو كان مكملاً (${studentsText(c.decided)})`}
         icon={<TrendingUp className="size-5" />}
       />
       <StatCard
@@ -263,7 +263,7 @@ function Kpis({ c, excluded }: { c: Counts; excluded: Excluded }) {
         icon={<GraduationCap className="size-5" />}
       />
       <StatCard label="ناجح بالتحميل" value={c.passCarry} hint={`نسبة التحميل ${of(c.passCarry)}`} icon={<BookMarked className="size-5" />} />
-      <StatCard label="مكمل" value={c.carry} hint={c.carry ? 'بانتظار الدور الثاني' : `أُحيل إلى الدور الثاني ${c.referred} طالب`} icon={<RotateCcw className="size-5" />} />
+      <StatCard label="مكمل" value={c.carry} hint={c.carry ? 'بانتظار الدور الثاني' : `أُحيل إلى الدور الثاني ${studentsText(c.referred)}`} icon={<RotateCcw className="size-5" />} />
       <StatCard label="راسب" value={c.fail} hint={`نسبة الرسوب ${of(c.fail)}`} icon={<UserX className="size-5" />} />
       <StatCard
         label="المستبعدون"
@@ -287,14 +287,14 @@ function BandsChart({ bands, title = 'توزيع معدلات الطلبة حس�
   const ordered = [...bands].sort((a, b) => a.min - b.min)
   return (
     <Card>
-      <CardHeader title={title} subtitle={`${total} طالب`} icon={<BarChart3 className="size-5" />} />
+      <CardHeader title={title} subtitle={studentsText(total)} icon={<BarChart3 className="size-5" />} />
       {total === 0 ? (
         <EmptyState title="لا توجد معدلات بعد">تظهر بعد اكتمال درجات الطلبة في كل المواد.</EmptyState>
       ) : (
         <>
       <div className="flex h-52 items-end gap-3 px-5 pt-6 pb-2" role="img" aria-label={ordered.map((b) => `${b.label} ${b.count}`).join('، ')}>
         {ordered.map((b) => (
-          <div key={b.label} className="group flex h-full flex-1 flex-col items-center justify-end gap-1" title={`${b.label} (${b.min}–${b.upper}): ${b.count} طالب`}>
+          <div key={b.label} className="group flex h-full flex-1 flex-col items-center justify-end gap-1" title={`${b.label} (${b.min}–${b.upper}): ${studentsText(b.count)}`}>
             <span className="text-xs font-semibold tabular-nums">{b.count}</span>
             <div className="w-full max-w-14 rounded-t bg-primary transition group-hover:opacity-80" style={{ height: `${(b.count / max) * 75}%`, minHeight: b.count ? 3 : 0 }} />
           </div>
@@ -747,7 +747,7 @@ function DepartmentView({ d, scope }: { d: DeptStat; scope: StatScope }) {
 function SubjectsCard({ c, scope }: { c: ClassStat; scope: StatScope }) {
   return (
     <Card>
-      <CardHeader title={`نسبة النجاح في كل مادة — ${classTitle(c)}`} subtitle={`${c.subjects.length} مادة · ${c.counts.students} طالب · ${SCOPE_LABEL[scope]}`} />
+      <CardHeader title={`نسبة النجاح في كل مادة — ${classTitle(c)}`} subtitle={`${subjectsText(c.subjects.length)} · ${studentsText(c.counts.students)} · ${SCOPE_LABEL[scope]}`} />
       <div className="overflow-x-auto">
         <table className="table-base">
           <thead>

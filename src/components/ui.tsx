@@ -243,10 +243,11 @@ export function Badge({ tone = 'neutral', children, className, icon }: { tone?: 
 }
 
 /** وسم حالة: حبّة ملوّنة بلون الحالة الخفيف مع شكلها، فتُقرأ الحالة بالنظر ولا تشبه الزر */
-export function StatusMark({ tone, shape, children, className }: { tone: Tone; shape: ShapeKind; children: ReactNode; className?: string }) {
+/** wrap: لنص قد يطول (أسماء مواد)، فينزل إلى سطر ثانٍ بدل أن يدفع الصفحة خارج شاشة الهاتف */
+export function StatusMark({ tone, shape, wrap, children, className }: { tone: Tone; shape: ShapeKind; wrap?: boolean; children: ReactNode; className?: string }) {
   return (
-    <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-caption font-medium', TONES[tone], className)}>
-      <Shape kind={shape} size={9} className={TONE_INK[tone]} />
+    <span className={cx('inline-flex items-center gap-1.5 px-2.5 py-0.5 text-caption font-medium', wrap ? 'rounded-lg text-start' : 'whitespace-nowrap rounded-full', TONES[tone], className)}>
+      <Shape kind={shape} size={9} className={cx('shrink-0', TONE_INK[tone])} />
       {children}
     </span>
   )

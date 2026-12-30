@@ -4,6 +4,7 @@ import {
   BarChart3,
   BookOpenCheck,
   Building2,
+  ChevronsUp,
   ClipboardCheck,
   FileBarChart2,
   History,
@@ -80,6 +81,7 @@ export function useNavItems() {
   if (staff) items.push({ section: R, to: '/decisions', label: 'درجات القرار', icon: Stamp, badge: waitingDecision })
   if (staff) items.push({ section: R, to: '/appeals', label: 'طلبات إعادة النظر', icon: MessageSquareWarning, badge: newAppeals })
   if (canSeeAudit(profile)) items.push({ section: R, to: '/students', label: 'البحث عن طالب', icon: UserSearch })
+  if (staff) items.push({ section: R, to: '/promotion', label: 'ترحيل الطلبة', icon: ChevronsUp })
   const T = 'التقارير والتدقيق'
   if (staff) items.push({ section: T, to: '/progress', label: 'تقرير الإنجاز', icon: FileBarChart2 })
   if (staff) items.push({ section: T, to: '/statistics', label: 'إحصائيات اللجنة الامتحانية', icon: BarChart3 })

@@ -9,7 +9,7 @@ import { errorText, useConfirm, useToast } from '../components/feedback'
 import { QrCode } from '../components/ResultSlip'
 import { Button, Callout, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, Select, StatCard, Switch, Textarea, cx, buttonClass, StatusMark } from '../components/ui'
 import { backend } from '../data'
-import { fmtDateTime, yearLabel } from '../lib/format'
+import { counted, fmtDateTime, ofStudents, studentsText, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, stageLabel } from '../lib/labels'
 import { canViewAll } from '../lib/perm'
 import { WithholdDialog } from '../components/WithholdDialog'
@@ -23,7 +23,7 @@ export function PortalPage() {
 }
 
 const classId = (c: { department_id: string; stage: number; shift: string }) => `${c.department_id}|${c.stage}|${c.shift}`
-const historyText = (n: number | undefined) => (n ? `، ورُبط ${n} ${n === 1 ? 'سجل' : 'سجلات'} من سنوات أخرى بحسابات أصحابها` : '')
+const historyText = (n: number | undefined) => (n ? `، ورُبط ${counted(n, 'سجل واحد', 'سجلان', 'سجلات', 'سجلاً')} من سنوات أخرى بحسابات أصحابها` : '')
 
 function Portal() {
   const s = useSession()
@@ -66,7 +66,7 @@ function Portal() {
     setBusy(`gen|${classId(c)}`)
     try {
       const r = await backend.portalGenerateAccounts(keyOf(c))
-      toast.success(`أُنشئ ${r.created} حساب${r.linked ? `، واحتفظ ${r.linked} طالب بحسابه السابق` : ''}${historyText(r.history)}`)
+      toast.success(`الحسابات المنشأة: ${r.created}${r.linked ? `، واحتفظ ${studentsText(r.linked)} بالحساب السابق` : ''}${historyText(r.history)}`)
       await refresh()
     } catch (e) {
       toast.error(e)
@@ -94,7 +94,7 @@ function Portal() {
       } catch (e) {
         linkError = e // قاعدة بيانات لم تُحدَّث بعد: تُعرض الرسالة بعد نتيجة إنشاء الحسابات
       }
-      if (created) toast.success(`أُنشئ ${created} حساب جديد${historyText(history)}`)
+      if (created) toast.success(`أُنشئ ${counted(created, 'حساب جديد واحد', 'حسابان جديدان', 'حسابات جديدة', 'حساباً جديداً')}${historyText(history)}`)
       else if (history) toast.success(`كل الطلبة لديهم حسابات${historyText(history)}`)
       else if (!linkError) toast.info('كل الطلبة لديهم حسابات، وسجلات السنوات الأخرى مربوطة')
       if (linkError) toast.error(linkError)
@@ -143,7 +143,7 @@ function Portal() {
       message: (
         <div className="space-y-2">
           <p>
-            ستُنشر للطلبة <b>{readyResults.length}</b> {readyResults.length === 1 ? 'نتيجة' : 'نتائج'} اعتُمدت كل قوائمها ولم تُنشر بعد في السنة الدراسية المختارة ({yearLabel(s.year?.label)}):
+            ستُنشر للطلبة <b>{counted(readyResults.length, 'نتيجة واحدة', 'نتيجتان', 'نتائج', 'نتيجة')}</b> اعتُمدت كل قوائمها ولم تُنشر بعد في السنة الدراسية المختارة ({yearLabel(s.year?.label)}):
           </p>
           <ul className="list-disc space-y-0.5 ps-5 text-muted">
             {readyResults.slice(0, 8).map(({ c, item }) => (
@@ -168,7 +168,7 @@ function Portal() {
         await backend.portalPublish({ ...keyOf(c), term: item.term, kind: item.kind, exam_url: base, snapshots })
         done++
       }
-      toast.success(`نُشرت ${done} ${done === 1 ? 'نتيجة' : 'نتائج'} للطلبة`)
+      toast.success(`نُشرت ${counted(done, 'نتيجة واحدة', 'نتيجتان', 'نتائج', 'نتيجة')} للطلبة`)
     } catch (e) {
       toast.error(e)
     } finally {
@@ -198,11 +198,11 @@ function Portal() {
           <p>
             {mode === 'stale' ? (
               <>
-                سيُعاد نشر <b>{list.length}</b> {list.length === 1 ? 'عنصر' : 'عناصر'} عُدّلت درجاتها بعد النشر، ليرى الطلبة أحدث نسخة:
+                سيُعاد نشر <b>{counted(list.length, 'عنصر واحد', 'عنصرين', 'عناصر', 'عنصراً')}</b> تغيّر بعد النشر، ليرى الطلبة أحدث نسخة:
               </>
             ) : (
               <>
-                ستُعاد حساب <b>{list.length}</b> {list.length === 1 ? 'نتيجة منشورة' : 'نتائج منشورة'} بقواعد الاحتساب والإعدادات الحالية ثم تُنشر من جديد. استخدمه بعد تغيير
+                سيُعاد احتساب <b>{counted(list.length, 'نتيجة منشورة واحدة', 'نتيجتين منشورتين', 'نتائج منشورة', 'نتيجة منشورة')}</b> بقواعد الاحتساب والإعدادات الحالية ثم تُنشر من جديد. استخدمه بعد تغيير
                 الإعدادات (مثل درجة النجاح أو حد مواد الرسوب) أو بعد تحديث النظام:
               </>
             )}
@@ -229,7 +229,7 @@ function Portal() {
         await backend.portalPublish({ ...keyOf(c), term: item.term, kind: item.kind, exam_url: base, snapshots })
         done++
       }
-      toast.success(`حُدّث نشر ${done} ${done === 1 ? 'عنصر' : 'عناصر'}`)
+      toast.success(`حُدّث نشر ${counted(done, 'عنصر واحد', 'عنصرين', 'عناصر', 'عنصراً')}`)
     } catch (e) {
       toast.error(e)
     } finally {
@@ -249,7 +249,7 @@ function Portal() {
         message: (
           <div className="space-y-2">
             <p>
-              {title(c)} — <b>{snapshots.length}</b> طالب.
+              {title(c)} — <b>{studentsText(snapshots.length)}</b>.
             </p>
             <p className="text-muted">
               {kind === 'coursework'
@@ -263,7 +263,7 @@ function Portal() {
       if (!ok) return
       const base = `${window.location.origin}${window.location.pathname}`
       const r = await backend.portalPublish({ ...k, term, kind, exam_url: base, snapshots })
-      toast.success(`نُشر ${label} لـ ${r.students} طالب`)
+      toast.success(`نُشر ${label} لـ ${ofStudents(r.students)}`)
       await refresh()
     } catch (e) {
       toast.error(e)
@@ -395,7 +395,7 @@ function Portal() {
                       <td>
                         <div className="font-medium whitespace-nowrap">{s.deptById(c.department_id)?.name}</div>
                         <div className="text-xs text-muted">
-                          {stageLabel(c.stage)} — {SHIFT_LABEL[c.shift]} · {c.students} طالب
+                          {stageLabel(c.stage)} — {SHIFT_LABEL[c.shift]} · {studentsText(c.students)}
                         </div>
                       </td>
                       <td className="text-center">
@@ -599,7 +599,7 @@ function HistoryCheck({ yearId, dept, onChanged }: { yearId: string; dept: strin
               <ul className="mt-1 list-disc space-y-0.5 ps-5">
                 {rep.unpublished.map((u) => (
                   <li key={`${u.year_id}|${classId(u)}`}>
-                    {u.year} — {cls(u)} — {u.students} {u.students === 1 ? 'طالب' : 'طلاب'}
+                    {u.year} — {cls(u)} — {studentsText(u.students)}
                   </li>
                 ))}
               </ul>
@@ -703,7 +703,7 @@ function PublishCell({
           {stale ? 'تغيّرت بعد النشر' : 'منشور'}
         </StatusMark>
         <div className="text-caption leading-tight text-muted" title={pub.published_by_name ?? undefined}>
-          {fmtDateTime(pub.published_at)} · {pub.students} طالب
+          {fmtDateTime(pub.published_at)} · {studentsText(pub.students)}
         </div>
         {manage && (
           <div className="flex gap-1">

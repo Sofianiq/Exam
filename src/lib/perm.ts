@@ -1,5 +1,5 @@
 // قواعد الصلاحيات في الواجهة — مطابقة لما تفرضه قاعدة البيانات في supabase/schema.sql
-import type { Department, Profile, Role, Round, Settings, Subject } from './types'
+import type { Department, Profile, Role, Round, Settings, Subject, SubjectStatus } from './types'
 
 type Who = Pick<Profile, 'id' | 'role' | 'department_id'>
 
@@ -58,6 +58,16 @@ export const canWriteSubject = (p: Who | null | undefined, s: Pick<Subject, 'dep
   p?.role === 'committee' ||
   (p?.role === 'head' && p.department_id === s.department_id) ||
   (p?.role === 'teacher' && s.teacher_ids.includes(p.id))
+
+/**
+ * ما يغيّر قائمة أُرسلت أو اعتُمدت: للإدارة العليا وحدها، ويبقى لمقرر القسم الاسم والتدريسيون (مطابق لـ subjects_guard).
+ * result: الفصل والوحدات ونوع المادة — scheme: توزيع الدرجات والحد الأدنى للامتحان، ويُقفل بإرسال السعي أيضاً
+ */
+export function subjectLocks(p: Who | null | undefined, s: Pick<Subject, 'status' | 'cw_status'> | null) {
+  const sent = (st: SubjectStatus) => st === 'submitted' || st === 'approved'
+  const result = !!s && !isSuper(p) && sent(s.status)
+  return { result, scheme: result || (!!s && !isSuper(p) && sent(s.cw_status)) }
+}
 
 export const entryOpenFor = (settings: Pick<Settings, 'entry_open'> | null | undefined, dept: Pick<Department, 'entry_open'> | null | undefined) =>
   (settings?.entry_open ?? true) && (dept?.entry_open ?? true)
