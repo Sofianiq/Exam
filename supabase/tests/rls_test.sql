@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 16, 'schema version');
+select t.ok(public.schema_version() = 17, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -1414,6 +1414,153 @@ select t.ok((select active and must_change_password from public.profiles where u
 select t.expect_error($$select public.recover_admin('radhead', 'newsecret1')$$, '%مدير نظام%');
 select t.expect_error($$select public.recover_admin('admin', 'short')$$, '%8 أحرف%');
 select t.ok(not exists (select 1 from information_schema.role_table_grants where table_schema = 'public' and grantee in ('anon', 'authenticated') and privilege_type in ('TRUNCATE', 'TRIGGER', 'REFERENCES')), 'no table can be truncated from the app');
+
+-- ===== ترحيل الطلبة إلى السنة الجديدة (الإصدار 17، CLAUDE.md القسم 3-د) =====
+reset role;
+insert into public.academic_years (label) values ('2027-2028'), ('2028-2029') on conflict (label) do nothing;
+select id as y27 from public.academic_years where label = '2027-2028' \gset
+select id as y28 from public.academic_years where label = '2028-2029' \gset
+-- صف من 6 مواد معتمدة في الدورين، والسعي 20. لكل طالب نص بدرجات مواده: «امتحان الأول>امتحان الثاني»، وx غير مُدخلة
+create function t.promo_class(p_year uuid, p_dept uuid, p_stage int, p_tag text, p_students jsonb) returns void language plpgsql as $$
+declare v_subs uuid[]; v_id uuid; e record; j int; a text; b text;
+begin
+  alter table public.subjects disable trigger user; alter table public.students disable trigger user; alter table public.grades disable trigger user;
+  for j in 1..6 loop
+    insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max, status, cw_status, r2_status)
+    values (p_year, p_dept, p_stage, 'evening', case when j <= 3 then 1 else 2 end, p_tag || ' مادة ' || j, 2, 40, 0, 0, 'approved', 'approved', 'approved') returning id into v_id;
+    v_subs := v_subs || v_id;
+  end loop;
+  for e in select x.i, x.v from jsonb_array_elements(p_students) with ordinality as x(v, i) loop
+    insert into public.students (year_id, department_id, stage, shift, seq, full_name, verify_code, status, gender, student_no, notes)
+    values (p_year, p_dept, p_stage, 'evening', e.i, e.v ->> 0, upper(substr(md5(p_tag || e.i), 1, 16)), coalesce(e.v ->> 2, 'active'), 'female', e.v ->> 3, 'ملاحظة قديمة') returning id into v_id;
+    for j in 1..6 loop
+      a := split_part(split_part(e.v ->> 1, ' ', j), '>', 1); b := split_part(split_part(e.v ->> 1, ' ', j), '>', 2);
+      insert into public.grades (subject_id, student_id, cw_theory, final_theory, special, r2_final_theory, r2_special)
+      values (v_subs[j], v_id, 20, case when a ~ '^\d+$' then a::numeric end, case when a ~ '^[a-w]' then a end,
+              case when b ~ '^\d+$' then b::numeric end, case when b ~ '^[a-w]' then b end);
+    end loop;
+  end loop;
+  alter table public.subjects enable trigger user; alter table public.students enable trigger user; alter table public.grades enable trigger user;
+end $$;
+delete from public.subjects where year_id = :'y' and department_id = :'rad' and stage = 2 and shift = 'evening'; -- مادتان بلا طلبة من اختبار نسخ المواد
+select t.promo_class(:'y', :'rad', 1, 'رحيل1', '[
+  ["رحيل ناجح", "40 40 40 40 40 40", "active", " 9001 "], ["رحيل محمل", "10>10 10>10 40 40 40 40"], ["رحيل راسب", "10>10 10>10 10>10 40 40 40", "active", "9003"],
+  ["رحيل غائب", "absent 40 40 40 40 40"], ["رحيل نصف", "10 10 10 10 40 40"], ["رحيل مكمل", "10 40 40 40 40 40"], ["رحيل ناقص", "x 40 40 40 40 40"],
+  ["رحيل ثانٍ", "10>40 40 40 40 40 40"], ["رحيل مؤجل", "x x x x x x", "postponed"], ["رحيل منسحب", "x x x x x x", "withdrawn"]]');
+select t.promo_class(:'y', :'rad', 2, 'رحيل2', '[["رحيل يعيد", "10>10 10>10 10>10 40 40 40"], ["رحيل توأم", "40 40 40 40 40 40"], ["رحيل اسم مكرر", "10>10 10>10 10>10 40 40 40"]]');
+select t.promo_class(:'y', :'rad', 4, 'رحيل4', '[["رحيل خريج", "40 40 40 40 40 40"], ["رحيل رابع", "10>10 40 40 40 40 40"]]');
+\set outcomes 'select array_agg(o.outcome order by s.seq) from public.annual_outcomes('
+select t.ok((:outcomes :'y', :'rad', 1::smallint, 'evening') o join public.students s on s.id = o.student_id) = array['pass', 'carry', 'fail', 'fail', 'fail', 'open', 'open', 'pass'],
+  'T58-T61: passed, carried, failed, absent, over half, awaiting round 2, incomplete, passed in round 2; the postponed and the withdrawn have no yearly result');
+select t.ok((:outcomes :'y', :'rad', 4::smallint, 'evening') o join public.students s on s.id = o.student_id) = array['pass', 'fail'], 'T29, T60: no carry in the fourth stage');
+begin; alter table public.subjects disable trigger user;
+update public.subjects set status = 'submitted' where name = 'رحيل1 مادة 6';
+select t.ok((:outcomes :'y', :'rad', 1::smallint, 'evening') o join public.students s on s.id = o.student_id) = array_fill('open'::text, array[8]), 'T61: one list not approved, nothing is settled');
+rollback;
+begin; alter table public.subjects disable trigger user;
+update public.subjects set term = 1 where name like 'رحيل1 مادة%';
+select t.ok((:outcomes :'y', :'rad', 1::smallint, 'evening') o join public.students s on s.id = o.student_id) = array_fill('open'::text, array[8]), 'T16: one term only is not a year');
+rollback;
+
+create function t.pr(p_name text, p_result text, p_move text, p_reason text default null) returns jsonb language sql stable security definer as $$
+  select jsonb_build_object('id', s.id, 'result', p_result, 'move', p_move, 'reason', p_reason) from public.students s join public.academic_years y on y.id = s.year_id
+  where s.full_name = p_name and y.label = '2026-2027' $$;
+create function t.promote(p_from uuid, p_to uuid, variadic p_rows jsonb[]) returns int language sql as $$
+  select public.promote_students(p_from, p_to, to_jsonb(p_rows), (select coalesce(array_agg(id), '{}') from public.students where year_id = p_to)) $$;
+create function t.moved(p_year uuid) returns text[] language sql stable security definer as $$
+  select array_agg(s.full_name || ' ' || s.stage || '/' || s.seq order by s.stage, s.seq) from public.students s where s.year_id = p_year and s.shift = 'evening' and s.full_name like 'رحيل%' $$;
+grant execute on all functions in schema t to authenticated;
+\set ok1 't.pr(''رحيل ناجح'', ''pass'', ''next'')'
+
+-- الصلاحية: صلاحية إضافة الطلبة للقسم
+:as_tv
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل ناجح', 'pass', 'next')$$), '%صلاحية%');
+:as_cmt
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل ناجح', 'pass', 'next')$$), '%صلاحية%');
+:as_anshead
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل ناجح', 'pass', 'next')$$), '%صلاحية%');
+select t.expect_error(format($$select * from public.annual_outcomes(%L, %L, 1::smallint, 'evening')$$, :'y', :'rad'), '%permission denied%');
+:as_radhead
+-- إلى السنة التالية مباشرة، ولطلبة السنة المنتهية وحدهم، ومرة لكل طالب
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y28', :'ok1'), '%التالية مباشرة%');
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y27', :'y', :'ok1'), '%التالية مباشرة%');
+select t.expect_error(format('select t.promote(%L, %L, %s, %s)', :'y', :'y27', :'ok1', :'ok1'), '%القائمة لا تطابق%');
+select t.expect_error(format($$select t.promote(%L, %L, '{"id": "%s", "result": "pass", "move": "next"}')$$, :'y', :'y27', gen_random_uuid()), '%القائمة لا تطابق%');
+select t.expect_error(format($$select public.promote_students(%L, %L, '[]', '{}')$$, :'y', :'y27'), '%لم يُختر%');
+-- T67: نتيجة تخالف ما راجعه المستخدم ترفض الترحيل كله
+select t.expect_error(format('select t.promote(%L, %L, %s, %s)', :'y', :'y27', :'ok1', $$t.pr('رحيل راسب', 'carry', 'next')$$), '%نتائج تغيّرت%رحيل راسب%');
+select t.expect_error(format('select t.promote(%L, %L, %s, %s)', :'y', :'y27', :'ok1', $$t.pr('رحيل مكمل', 'pass', 'next')$$), '%نتائج تغيّرت%رحيل مكمل%');
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل مؤجل', 'fail', 'stay')$$), '%نتائج تغيّرت%');
+-- T59-T62: وجهة لا تجيزها نتيجته
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل راسب', 'fail', 'next', 'سبب')$$), '%لا تجيز%');
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل مكمل', 'open', 'stay', 'سبب')$$), '%لا تجيز%');
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل منسحب', 'withdrawn', 'stay', 'سبب')$$), '%لا تجيز%');
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل مؤجل', 'postponed', 'next', 'سبب')$$), '%لا تجيز%');
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل خريج', 'pass', 'next')$$), '%لا تجيز%');
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل ناجح', 'pass', 'stay')$$), '%لا تجيز%');
+select t.ok(t.moved(:'y27') is null, 'nobody was added by any refused attempt');
+
+-- الترحيل: الناجح والمحمل إلى الثانية بترتيبهما، ثم من يعيدها؛ والاسم والجنس والرقم وحدها
+select t.ok(t.promote(:'y', :'y27', t.pr('رحيل يعيد', 'fail', 'stay'), t.pr('رحيل ثانٍ', 'pass', 'next'), t.pr('رحيل ناجح', 'pass', 'next'), t.pr('رحيل محمل', 'carry', 'next'),
+  t.pr('رحيل غائب', 'fail', 'stay'), t.pr('رحيل مؤجل', 'postponed', 'stay', 'مؤجل في 2026-2027'), t.pr('رحيل رابع', 'fail', 'stay')) = 7, 'seven promoted');
+select t.ok(t.moved(:'y27') = array['رحيل غائب 1/1', 'رحيل مؤجل 1/2', 'رحيل ناجح 2/1', 'رحيل محمل 2/2', 'رحيل ثانٍ 2/3', 'رحيل يعيد 2/4', 'رحيل رابع 4/1'], 'T58, T59: each in the right stage and order');
+select t.ok((select (n.gender, n.student_no, n.notes, n.status) is not distinct from ('female', '9001', null::text, 'active') and n.promoted_from = o.id and n.verify_code <> o.verify_code
+             from public.students n join public.students o on o.full_name = n.full_name and o.year_id = :'y' where n.year_id = :'y27' and n.full_name = 'رحيل ناجح'), 'name, gender and number only, with a link to the earlier record');
+select t.ok((select count(*) = 1 from public.students where year_id = :'y' and full_name = 'رحيل ناجح' and notes = 'ملاحظة قديمة'), 'the earlier record is untouched');
+select t.ok((select array_agg((details ->> 'stage') || ':' || jsonb_array_length(details -> 'students') order by id) = array['1:5', '2:1', '4:1'] from public.audit_log where action = 'student.promote'), 'one audit entry per class');
+select t.ok((select details -> 'students' -> 4 = '{"name": "رحيل مؤجل", "result": "postponed", "move": "stay", "reason": "مؤجل في 2026-2027"}' from public.audit_log where action = 'student.promote' order by id limit 1), 'with each result, move and reason');
+
+-- T63: لا يُضاف مرتين: بالترحيل نفسه، أو بالرقم الجامعي، أو من أُضيف بعد فتح الصفحة
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', :'ok1'), '%من قبل%رحيل ناجح%');
+select public.add_students(:'y27', :'rad', 3::smallint, 'morning', array['رحيل برقم آخر']);
+select t.ok(public.set_student_details(jsonb_build_array(jsonb_build_object('id', (select id from public.students where full_name = 'رحيل برقم آخر'), 'student_no', '9003'))) = 1, 'same number, another name');
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل راسب', 'fail', 'stay')$$), '%من قبل%رحيل راسب%');
+select t.expect_error(format($$select public.promote_students(%L, %L, jsonb_build_array(t.pr('رحيل نصف', 'fail', 'stay')), '{}')$$, :'y', :'y27'), '%بعد فتح هذه الصفحة%');
+-- اسمان متطابقان تماماً في الصف الجديد نفسه
+select public.add_students(:'y27', :'rad', 2::smallint, 'evening', array['رحيل اسم مكرر']);
+select t.expect_error(format('select t.promote(%L, %L, %s)', :'y', :'y27', $$t.pr('رحيل اسم مكرر', 'fail', 'stay')$$), '%ميّز الاسم%');
+delete from public.students where year_id = :'y27' and full_name in ('رحيل اسم مكرر', 'رحيل برقم آخر');
+
+-- الرابط بالسجل السابق لا يُكتب مباشرة
+select t.expect_error(format('update public.students set promoted_from = null where year_id = %L and full_name = %L', :'y27', 'رحيل ناجح'), '%ترحيل الطلبة%');
+select t.expect_error(format($$insert into public.students (year_id, department_id, stage, shift, seq, full_name, promoted_from) values (%L, %L, 2, 'evening', 9, 'دخيل', %L)$$, :'y27', :'rad', (select id from public.students where year_id = :'y' and full_name = 'رحيل راسب')), '%ترحيل الطلبة%');
+update public.students set full_name = 'رحيل ناجح سعيد' where year_id = :'y27' and full_name = 'رحيل ناجح';
+
+-- البوابة: حساب واحد للسجلين ولو صُحّح الاسم في السنة الجديدة، أو تكرر في القسم
+:as_admin
+select t.promote(:'y', :'y27', t.pr('رحيل توأم', 'pass', 'next'));
+select public.add_students(:'y27', :'rad', 3::smallint, 'morning', array['رحيل توأم']);
+select public.portal_generate_accounts(:'y', :'rad', 1::smallint, 'evening'), public.portal_generate_accounts(:'y', :'rad', 2::smallint, 'evening');
+select t.ok((select count(*) = 2 and bool_and(n.portal_account_id is not null and n.portal_account_id = o.portal_account_id) from public.students n join public.students o on o.id = n.promoted_from
+             where n.year_id = :'y27' and n.full_name in ('رحيل ناجح سعيد', 'رحيل توأم')), 'a promoted record joins the same portal account');
+select t.ok((select portal_account_id is null from public.students where year_id = :'y27' and full_name = 'رحيل توأم' and shift = 'morning'), 'and the namesake does not');
+
+-- T68: التراجع عن ترحيل صف، ما لم تُدخل درجة لأحد طلبته في السنة الجديدة
+:as_anshead
+select t.expect_error(format($$select public.undo_promotion(%L, %L, 1::smallint, 'evening')$$, :'y', :'rad'), '%صلاحية%');
+:as_radhead
+select t.expect_error(format($$select public.undo_promotion(%L, %L, 3::smallint, 'evening')$$, :'y', :'rad'), '%لم يُرحَّل%');
+select t.ok(public.undo_promotion(:'y', :'rad', 4::smallint, 'evening') = 1, 'the fourth stage is undone');
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max) values (:'y27', :'rad', 2, 'evening', 1, 'رحيل جديدة', 2, 40, 0, 0) returning id as pn \gset
+:as_admin
+select public.save_grades(:'pn', jsonb_build_array(jsonb_build_object('student_id', (select id from public.students where year_id = :'y27' and full_name = 'رحيل محمل'), 'cw_theory', 30)));
+select t.expect_error(format($$select public.undo_promotion(%L, %L, 1::smallint, 'evening')$$, :'y', :'rad'), '%درجات%رحيل محمل%');
+select t.ok(cardinality(t.moved(:'y27')) = 7, 'nobody was removed');
+select public.save_grades(:'pn', jsonb_build_array(jsonb_build_object('student_id', (select id from public.students where year_id = :'y27' and full_name = 'رحيل محمل'), 'cw_theory', null)));
+:as_radhead
+select t.ok(public.undo_promotion(:'y', :'rad', 1::smallint, 'evening') = 5, 'the first stage is undone');
+select t.ok(t.moved(:'y27') = array['رحيل يعيد 2/4', 'رحيل توأم 3/1'], 'the other classes stay');
+select t.ok((select count(*) = 2 and bool_or(details -> 'students' -> 2 ->> 'name' = 'رحيل ناجح سعيد') and (select count(*) = 0 from public.audit_log where action = 'student.delete' and summary = 'رحيل ناجح سعيد')
+             from public.audit_log where action = 'student.promote_undo'), 'logged once per class, with the names');
+select t.ok(t.promote(:'y', :'y27', t.pr('رحيل ناجح', 'pass', 'next')) = 1, 'and may be promoted again');
+-- حذف السنة المنتهية لا يحذف سجلات السنة الجديدة
+:as_dean
+begin;
+delete from public.academic_years where id = :'y';
+select t.ok((select count(*) = 3 and bool_and(promoted_from is null) from public.students where year_id = :'y27' and full_name like 'رحيل%' and shift = 'evening'), 'deleting the earlier year keeps the new records');
+rollback;
+reset role;
+drop function t.promo_class(uuid, uuid, int, text, jsonb), t.pr(text, text, text, text), t.promote(uuid, uuid, jsonb[]), t.moved(uuid);
 
 -- ===== حذف السنة (تسلسلي) =====
 :as_dean

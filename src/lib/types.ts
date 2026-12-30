@@ -95,12 +95,27 @@ export interface Student extends ClassKey {
   gender?: 'male' | 'female' | null
   /** عملية الترحيل التي أنشأت الطالب (للتراجع) */
   legacy_import_id?: string | null
+  /** سجل الطالب في السنة السابقة، إن رُحّل منها (CLAUDE.md القسم 3-د) */
+  promoted_from?: string | null
+  /** حساب الطالب في البوابة: يجمع سجلاته في كل السنوات */
+  portal_account_id?: string | null
   /** النتيجة محجوبة مؤقتاً عن بوابة الطالب وصفحة التحقق (الدرجات لا تتغير) */
   result_withheld?: boolean
   /** ملاحظة تظهر للطالب في البوابة */
   withheld_reason?: string | null
   withheld_at?: string | null
   withheld_by_name?: string | null
+}
+
+/** سطر ترحيل واحد كما راجعه المستخدم؛ وتعيد قاعدة البيانات احتساب النتيجة قبل قبوله */
+export interface PromotionRow {
+  /** سجل الطالب في السنة المنتهية */
+  id: string
+  result: 'pass' | 'carry' | 'fail' | 'postponed'
+  /** next: إلى المرحلة التالية، stay: يبقى في مرحلته */
+  move: 'next' | 'stay'
+  /** ما احتاج إلى قرار المستخدم؛ null = تحسمه القواعد */
+  reason: string | null
 }
 
 export interface Subject extends ClassKey {

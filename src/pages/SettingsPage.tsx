@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Building2, CalendarRange, DatabaseBackup, FileJson, GraduationCap, Pencil, Plus, RotateCcw, Save, ShieldCheck, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { backupAgeDays, backupAgeText, backupDue } from '../app/backup'
 import { useSession } from '../app/session'
 import { useBackupDownload, useLastBackup } from '../app/useBackup'
@@ -261,6 +262,13 @@ function YearsCard() {
           إضافة
         </Button>
       </div>
+      <p className="px-5 pb-3.5 text-caption text-muted">
+        بعد إضافة السنة الجديدة اخترها من أعلى الصفحة، ثم انقل إليها طلبة السنة السابقة من{' '}
+        <Link to="/promotion" className="text-primary-text hover:underline">
+          ترحيل الطلبة
+        </Link>
+        .
+      </p>
     </Card>
   )
 }

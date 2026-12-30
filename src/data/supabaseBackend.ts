@@ -30,6 +30,7 @@ import type { AppealStatus, GradeAppeal,
   GrantKey,
   MarkDecision,
   Profile,
+  PromotionRow,
   Round,
   Settings,
   Student,
@@ -457,6 +458,14 @@ export class SupabaseBackend implements Backend {
 
   async reorderStudents(ids: string[]): Promise<void> {
     await this.rpc('reorder_students', { p_ids: ids })
+  }
+
+  async promoteStudents(fromYearId: string, toYearId: string, rows: PromotionRow[], seen: string[]): Promise<number> {
+    return this.rpc<number>('promote_students', { p_from_year_id: fromYearId, p_to_year_id: toYearId, p_rows: rows, p_seen: seen })
+  }
+
+  async undoPromotion(k: ClassKey): Promise<number> {
+    return this.rpc<number>('undo_promotion', { p_from_year_id: k.year_id, p_department_id: k.department_id, p_stage: k.stage, p_shift: k.shift })
   }
 
   // ---------- المواد ----------

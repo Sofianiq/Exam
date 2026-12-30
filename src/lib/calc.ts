@@ -433,6 +433,20 @@ export function summarizeStudent(
   }
 }
 
+/** نتيجة السنة بعد حسمها: ناجح، أو ناجح بالتحميل، أو راسب */
+export type AnnualOutcome = 'pass' | 'carry' | 'fail'
+const SETTLED: Partial<Record<ResultStatus, AnnualOutcome>> = { pass: 'pass', pass_r2: 'pass', pass_carry: 'carry', fail: 'fail' }
+
+/**
+ * النتيجة السنوية المحسومة، وnull لما لم يُحسم: نتيجة ناقصة، ومكمل، وراسب ما زالت له مواد تنتظر دورها الثاني (مواده لم تكتمل)،
+ * والمؤجل في الدور الثاني (لا يجوز تأجيله: المادة 9 من تعليمات 11 لسنة 2026).
+ * عليها تُبنى القوائم الرسمية وترحيل الطلبة. تُمرَّر نتيجة مواد الفصلين معاً، من القوائم المعتمدة وحدها.
+ */
+export function annualOutcome(summary: StudentSummary, results: RowResult[]): AnnualOutcome | null {
+  if (!summary.bar && (summary.pendingR2.length > 0 || results.some((r) => r.finalSpecial === 'postponed'))) return null
+  return SETTLED[summary.status] ?? null
+}
+
 export function bandCounts(values: (number | null)[], scale: GradeBand[]) {
   const sorted = [...scale].sort((a, b) => b.min - a.min)
   return sorted.map((band, i) => {

@@ -32,6 +32,13 @@ describe('استعادة النسخة الاحتياطية', () => {
     expect(sql).not.toContain('portal_account_id')
     expect(sql).toContain('"must_change_password":true')
   })
+  it('طلبة السنة الأقدم أولاً: من رُحّل يشير إلى سجله في السنة السابقة، وقد يقع في ملف آخر', () => {
+    const years = [{ id: 'y2', label: '2027-2028' }, { id: 'y1', label: '2026-2027' }]
+    const students = Array.from({ length: 200 }, (_, i) => (i % 2 ? { id: `old${i}`, year_id: 'y1', full_name: `قديم ${i}` } : { id: `new${i}`, year_id: 'y2', full_name: `جديد ${i}`, promoted_from: `old${i + 1}` }))
+    const sql = buildRestoreSql({ ...snap, academic_years: years, students }, 30_000).join('')
+    expect(sql.lastIndexOf('"id":"old')).toBeLessThan(sql.indexOf('"id":"new'))
+    expect(sql.match(/"promoted_from":"old/g)).toHaveLength(100)
+  })
   it('تُقسم البيانات الكبيرة على ملفات دون الحد', () => {
     const files = buildRestoreSql(snap, 12_000)
     expect(files.length).toBeGreaterThan(2)

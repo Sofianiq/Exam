@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ClipboardPaste, IdCard, Pencil, Printer, Trash2, Users } from 'lucide-react'
+import { ArrowDown, ArrowDownAZ, ArrowUp, ChevronsUp, ClipboardPaste, IdCard, Pencil, Printer, Trash2, Users } from 'lucide-react'
 import { printPage, usePrinting } from '../app/print'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -6,6 +6,8 @@ import { useInvalidate, useStudents } from '../app/queries'
 import { useSession } from '../app/session'
 import { backend } from '../data'
 import { nameKey } from '../app/health'
+import { byName } from '../app/official'
+import { sourceYearOf } from '../app/promotion'
 import { GENDER_LABEL, STUDENT_STATUS_LABEL } from '../lib/labels'
 import { cleanName, parseStudentRows, splitDuplicates, toLatinDigits, type Gender } from '../lib/parse'
 import { canManageDepartment, canSeeDepartment } from '../lib/perm'
@@ -13,8 +15,8 @@ import type { ClassKey, Student, StudentStatus } from '../lib/types'
 import { useConfirm, useToast } from './feedback'
 import { PrintHeader, PrintSignatures } from './PrintParts'
 import { LoadError, failedQueries } from './LoadError'
-import { Button, Callout, Card, EmptyState, Field, IconButton, Input, LoadingBlock, Modal, Select, Textarea, cx, StatusMark } from './ui'
-import { ofStudents, studentsText } from '../lib/format'
+import { Button, Callout, Card, EmptyState, Field, IconButton, Input, LoadingBlock, Modal, Select, Textarea, buttonClass, cx, StatusMark } from './ui'
+import { ofStudents, studentsText, yearLabel } from '../lib/format'
 
 export function StudentsTab({ classKey }: { classKey: ClassKey }) {
   const printing = usePrinting()
@@ -32,6 +34,9 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
   const active = list.filter((x) => x.status === 'active').length
   const noGender = list.filter((x) => !x.gender).length
   const hasNumbers = list.some((x) => x.student_no)
+  const alphabetical = useMemo(() => [...(q.data ?? [])].sort((a, b) => byName({ id: a.id, name: a.full_name }, { id: b.id, name: b.full_name })).map((x) => x.id), [q.data])
+  const sorted = list.every((x, i) => x.id === alphabetical[i])
+  const previous = sourceYearOf(s.years, s.years.find((y) => y.id === classKey.year_id))
 
   const setGender = async (st: Student, gender: Gender) => {
     try {
@@ -42,11 +47,24 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
     }
   }
 
-  const move = async (idx: number, dir: -1 | 1) => {
+  const move = (idx: number, dir: -1 | 1) => {
     const j = idx + dir
     if (j < 0 || j >= list.length) return
     const ids = list.map((x) => x.id)
     ;[ids[idx], ids[j]] = [ids[j], ids[idx]]
+    return reorder(ids)
+  }
+
+  const sortByName = async () => {
+    const ok = await confirm({
+      title: 'ترتيب الطلبة هجائياً',
+      message: 'يتغير تسلسل طلبة هذا الصف في كل القوائم والماستر شيت، ولا تتغير درجاتهم. الترتيب الحالي لا يُستعاد بعد ذلك إلا يدوياً.',
+      confirmText: 'ترتيب هجائي',
+    })
+    if (ok) await reorder(alphabetical)
+  }
+
+  const reorder = async (ids: string[]) => {
     setBusyMove(true)
     try {
       await backend.reorderStudents(ids)
@@ -96,6 +114,11 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
                 طباعة القائمة
               </Button>
             )}
+            {manage && !sorted && (
+              <Button size="sm" icon={<ArrowDownAZ className="size-4" />} loading={busyMove} onClick={() => void sortByName()}>
+                ترتيب هجائي
+              </Button>
+            )}
             {manage && list.length > 0 && (
               <Button size="sm" icon={<IdCard className="size-4" />} onClick={() => setDetailsOpen(true)}>
                 الجنس والرقم الجامعي
@@ -118,9 +141,16 @@ export function StudentsTab({ classKey }: { classKey: ClassKey }) {
             title="لا يوجد طلبة في هذا الصف"
             action={
               manage && (
-                <Button variant="primary" icon={<ClipboardPaste className="size-4" />} onClick={() => setPasteOpen(true)}>
-                  لصق أسماء الطلبة
-                </Button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button variant="primary" icon={<ClipboardPaste className="size-4" />} onClick={() => setPasteOpen(true)}>
+                    لصق أسماء الطلبة
+                  </Button>
+                  {previous && (
+                    <Link to="/promotion" className={buttonClass('secondary')}>
+                      <ChevronsUp /> ترحيل طلبة {yearLabel(previous.label)}
+                    </Link>
+                  )}
+                </div>
               )
             }
           >
@@ -334,7 +364,7 @@ function PasteStudentsDialog({ open, onClose, classKey, existing }: { open: bool
   )
 }
 
-function EditStudentDialog({ student, onClose }: { student: Student | null; onClose: () => void }) {
+export function EditStudentDialog({ student, onClose }: { student: Student | null; onClose: () => void }) {
   const toast = useToast()
   const invalidate = useInvalidate()
   const [name, setName] = useState('')

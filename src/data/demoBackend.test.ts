@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import { buildPromotionPlan, promotionRows } from '../app/promotion'
 import { DemoBackend } from './demoBackend'
 import { DEMO_PASSWORD } from './demoSeed'
 
@@ -599,5 +600,92 @@ describe('درجات القرار (كما في قاعدة البيانات)', ()
     await login('admin')
     const snap = await b.exportSnapshot()
     expect([(snap.mark_decisions as unknown[]).length, (snap.decision_grants as unknown[]).length]).toEqual([1, 3])
+  })
+})
+
+describe('ترحيل الطلبة إلى السنة الجديدة (كما في قاعدة البيانات)', () => {
+  /** الخطة كما تبنيها الصفحة: 2025-2026 ← 2026-2027، وصفها المسائي لم يُسجَّل طلبته بعد */
+  const load = async () => {
+    const [from, target] = ['y-2025', 'y-2026'].map((id) => ({ id, label: id === 'y-2025' ? '2025-2026' : '2026-2027' }))
+    const subjects = await b.listSubjects({ year_id: from.id })
+    const students = await b.listYearStudents(target.id)
+    const plan = buildPromotionPlan({
+      from: { year: from, subjects, students: await b.listYearStudents(from.id), grades: await b.getGrades(subjects.map((x) => x.id)) },
+      earlier: [], target: { year: target, students }, settings: await b.getSettings(), departments: await b.listDepartments(),
+    })
+    return { plan, seen: students.map((x) => x.id), evening: plan.classes.find((c) => c.shift === 'evening')! }
+  }
+  const go = (x: Awaited<ReturnType<typeof load>>, choices = {}) => b.promoteStudents('y-2025', 'y-2026', promotionRows(x.plan, choices, new Set()), x.seen)
+  const second = { year_id: 'y-2026', department_id: 'd-cht', stage: 2, shift: 'evening' as const }
+  const first = { year_id: 'y-2025', department_id: 'd-cht', stage: 1, shift: 'evening' as const }
+
+  it('الناجح والمحمل إلى الثانية، والراسب في الأولى، ومن ينتظر القرار لا يُضاف قبله، ثم التراجع', async () => {
+    await login('cht.head')
+    const x = await load()
+    expect(x.plan.differences).toEqual([])
+    expect(x.plan.classes.map((c) => [c.shift, c.items.length])).toEqual([['morning', 18], ['evening', 14]])
+    expect(x.plan.classes[0].items.filter((i) => i.state === 'conflict').map((i) => i.reasons[0])).toEqual(['راسب في 2025-2026، ومسجل في المرحلة الثانية'])
+    expect(x.evening.items.map((i) => i.state).join(' ')).toBe('next next next next next next next stay ask ask next withdrawn next ask')
+    expect(await go(x)).toBe(10)
+    const added = await b.listStudents(second)
+    expect(added.map((s) => s.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(added[2]).toMatchObject({ full_name: x.evening.items[2].student.full_name, gender: x.evening.items[2].student.gender, notes: null, status: 'active', promoted_from: x.evening.items[2].student.id })
+    const again = await load()
+    expect(again.evening.items.map((i) => i.state).join(' ')).toBe('registered registered registered registered registered registered registered registered ask ask registered withdrawn registered ask')
+    expect(again.evening.items.filter((i) => i.promoted)).toHaveLength(10)
+    // قرار المستخدم لمن في السنة الجديدة اسم قريب من اسمه
+    expect(await go(again, { [again.evening.items[13].student.id]: 'next' })).toBe(1)
+    const [log] = await b.listAudit({ action_prefix: 'student.promote' })
+    expect(log.details).toMatchObject({ stage: 1, shift: 'evening', students: [{ result: 'pass', move: 'next', reason: expect.stringContaining('اسم قريب') }] })
+    expect(await b.undoPromotion(first)).toBe(11)
+    expect(await b.listStudents(second)).toEqual([])
+    await expect(b.undoPromotion(first)).rejects.toThrow(/لم يُرحَّل/)
+  })
+
+  it('T67: نتيجة تغيّرت بعد المراجعة، أو طالب أُضيف بعدها، يرفض الترحيل كله', async () => {
+    await login('admin')
+    const x = await load()
+    const [subject] = await b.listSubjects(first)
+    await b.saveGrades(subject.id, [{ student_id: x.evening.items[0].student.id, final_practical: 0, final_theory: 0 }], 'تصحيح')
+    await expect(go(x)).rejects.toThrow(/نتائج تغيّرت.*كانت: ناجح، وهي الآن: لم تُحسم/)
+    expect(await b.listStudents(second)).toEqual([])
+    const fresh = await load()
+    await b.addStudents(second, ['طالب أضيف الآن'])
+    await expect(go(fresh)).rejects.toThrow(/بعد فتح هذه الصفحة/)
+    expect(await b.listStudents(second)).toHaveLength(1)
+  })
+
+  it('T59 وT60 وT63: وجهة لا تجيزها النتيجة، ومن سُجل برقمه الجامعي، وغير السنة التالية', async () => {
+    await login('admin')
+    const x = await load()
+    const [ok, fail] = [x.evening.items[0].student, x.evening.items[7].student]
+    const send = (rows: Parameters<typeof b.promoteStudents>[2], to = 'y-2026') => b.promoteStudents('y-2025', to, rows, x.seen)
+    await expect(send([{ id: fail.id, result: 'fail', move: 'next', reason: 'سبب' }])).rejects.toThrow(/لا تجيزها/)
+    await expect(send([{ id: ok.id, result: 'pass', move: 'stay', reason: null }])).rejects.toThrow(/لا تجيزها/)
+    await expect(send([])).rejects.toThrow(/لم يُختر/)
+    await expect(send([{ id: ok.id, result: 'pass', move: 'next', reason: null }], 'y-2025')).rejects.toThrow(/التالية مباشرة/)
+    await b.setStudentDetails([{ id: ok.id, student_no: '777' }, { id: x.seen[0], student_no: '777' }])
+    await expect(send([{ id: ok.id, result: 'pass', move: 'next', reason: null }])).rejects.toThrow(/من قبل/)
+  })
+
+  it('T68: لا تراجع بعد إدخال درجة في السنة الجديدة', async () => {
+    await login('admin')
+    await go(await load())
+    const [st] = await b.listStudents(second)
+    const subject = await b.saveSubject({ ...second, term: 1, name: 'مادة جديدة', code: null, units: 2, teacher_ids: [], coursework_max: 40, cw_practical_max: 0, practical_max: 0, sort: 1, ministerial: false, final_min: null })
+    await b.saveGrades(subject.id, [{ student_id: st.id, cw_theory: 30 }])
+    await expect(b.undoPromotion(first)).rejects.toThrow(new RegExp(`بعد إدخال درجات.*${st.full_name}`))
+    await b.saveGrades(subject.id, [{ student_id: st.id, cw_theory: null }])
+    expect(await b.undoPromotion(first)).toBe(10)
+  })
+
+  it('الصلاحية هي صلاحية إضافة الطلبة للقسم', async () => {
+    await login('admin')
+    const x = await load()
+    for (const who of ['den.head', 'committee', 'rad01']) {
+      await login(who)
+      await expect(go(x)).rejects.toThrow(/صلاحية/)
+      await expect(b.undoPromotion(first)).rejects.toThrow(/صلاحية/)
+    }
   })
 })

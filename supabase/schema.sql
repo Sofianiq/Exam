@@ -260,6 +260,11 @@ create table if not exists public.portal_accounts (
 alter table public.students add column if not exists portal_account_id uuid references public.portal_accounts (id) on delete set null;
 create index if not exists students_portal_account_idx on public.students (portal_account_id) where portal_account_id is not null;
 
+-- الإصدار 17: ترحيل الطلبة إلى السنة الجديدة من نتائجهم المعتمدة (CLAUDE.md القسم 3-د).
+-- promoted_from سجل الطالب في السنة السابقة الذي رُحّل منه؛ ولا يُرحَّل السجل مرتين
+alter table public.students add column if not exists promoted_from uuid references public.students (id) on delete set null;
+create unique index if not exists students_promoted_from_idx on public.students (promoted_from) where promoted_from is not null;
+
 -- الإصدار 7: حجب نتيجة طالب مؤقتاً عن بوابة الطالب وصفحة التحقق (تبقى الدرجات كما هي داخل النظام)
 alter table public.students add column if not exists result_withheld  boolean not null default false;
 alter table public.students add column if not exists withheld_reason  text;
@@ -371,7 +376,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 16 $$;
+language sql immutable set search_path = '' as $$ select 17 $$;
 
 -- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
 -- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
@@ -1323,7 +1328,7 @@ drop trigger if exists students_guard on public.students;
 create trigger students_guard before insert or update or delete on public.students
   for each row execute function public.students_guard();
 
--- ربط الطالب بحساب البوابة يتم من دوال البوابة وحدها (تعمل بصلاحيات المالك).
+-- ربط الطالب بحساب البوابة يتم من دوال البوابة وحدها، وبسجله السابق من دالة الترحيل وحدها (تعمل بصلاحيات المالك).
 -- بصلاحيات المستدعي عمداً: يُعرف بها الطلب المباشر من واجهة البيانات (كما في years_guard)
 create or replace function public.students_portal_guard() returns trigger
 language plpgsql set search_path = '' as $$
@@ -1331,6 +1336,10 @@ begin
   if current_user in ('authenticated', 'anon')
      and new.portal_account_id is distinct from (case when tg_op = 'UPDATE' then old.portal_account_id end) then
     raise exception 'ربط الطالب بحساب البوابة يتم من صفحة «بوابة الطلبة» فقط' using errcode = '42501';
+  end if;
+  if current_user in ('authenticated', 'anon')
+     and new.promoted_from is distinct from (case when tg_op = 'UPDATE' then old.promoted_from end) then
+    raise exception 'ربط الطالب بسجله في السنة السابقة يتم من صفحة «ترحيل الطلبة» فقط' using errcode = '42501';
   end if;
   return new;
 end $$;
@@ -1956,9 +1965,10 @@ language sql immutable set search_path = '' as $$
 $$;
 
 -- ربط سجلات الطالب في كل السنوات بحسابه في بوابة الطالب ليرى كل مراحله ونتائجه بحساب واحد،
--- أياً كانت السنة التي أُنشئت فيها الحسابات. يُربط السجل غير المربوط بحساب موجود في حالتين فقط:
---   1) الرقم الجامعي نفسه (في أي قسم).
---   2) الاسم نفسه (بعد التطبيع) في القسم نفسه في سنة أخرى، بشروط تمنع الالتباس: حساب مرشح واحد، ولا يوجد
+-- أياً كانت السنة التي أُنشئت فيها الحسابات. يُربط السجل غير المربوط بحساب موجود في ثلاث حالات فقط:
+--   1) سجل رُحّل من السنة السابقة وسجله فيها (promoted_from): هو الطالب نفسه، ولو صُحّح اسمه أو تكرر.
+--   2) الرقم الجامعي نفسه (في أي قسم).
+--   3) الاسم نفسه (بعد التطبيع) في القسم نفسه في سنة أخرى، بشروط تمنع الالتباس: حساب مرشح واحد، ولا يوجد
 --      في سنة السجل طالب آخر غير مربوط بالاسم نفسه، ولا يتعارض الرقمان الجامعيان، وتسلسل المراحل معقول
 --      (لا يتقدم الطالب أكثر من مرحلة في السنة ولا يتراجع).
 -- ولا يُربط للحساب أكثر من سجل في السنة الواحدة.
@@ -1969,6 +1979,7 @@ create or replace function public.portal_link_records(p_department_id uuid defau
 language plpgsql security definer set search_path = '' as $$
 declare
   v_total int := 0;
+  v_p int;
   v_a int;
   v_b int;
   v_m int;
@@ -2020,7 +2031,20 @@ begin
       delete from public.portal_accounts where id = v_drop;
     end loop;
 
-    -- (1) بالرقم الجامعي
+    -- (1) بالترحيل من سنة إلى سنة
+    with pick as (
+      select x.id, x.acc from (
+        select n.id, n.year_id, n.department_id, o.portal_account_id as acc from public.students n join public.students o on o.id = n.promoted_from
+        where n.portal_account_id is null
+        union all
+        select o.id, o.year_id, o.department_id, n.portal_account_id from public.students n join public.students o on o.id = n.promoted_from
+        where o.portal_account_id is null) x
+      where x.acc is not null and (p_department_id is null or x.department_id = p_department_id)
+        and not exists (select 1 from public.students c where c.portal_account_id = x.acc and c.year_id = x.year_id))
+    update public.students s set portal_account_id = p.acc from pick p where s.id = p.id;
+    get diagnostics v_p = row_count;
+
+    -- (2) بالرقم الجامعي
     with known as (
       select x.sn, (array_agg(x.acc))[1] as acc
       from (select l.student_no as sn, l.portal_account_id as acc from public.students l
@@ -2038,7 +2062,7 @@ begin
     update public.students s set portal_account_id = p.acc from pick p where s.id = p.id;
     get diagnostics v_a = row_count;
 
-    -- (2) بالاسم في القسم نفسه
+    -- (3) بالاسم في القسم نفسه
     with u as materialized (
       select s.id, s.year_id, s.department_id, s.stage, s.student_no, array_to_string(public.name_words(s.full_name), ' ') as k,
              substring(y.label from '^\d{4}')::int as yr
@@ -2067,8 +2091,8 @@ begin
     update public.students s set portal_account_id = p.acc from pick p where s.id = p.id;
     get diagnostics v_b = row_count;
 
-    v_total := v_total + v_m + v_a + v_b;
-    exit when v_m + v_a + v_b = 0;
+    v_total := v_total + v_m + v_p + v_a + v_b;
+    exit when v_m + v_p + v_a + v_b = 0;
   end loop;
   -- يُثبَّت الرقم الجامعي على الحساب متى عُرف من أحد سجلاته (يقوّي الربط في السنوات القادمة)
   update public.portal_accounts a set student_no = x.sn
@@ -3711,6 +3735,182 @@ begin
   perform public.write_audit('user.reset_password', 'profile', v_id::text, null, 'إعادة تعيين كلمة مرور مدير النظام من محرر SQL', null);
 end $$;
 
+-- 6.7 ترحيل الطلبة إلى السنة الجديدة (CLAUDE.md القسم 3-د) ----------------------------------------
+-- القائمة يراجعها المستخدم في صفحة «ترحيل الطلبة» (src/app/promotion.ts)، وهنا يُعاد احتساب النتائج لحظة التنفيذ ثم يُضاف الطلبة.
+
+-- نتيجة السنة لكل طالب مستمر في الصف: pass أو carry أو fail، وopen لم تُحسم (مطابقة لـ annualOutcome في src/lib/calc.ts).
+-- من القوائم المعتمدة وحدها، ولا يدخل فيها امتحان التحميل اللاحق. اجتياز المادة هنا كما في grade_final_passed، بلا دوال متداخلة:
+-- استدعاؤها لكل درجة في الكلية كلها يقارب المهلة التي تسمح بها Supabase
+create or replace function public.annual_outcomes(p_year_id uuid, p_department_id uuid, p_stage smallint, p_shift text)
+returns table (student_id uuid, outcome text)
+language sql stable security definer set search_path = '' as $$
+  with cfg as (select pass_mark, coalesce(max_failed_subjects, 2) as max_failed from public.settings where id = 1),
+  marks as (
+    select st.id, s, g, public.grade_total(s, g) as total
+    from public.students st
+    join public.subjects s on s.year_id = st.year_id and s.department_id = st.department_id and s.stage = st.stage and s.shift = st.shift
+    left join public.grades g on g.subject_id = s.id and g.student_id = st.id
+    where st.year_id = p_year_id and st.department_id = p_department_id and st.stage = p_stage and st.shift = p_shift and st.status = 'active'
+  ), judged as (
+    select m.id, (m.s).term as term,
+           (m.s).status = 'approved' and ((m.g).final_override is not null or (m.g).special is not null or m.total is not null) as entered,
+           case when (m.s).status <> 'approved' then null
+                when (m.g).final_override is not null then round((m.g).final_override) >= cfg.pass_mark
+                when m.total is null and (m.g).special is null then null
+                when m.total >= cfg.pass_mark and ((m.s).final_min is null or coalesce((m.g).final_practical, 0) + coalesce((m.g).final_theory, 0) >= (m.s).final_min) then true
+                -- لم يجتز الدور الأول: الحكم للدور الثاني، والمؤجل فيه ينتظر
+                when (m.s).r2_status <> 'approved' or (m.g).r2_special = 'postponed' then null
+                when (m.g).r2_special is not null then false
+                else (select r2.total >= cfg.pass_mark
+                             and ((m.s).final_min is null or coalesce((m.g).r2_final_practical, 0) + coalesce((m.g).r2_final_theory, 0) >= (m.s).final_min)
+                      from (select public.grade_r2_total(m.s, m.g) as total) r2 where r2.total is not null) end as passed
+    from marks m cross join cfg
+  ), summed as (
+    select j.id, count(distinct j.term) as terms, bool_and(coalesce(j.entered, false)) as entered,
+           bool_or(j.passed is null) as waiting, count(*) filter (where not j.passed) as failed
+    from judged j group by j.id
+  )
+  select x.id, case when x.terms < 2 or not x.entered then 'open'
+                    when b.reason is not null then 'fail'
+                    when x.waiting then 'open'
+                    when x.failed = 0 then 'pass'
+                    when p_stage <= 3 and x.failed <= cfg.max_failed then 'carry'
+                    else 'fail' end
+  from summed x cross join cfg left join public.round1_bars b on b.student_id = x.id and b.year_id = p_year_id and b.department_id = p_department_id
+$$;
+
+-- أسطر الترحيل كما راجعها المستخدم مع بيانات الطالب في السنة المنتهية
+create or replace function public.promotion_rows(p_from_year_id uuid, p_rows jsonb)
+returns table (id uuid, full_name text, department_id uuid, stage smallint, shift text, seq int, gender text, student_no text, status text,
+               last_stage boolean, to_stage smallint, result text, move text, reason text)
+language sql stable security definer set search_path = '' as $$
+  select s.id, s.full_name, s.department_id, s.stage, s.shift, s.seq, s.gender, nullif(trim(s.student_no), ''), s.status,
+         s.stage >= d.stages, (s.stage + case when r.move = 'next' then 1 else 0 end)::smallint, r.result, r.move, nullif(trim(r.reason), '')
+  from jsonb_to_recordset(p_rows) as r(id uuid, result text, move text, reason text)
+  join public.students s on s.id = r.id and s.year_id = p_from_year_id
+  join public.departments d on d.id = s.department_id
+$$;
+
+-- p_rows: [{"id": سجله في السنة المنتهية، "result": نتيجته كما راجعها المستخدم، "move": "next" أو "stay"، "reason": ما احتاج إلى قراره أو null}]،
+-- وp_seen: طلبة السنة الجديدة كما عُرضوا عليه. أي اختلاف يرفض الترحيل كله ولا يُضاف أحد. تعيد عدد من أُضيفوا.
+create or replace function public.promote_students(p_from_year_id uuid, p_to_year_id uuid, p_rows jsonb, p_seen uuid[]) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_from text := (select label from public.academic_years where id = p_from_year_id);
+  v_to text := (select label from public.academic_years where id = p_to_year_id);
+  v_words constant jsonb := '{"pass": "ناجح", "carry": "ناجح بالتحميل", "fail": "راسب", "open": "لم تُحسم", "postponed": "مؤجل", "withdrawn": "منسحب"}';
+  v_departments uuid[];
+  v_names text;
+  v_n int;
+  c record;
+begin
+  if v_from is null or v_to is null or left(v_to, 4)::int <> left(v_from, 4)::int + 1 then
+    raise exception 'الترحيل يكون إلى السنة الدراسية التالية مباشرة' using errcode = '22023';
+  end if;
+  if coalesce(jsonb_array_length(p_rows), 0) = 0 then raise exception 'لم يُختر أحد للترحيل' using errcode = '22023'; end if;
+  select count(distinct r.id), array_agg(distinct r.department_id) into v_n, v_departments from public.promotion_rows(p_from_year_id, p_rows) r;
+  if exists (select 1 from unnest(v_departments) d where not public.can_manage_department(d)) then
+    raise exception 'ليست لديك صلاحية إضافة طلبة لهذا القسم' using errcode = '42501';
+  end if;
+  if v_n <> jsonb_array_length(p_rows) then
+    raise exception 'لم يُرحَّل أحد، لأن القائمة لا تطابق طلبة السنة %. راجعها بعد تحديثها', v_from using errcode = '22023';
+  end if;
+
+  -- ترحيلان في اللحظة نفسها يتتابعان
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('promotion'));
+  if exists (select 1 from public.students t where t.year_id = p_to_year_id and t.department_id = any (v_departments) and t.id <> all (coalesce(p_seen, '{}'))) then
+    raise exception 'لم يُرحَّل أحد، لأن طلبة أُضيفوا إلى السنة % بعد فتح هذه الصفحة. راجع القائمة بعد تحديثها', v_to using errcode = '22023';
+  end if;
+
+  with r as materialized (select * from public.promotion_rows(p_from_year_id, p_rows)),
+  o as materialized (
+    select x.student_id, x.outcome from (select distinct r.department_id, r.stage, r.shift from r) k
+    cross join lateral public.annual_outcomes(p_from_year_id, k.department_id, k.stage, k.shift) x),
+  now_is as (
+    select r.full_name, r.result, case when r.status = 'active' then coalesce(o.outcome, 'open') else r.status end as result_now
+    from r left join o on o.student_id = r.id)
+  select string_agg(x.full_name || ' (كانت: ' || coalesce(v_words ->> x.result, '—') || '، وهي الآن: ' || (v_words ->> x.result_now) || ')', '، ') into v_names
+  from (select * from now_is n where n.result is distinct from n.result_now order by n.full_name limit 5) x;
+  if v_names is not null then
+    raise exception 'لم يُرحَّل أحد، لأن نتائج تغيّرت بعد فتح هذه الصفحة: %. راجع القائمة بعد تحديثها', v_names using errcode = '22023';
+  end if;
+
+  -- الناجح والمحمل إلى المرحلة التالية، والراسب والمؤجل في مرحلتهما؛ وبقاء الناجح في مرحلته بقرار مذكور السبب
+  select string_agg(r.full_name, '، ') into v_names from public.promotion_rows(p_from_year_id, p_rows) r
+  where not coalesce(case r.move when 'next' then r.result in ('pass', 'carry') and not r.last_stage
+                                 when 'stay' then r.result in ('fail', 'postponed') or (r.result in ('pass', 'carry') and r.reason is not null) end, false);
+  if v_names is not null then raise exception 'وجهة لا تجيزها نتيجة الطالب: %', v_names using errcode = '22023'; end if;
+
+  select string_agg(r.full_name, '، ') into v_names from public.promotion_rows(p_from_year_id, p_rows) r
+  where exists (select 1 from public.students t where t.year_id = p_to_year_id and (t.promoted_from = r.id or trim(t.student_no) = r.student_no));
+  if v_names is not null then
+    raise exception 'مسجل في السنة % من قبل (بالترحيل، أو بالرقم الجامعي نفسه): %', v_to, v_names using errcode = '22023';
+  end if;
+
+  select string_agg(distinct x.full_name, '، ') into v_names from (
+    select r.full_name from public.promotion_rows(p_from_year_id, p_rows) r group by r.department_id, r.to_stage, r.shift, r.full_name having count(*) > 1
+    union all
+    select r.full_name from public.promotion_rows(p_from_year_id, p_rows) r
+    join public.students t on t.year_id = p_to_year_id and (t.department_id, t.stage, t.shift, t.full_name) = (r.department_id, r.to_stage, r.shift, r.full_name)) x;
+  if v_names is not null then
+    raise exception 'في الصف الجديد نفسه طالبان بالاسم نفسه: %. ميّز الاسم أولاً بإضافة اسم الجد أو اللقب', v_names using errcode = '22023';
+  end if;
+
+  -- المنتقلون بترتيب السنة السابقة، ثم من يعيدون المرحلة، بعد من سُجل في الصف من قبل
+  insert into public.students (year_id, department_id, stage, shift, seq, full_name, gender, student_no, promoted_from)
+  select p_to_year_id, r.department_id, r.to_stage, r.shift,
+         coalesce((select max(t.seq) from public.students t
+                   where t.year_id = p_to_year_id and t.department_id = r.department_id and t.stage = r.to_stage and t.shift = r.shift), 0)
+         + row_number() over (partition by r.department_id, r.to_stage, r.shift order by r.move = 'stay', r.seq, r.full_name),
+         r.full_name, r.gender, r.student_no, r.id
+  from public.promotion_rows(p_from_year_id, p_rows) r;
+  get diagnostics v_n = row_count;
+
+  for c in
+    select r.department_id, r.stage, r.shift, count(*) as n,
+           jsonb_agg(jsonb_build_object('name', r.full_name, 'result', r.result, 'move', r.move, 'reason', r.reason) order by r.seq, r.full_name) as students
+    from public.promotion_rows(p_from_year_id, p_rows) r join public.departments d on d.id = r.department_id
+    group by r.department_id, d.sort, r.stage, r.shift order by d.sort, r.stage, r.shift desc
+  loop
+    perform public.write_audit('student.promote', 'class', null, c.department_id,
+      'ترحيل ' || c.n || ' طالب من ' || v_from || ' إلى ' || v_to || ' — المرحلة ' || c.stage || ' — ' || case c.shift when 'morning' then 'صباحي' else 'مسائي' end,
+      jsonb_build_object('from_year_id', p_from_year_id, 'to_year_id', p_to_year_id, 'stage', c.stage, 'shift', c.shift, 'students', c.students));
+  end loop;
+  return v_n;
+end $$;
+
+-- التراجع عن ترحيل صف (بصفه في السنة المنتهية): يحذف من أُضيفوا منه ما لم تُدخل درجة لأحدهم في السنة الجديدة
+create or replace function public.undo_promotion(p_from_year_id uuid, p_department_id uuid, p_stage smallint, p_shift text) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_ids uuid[];
+  v_students jsonb;
+  v_graded text;
+  v_to text;
+begin
+  if not public.can_manage_department(p_department_id) then
+    raise exception 'ليست لديك صلاحية حذف طلبة من هذا القسم' using errcode = '42501';
+  end if;
+  select array_agg(t.id), min(y.label), jsonb_agg(jsonb_build_object('name', t.full_name, 'stage', t.stage, 'shift', t.shift) order by t.stage, t.seq),
+         string_agg(t.full_name, '، ') filter (where exists (
+           select 1 from public.grades g where g.student_id = t.id
+           and num_nonnulls(g.cw_theory, g.cw_practical, g.final_practical, g.final_theory, g.special, g.r2_final_practical, g.r2_final_theory, g.r2_special, g.final_override) > 0))
+    into v_ids, v_to, v_students, v_graded
+  from public.students o join public.students t on t.promoted_from = o.id join public.academic_years y on y.id = t.year_id
+  where o.year_id = p_from_year_id and o.department_id = p_department_id and o.stage = p_stage and o.shift = p_shift;
+  if v_ids is null then raise exception 'لم يُرحَّل أحد من هذا الصف' using errcode = '22023'; end if;
+  if v_graded is not null then
+    raise exception 'لا يمكن التراجع بعد إدخال درجات في السنة % لـ: %', v_to, v_graded using errcode = '42501';
+  end if;
+  perform set_config('app.student_details', 'on', true); -- يُسجَّل مرة واحدة أدناه لا لكل طالب
+  delete from public.students where id = any (v_ids);
+  perform set_config('app.student_details', '', true);
+  perform public.write_audit('student.promote_undo', 'class', null, p_department_id,
+    'تراجع عن ترحيل ' || cardinality(v_ids) || ' طالب إلى ' || v_to || ' — المرحلة ' || p_stage || ' — ' || case p_shift when 'morning' then 'صباحي' else 'مسائي' end,
+    jsonb_build_object('from_year_id', p_from_year_id, 'stage', p_stage, 'shift', p_shift, 'students', v_students));
+  return cardinality(v_ids);
+end $$;
+
 -- ---------------------------------------------------------------------
 -- 8) عرض متابعة الإنجاز
 -- ---------------------------------------------------------------------
@@ -3969,6 +4169,7 @@ revoke execute on function public.end_sessions(uuid, uuid) from authenticated;
 revoke execute on function public.decision_left(public.mark_decisions, uuid), public.decision_title(public.mark_decisions),
   public.decision_grant_error(public.mark_decisions, public.subjects, public.students, public.grades, numeric, numeric, numeric),
   public.decision_audit(text, public.mark_decisions, jsonb, text) from authenticated;
+revoke execute on function public.annual_outcomes(uuid, uuid, smallint, text), public.promotion_rows(uuid, jsonb) from authenticated;
 grant execute on function
   public.my_role(), public.my_department(), public.is_super(), public.can_view_all(),
   public.can_manage_department(uuid), public.is_class_teacher(uuid, uuid, smallint, text),
@@ -3991,6 +4192,7 @@ grant execute on function
   public.save_decision(uuid, uuid, jsonb), public.delete_decision(uuid), public.propose_decision_grants(uuid, jsonb),
   public.remove_decision_grants(uuid, jsonb), public.approve_decision_grants(uuid, jsonb), public.revoke_decision_grants(uuid, jsonb, text),
   public.reorder_students(uuid[]),
+  public.promote_students(uuid, uuid, jsonb, uuid[]), public.undo_promotion(uuid, uuid, smallint, text),
   public.set_subject_status(uuid, text, text, smallint),
   public.set_entry_open(boolean, uuid),
   public.copy_subjects(uuid, uuid, smallint, text, smallint, uuid, uuid, smallint, text, smallint, boolean),

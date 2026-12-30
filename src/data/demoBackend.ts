@@ -1,7 +1,7 @@
 // تنفيذ تجريبي يعمل بالكامل داخل المتصفح (localStorage) ويطبق نفس قواعد قاعدة البيانات
-import { REGULATION_FROM, computeRow, cwTheoryMax, finalMaxOf, round2, withRound1Rules } from '../lib/calc'
+import { REGULATION_FROM, annualOutcome, computeRow, cwTheoryMax, finalMaxOf, round2, summarizeStudent, withRound1Rules } from '../lib/calc'
 import { barredFromRound2 } from '../lib/round1'
-import { APPEAL_STATUS_LABEL, SHIFT_LABEL } from '../lib/labels'
+import { APPEAL_STATUS_LABEL, OUTCOME_LABEL, SHIFT_LABEL } from '../lib/labels'
 import { arabicPattern, cleanName, normalizeArabic, toLatinDigits } from '../lib/parse'
 import { MIN_PASSWORD, USERNAME_RE, passwordTooShort } from '../lib/password'
 import {
@@ -67,6 +67,7 @@ import type {
   GrantKey,
   MarkDecision,
   Profile,
+  PromotionRow,
   Round,
   Settings,
   Student,
@@ -77,7 +78,7 @@ import type {
   Term,
   YearCarried,
 } from '../lib/types'
-import { attachCarried, carriedAtYearEnd, carriedKey, carriedResult, carriedValues, approvedCarried, latestApproved, nextCarried, sameCarried } from '../lib/carried'
+import { attachCarried, carriedAtYearEnd, carriedKey, carriedResult, carriedValues, approvedCarried, latestApproved, nextCarried, officialGrade, sameCarried } from '../lib/carried'
 import { chainOf, grantError } from '../lib/decisions'
 import { teacherStudent } from '../lib/students'
 import { withoutMarks, type MarkedSubject } from '../lib/verified'
@@ -1026,6 +1027,87 @@ export class DemoBackend implements Backend {
       if (st && canManageDepartment(me, st.department_id)) st.seq = i + 1
     })
     this.persist()
+  }
+
+  /** نتيجة السنة من القوائم المعتمدة (كالدالة annual_outcomes) */
+  private outcomeNow(st: Student): keyof typeof OUTCOME_LABEL {
+    if (st.status !== 'active') return st.status
+    const subjects = this.db.subjects.filter((x) => sameClass(x, st))
+    const gradeOf = (x: Subject) => this.db.grades.find((g) => g.subject_id === x.id && g.student_id === st.id)
+    const results = subjects.map((x) => computeRow(x, officialGrade(x, gradeOf(x)), this.db.settings))
+    return annualOutcome(summarizeStudent(subjects, results, this.rules, 'annual', st.stage), results) ?? 'open'
+  }
+
+  async promoteStudents(fromYearId: string, toYearId: string, rows: PromotionRow[], seen: string[]): Promise<number> {
+    await wait(120)
+    const me = this.me()
+    const [from, to] = [this.yearLabelOf(fromYearId), this.yearLabelOf(toYearId)]
+    if (!from || !to || Number(to.slice(0, 4)) !== Number(from.slice(0, 4)) + 1) fail('الترحيل يكون إلى السنة الدراسية التالية مباشرة')
+    if (!rows.length) fail('لم يُختر أحد للترحيل')
+    const list = rows.flatMap((r) => {
+      const st = this.db.students.find((x) => x.id === r.id && x.year_id === fromYearId)
+      const reason = r.reason?.trim() || null
+      return st ? [{ ...r, reason, st, target: { year_id: toYearId, department_id: st.department_id, stage: st.stage + (r.move === 'next' ? 1 : 0), shift: st.shift } }] : []
+    })
+    if (list.some((x) => !canManageDepartment(me, x.st.department_id))) fail('ليست لديك صلاحية إضافة طلبة لهذا القسم')
+    if (new Set(list.map((x) => x.id)).size !== rows.length) fail(`لم يُرحَّل أحد، لأن القائمة لا تطابق طلبة السنة ${from}. راجعها بعد تحديثها`)
+    const names = (bad: typeof list) => bad.map((x) => x.st.full_name).join('، ')
+    const depts = new Set(list.map((x) => x.st.department_id))
+    const known = new Set(seen)
+    const present = this.db.students.filter((x) => x.year_id === toYearId)
+    if (present.some((x) => depts.has(x.department_id) && !known.has(x.id))) fail(`لم يُرحَّل أحد، لأن طلبة أُضيفوا إلى السنة ${to} بعد فتح هذه الصفحة. راجع القائمة بعد تحديثها`)
+    const changed = list.flatMap((x) => (this.outcomeNow(x.st) === x.result ? [] : [`${x.st.full_name} (كانت: ${OUTCOME_LABEL[x.result]}، وهي الآن: ${OUTCOME_LABEL[this.outcomeNow(x.st)]})`]))
+    if (changed.length) fail(`لم يُرحَّل أحد، لأن نتائج تغيّرت بعد فتح هذه الصفحة: ${changed.slice(0, 5).join('، ')}. راجع القائمة بعد تحديثها`)
+    const passed = (x: (typeof list)[number]) => x.result === 'pass' || x.result === 'carry'
+    const wrong = list.filter((x) => (x.move === 'next' ? !passed(x) || x.st.stage >= this.dept(x.st.department_id)!.stages : passed(x) ? !x.reason : x.result !== 'fail' && x.result !== 'postponed'))
+    if (wrong.length) fail(`وجهة لا تجيزها نتيجة الطالب: ${names(wrong)}`)
+    const number = (x: Student) => x.student_no?.trim() || null
+    const again = list.filter((x) => present.some((p) => p.promoted_from === x.id || (number(p) && number(p) === number(x.st))))
+    if (again.length) fail(`مسجل في السنة ${to} من قبل (بالترحيل، أو بالرقم الجامعي نفسه): ${names(again)}`)
+    const twins = list.filter((x) => present.some((p) => sameClass(p, x.target) && p.full_name === x.st.full_name) || list.some((y) => y !== x && sameClass(y.target, x.target) && y.st.full_name === x.st.full_name))
+    if (twins.length) fail(`في الصف الجديد نفسه طالبان بالاسم نفسه: ${[...new Set(twins.map((x) => x.st.full_name))].join('، ')}. ميّز الاسم أولاً بإضافة اسم الجد أو اللقب`)
+
+    // المنتقلون بترتيب السنة السابقة، ثم من يعيدون المرحلة، بعد من سُجل في الصف من قبل
+    const sorted = [...list].sort((a, b) => Number(a.move === 'stay') - Number(b.move === 'stay') || a.st.stage - b.st.stage || a.st.seq - b.st.seq)
+    for (const x of sorted) {
+      const seq = 1 + this.db.students.filter((s) => sameClass(s, x.target)).reduce((m, s) => Math.max(m, s.seq), 0)
+      this.db.students.push({
+        id: demoId('st'), ...x.target, seq, full_name: x.st.full_name, status: 'active', notes: null,
+        gender: x.st.gender ?? null, student_no: number(x.st), promoted_from: x.id, verify_code: demoVerifyCode(),
+      })
+    }
+    const classes = new Map<string, typeof list>()
+    for (const x of [...list].sort((a, b) => a.st.stage - b.st.stage || a.st.seq - b.st.seq)) {
+      const key = `${x.st.department_id}|${x.st.stage}|${x.st.shift}`
+      classes.set(key, [...(classes.get(key) ?? []), x])
+    }
+    for (const c of classes.values()) {
+      const { department_id, stage, shift } = c[0].st
+      this.audit('student.promote', 'class', null, department_id, `ترحيل ${c.length} طالب من ${from} إلى ${to} — المرحلة ${stage} — ${SHIFT_LABEL[shift]}`, {
+        from_year_id: fromYearId, to_year_id: toYearId, stage, shift, students: c.map((x) => ({ name: x.st.full_name, result: x.result, move: x.move, reason: x.reason })),
+      })
+    }
+    this.persist()
+    return list.length
+  }
+
+  async undoPromotion(k: ClassKey): Promise<number> {
+    await wait(120)
+    if (!canManageDepartment(this.me(), k.department_id)) fail('ليست لديك صلاحية حذف طلبة من هذا القسم')
+    const source = new Set(this.db.students.filter((x) => sameClass(x, k)).map((x) => x.id))
+    const added = this.db.students.filter((x) => x.promoted_from && source.has(x.promoted_from)).sort((a, b) => a.stage - b.stage || a.seq - b.seq)
+    if (!added.length) return fail('لم يُرحَّل أحد من هذا الصف')
+    const to = this.yearLabelOf(added[0].year_id)
+    const graded = added.filter((x) => this.db.grades.some((g) => g.student_id === x.id && hasValues(g)))
+    if (graded.length) fail(`لا يمكن التراجع بعد إدخال درجات في السنة ${to} لـ: ${graded.map((x) => x.full_name).join('، ')}`)
+    const ids = new Set(added.map((x) => x.id))
+    this.db.grades = this.db.grades.filter((g) => !ids.has(g.student_id))
+    this.db.students = this.db.students.filter((x) => !ids.has(x.id))
+    this.audit('student.promote_undo', 'class', null, k.department_id, `تراجع عن ترحيل ${added.length} طالب إلى ${to} — المرحلة ${k.stage} — ${SHIFT_LABEL[k.shift]}`, {
+      from_year_id: k.year_id, stage: k.stage, shift: k.shift, students: added.map((x) => ({ name: x.full_name, stage: x.stage, shift: x.shift })),
+    })
+    this.persist()
+    return added.length
   }
 
   // ---------- المواد ----------

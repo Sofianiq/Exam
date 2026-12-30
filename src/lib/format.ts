@@ -35,6 +35,8 @@ export function classLabel(dept: Pick<Department, 'name'> | undefined, stage: nu
 
 /** يعرض السنة بالترتيب الصحيح داخل النص العربي (عزل اتجاه النص) */
 export const yearLabel = (label: string | undefined) => (label ? `\u2066${label.replace('-', ' - ')}\u2069` : '')
+/** نص فيه سنوات دراسية (2025-2026): تُعرض كل سنة منه كما في yearLabel، ويبقى النص المخزون كما هو */
+export const withYears = (text: string) => text.replace(/\d{4}-\d{4}/g, (y) => yearLabel(y))
 
 /** العدد مع المعدود بصيغة عربية سليمة: 1 ← one، 2 ← two، 3–10 ← few، وغيرها ← many */
 export const counted = (n: number, one: string, two: string, few: string, many: string) =>
