@@ -16,7 +16,7 @@ import { useSchemaOutdated } from '../app/queries'
 import { parseExams } from '../lib/examText'
 import { canViewAll } from '../lib/perm'
 import { collegeNow, examCount, examsText } from '../lib/schedule'
-import { PushCard } from '../components/PushCard'
+import { NotifyBox, PushCard, usePushNews, usePushNow } from '../components/PushCard'
 import { WithholdDialog } from '../components/WithholdDialog'
 import type { ClassKey, PortalCard, PortalChange, PortalClassInfo, PortalHistoryReport, PortalKind, PortalOverview, PortalPublication, PortalTerm, PortalWithheld } from '../lib/types'
 import type { FromNotice } from './AnnouncementsPage'
@@ -46,6 +46,24 @@ function Portal() {
   const q = useQuery({ queryKey: ['portal', s.yearId], queryFn: () => backend.portalOverview(s.yearId), enabled: !!s.yearId })
   const ov = q.data
   const refresh = () => qc.invalidateQueries({ queryKey: ['portal'] })
+
+  // إشعار الطلبة بما يُنشر، متى رُبطت الإشعارات. وإن لم تُفتح لهم فلرقم التجربة وحده
+  const push = usePushNews(manage)
+  const canNotify = manage && !!push?.ready && (push.opened || !!push.test_login)
+  const pushNow = usePushNow()
+  /** نتائج سنة سابقة لا يُنتظر أن ترنّ لها الهواتف: الخيار غير مؤشَّر، ولمن ينشر أن يؤشّره */
+  const notifyStart = () => ({ current: s.yearId === s.settings.current_year_id })
+  const notifyBox = (value: { current: boolean }, what: string) =>
+    canNotify && <NotifyBox value={value} label={push!.opened ? `إشعار على هواتف الطلبة ${what}` : 'إشعار على هاتف التجربة وحده (لم تُفتح لكل الطلبة)'} />
+  const phonesText = (n: number | undefined) => (n ? `، ويصل إشعار إلى ${counted(n, 'هاتف واحد', 'هاتفين', 'هواتف', 'هاتفاً')}` : '')
+  /** نشر عدة عناصر: هواتف كل صف مرة واحدة، وإن نُشر له أكثر من عنصر */
+  const phoneCount = () => {
+    const of = new Map<string, number>()
+    return {
+      add: (c: PortalClassInfo, n = 0) => of.set(classId(c), Math.max(of.get(classId(c)) ?? 0, n)),
+      total: () => [...of.values()].reduce((a, n) => a + n, 0),
+    }
+  }
 
   const classes = useMemo(() => {
     const order = new Map(s.departments.map((d, i) => [d.id, d.sort * 1000 + i]))
@@ -144,6 +162,7 @@ function Portal() {
   }, [ov, classes])
 
   const publishReady = async () => {
+    const notify = notifyStart()
     const ok = await confirm({
       title: 'نشر النتائج الجاهزة',
       message: (
@@ -160,6 +179,7 @@ function Portal() {
             {readyResults.length > 8 && <li>و{readyResults.length - 8} أخرى…</li>}
           </ul>
           <p className="text-muted">يرى كل طالب تقديراته وحالته النهائية فقط (دون درجات). السعي لا يُنشر بهذا الزر.</p>
+          {notifyBox(notify, 'بأن النتيجة جاهزة للعرض، بلا ذكر الحالة')}
         </div>
       ),
       confirmText: 'نشر الكل',
@@ -168,16 +188,18 @@ function Portal() {
     setBusy('ready-all')
     const base = `${window.location.origin}${window.location.pathname}`
     let done = 0
+    const phones = phoneCount()
     try {
       for (const { c, item } of readyResults) {
         const snapshots = await snapshotsFor(c, item.term, item.kind)
-        await backend.portalPublish({ ...keyOf(c), term: item.term, kind: item.kind, exam_url: base, snapshots })
+        phones.add(c, (await backend.portalPublish({ ...keyOf(c), term: item.term, kind: item.kind, exam_url: base, snapshots, ...(canNotify && { notify: notify.current }) })).notified)
         done++
       }
-      toast.success(`نُشرت ${counted(done, 'نتيجة واحدة', 'نتيجتان', 'نتائج', 'نتيجة')} للطلبة`)
+      toast.success(`نُشرت ${counted(done, 'نتيجة واحدة', 'نتيجتان', 'نتائج', 'نتيجة')} للطلبة${phonesText(phones.total())}`)
     } catch (e) {
       toast.error(e)
     } finally {
+      if (phones.total()) void pushNow('نُشرت النتائج')
       await refresh()
       setBusy(null)
     }
@@ -197,6 +219,8 @@ function Portal() {
   }, [ov, dept])
 
   const republishList = async (list: { c: PortalClassInfo; item: (typeof PORTAL_ITEMS)[number] }[], mode: 'stale' | 'all') => {
+    // إعادة احتساب الكل تقنية في الغالب: لا ترنّ لها الهواتف ما لم يُؤشَّر الخيار
+    const notify = mode === 'all' ? { current: false } : notifyStart()
     const ok = await confirm({
       title: mode === 'stale' ? 'تحديث كل ما تغيّر بعد النشر' : 'إعادة احتساب كل النتائج المنشورة',
       message: (
@@ -221,6 +245,7 @@ function Portal() {
             ))}
             {list.length > 8 && <li>و{list.length - 8} أخرى…</li>}
           </ul>
+          {notifyBox(notify, 'الذين تغيّر لهم شيء وحدهم، بلا ذكر الدرجة أو الحالة')}
         </div>
       ),
       confirmText: mode === 'stale' ? 'تحديث الكل' : 'إعادة النشر',
@@ -229,16 +254,18 @@ function Portal() {
     setBusy(mode === 'stale' ? 'stale-all' : 'republish-all')
     const base = `${window.location.origin}${window.location.pathname}`
     let done = 0
+    const phones = phoneCount()
     try {
       for (const { c, item } of list) {
         const snapshots = await snapshotsFor(c, item.term, item.kind)
-        await backend.portalPublish({ ...keyOf(c), term: item.term, kind: item.kind, exam_url: base, snapshots })
+        phones.add(c, (await backend.portalPublish({ ...keyOf(c), term: item.term, kind: item.kind, exam_url: base, snapshots, ...(canNotify && { notify: notify.current }) })).notified)
         done++
       }
-      toast.success(`حُدّث نشر ${counted(done, 'عنصر واحد', 'عنصرين', 'عناصر', 'عنصراً')}`)
+      toast.success(`حُدّث نشر ${counted(done, 'عنصر واحد', 'عنصرين', 'عناصر', 'عنصراً')}${phonesText(phones.total())}`)
     } catch (e) {
       toast.error(e)
     } finally {
+      if (phones.total()) void pushNow('حُدّث النشر')
       await refresh()
       setBusy(null)
     }
@@ -250,6 +277,7 @@ function Portal() {
     try {
       const k = keyOf(c)
       const snapshots = await snapshotsFor(c, term, kind)
+      const notify = notifyStart()
       const ok = await confirm({
         title: `${republish ? 'تحديث نشر' : 'نشر'} ${label}`,
         message: (
@@ -262,14 +290,16 @@ function Portal() {
                 ? 'سيرى كل طالب مجموع سعيه في كل مادة فقط (دون تفصيل النظري والعملي)، في المواد التي اعتمدت اللجنة سعيها. تظهر بقية المواد «لم يُرصد بعد» حتى يُعتمد سعيها، ثم تظهر علامة «تغيّرت بعد النشر» فيُحدَّث النشر.'
                 : 'سيرى كل طالب تقديراته وحالته النهائية فقط (دون درجات)، من القوائم المعتمدة.'}
             </p>
+            {notifyBox(notify, kind === 'coursework' ? 'باسم المادة التي نُشر سعيها، بلا الدرجة' : republish ? 'الذين تغيّرت نتيجتهم وحدهم، بلا ذكر الحالة' : `«${label} جاهزة للعرض»، بلا ذكر الحالة`)}
           </div>
         ),
         confirmText: republish ? 'تحديث النشر' : 'نشر للطلبة',
       })
       if (!ok) return
       const base = `${window.location.origin}${window.location.pathname}`
-      const r = await backend.portalPublish({ ...k, term, kind, exam_url: base, snapshots })
-      toast.success(`نُشر ${label} لـ ${ofStudents(r.students)}`)
+      const r = await backend.portalPublish({ ...k, term, kind, exam_url: base, snapshots, ...(canNotify && { notify: notify.current }) })
+      toast.success(`نُشر ${label} لـ ${ofStudents(r.students)}${phonesText(r.notified)}`)
+      if (r.notified) void pushNow(`نُشر ${label}`)
       await refresh()
     } catch (e) {
       toast.error(e)

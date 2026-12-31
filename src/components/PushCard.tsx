@@ -1,17 +1,35 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { BellRing, Copy, ExternalLink, Send } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { useSchemaOutdated } from '../app/queries'
 import { backend } from '../data'
 import { studentsText } from '../lib/format'
 import code from '../../supabase/functions/push/index.ts?raw'
-import { useConfirm, useToast } from './feedback'
-import { Button, Callout, Card, CardHeader, Field, Input, Switch, buttonClass } from './ui'
+import { errorText, useConfirm, useToast } from './feedback'
+import { Button, Callout, Card, CardHeader, Checkbox, Field, Input, Switch, buttonClass } from './ui'
 
 /** حالة إشعارات الهاتف: هل رُبطت، ولمن فُتحت. فارغة قبل تحديث قاعدة البيانات إلى الإصدار 22 */
 export function usePushOverview(enabled = true) {
   const outdated = useSchemaOutdated(enabled, 22)
   return { outdated, ...useQuery({ queryKey: ['push-overview'], queryFn: () => backend.pushOverview(), enabled: enabled && !outdated, staleTime: 60_000, retry: false, refetchInterval: (q) => (q.state.data?.checking ? 2000 : false) }) }
+}
+
+/** الإشعار بما يُنشر وبرد اللجنة: من الإصدار 23 لقاعدة البيانات، فلا يُوعد به قبله */
+export function usePushNews(enabled = true) {
+  const { data } = usePushOverview(enabled)
+  return useSchemaOutdated(enabled, 23) ? undefined : data
+}
+
+/** إرسال ما دخل الطابور الآن. وإن تعذر يُذكر سببه، وتعيده المهمة الدورية. done: ما تم قبله */
+export function usePushNow() {
+  const toast = useToast()
+  return useCallback((done: string) => backend.pushRun().then(() => undefined, (e: unknown) => toast.error(`${done}، ولم يُرسل إشعار الهاتف الآن. ${errorText(e)}`)), [toast])
+}
+
+/** خيار الإشعار داخل نافذة تأكيد: تُقرأ قيمته بعد التأكيد */
+export function NotifyBox({ value, label }: { value: { current: boolean }; label: ReactNode }) {
+  const [on, setOn] = useState(value.current)
+  return <Checkbox checked={on} onChange={(v) => setOn((value.current = v))} label={label} />
 }
 
 const project = /^https:\/\/([a-z0-9]+)\.supabase\.co/.exec((import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? '')?.[1]
@@ -52,8 +70,8 @@ export function PushCard() {
     if (
       !(await confirm(
         opened
-          ? { title: 'فتح الإشعارات لكل الطلبة', message: 'يظهر لكل طالب خيار تفعيل الإشعارات في تطبيقه، وتصل الإعلانات التالية إلى هاتف من فعّلها.', confirmText: 'فتح لكل الطلبة' }
-          : { title: 'إيقاف الإشعارات', message: 'لا يصل إلى هواتف الطلبة إشعار حتى تفتحها من جديد. تبقى الإعلانات في التطبيق كما هي.', confirmText: 'إيقاف' },
+          ? { title: 'فتح الإشعارات لكل الطلبة', message: 'يظهر لكل طالب خيار تفعيل الإشعارات في تطبيقه، ويصل ما تنشره بعدها إلى هاتف من فعّلها.', confirmText: 'فتح لكل الطلبة' }
+          : { title: 'إيقاف الإشعارات', message: 'لا يصل إلى هواتف الطلبة إشعار حتى تفتحها من جديد. ويبقى كل شيء في التطبيق كما هو.', confirmText: 'إيقاف' },
       ))
     )
       return
@@ -64,7 +82,7 @@ export function PushCard() {
     <Card data-push={outdated ? 'outdated' : ov ? (ov.ready ? (ov.opened ? 'open' : 'test') : 'setup') : 'loading'}>
       <CardHeader
         title="إشعارات الهاتف"
-        subtitle="يصل الإعلان إلى هاتف الطالب وإن كان التطبيق مغلقاً"
+        subtitle="تصل الإعلانات والنتائج والسعي إلى هاتف الطالب وإن كان التطبيق مغلقاً"
         icon={<BellRing className="size-5" />}
         actions={ov?.ready && <span className="text-meta text-muted">{ov.students ? `فعّلها ${studentsText(ov.students)}` : 'لم يفعّلها أحد بعد'}</span>}
       />

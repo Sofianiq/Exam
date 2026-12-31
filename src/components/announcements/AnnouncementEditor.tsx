@@ -13,7 +13,7 @@ import { isSuper } from '../../lib/perm'
 import { collegeNow, dayText, examsText, scheduleTitle, shortDept } from '../../lib/schedule'
 import type { Announcement, AnnouncementAudience, AnnouncementInput, AnnouncementKind, AnnouncementLevel, Shift } from '../../lib/types'
 import { errorText, useConfirm, useToast } from '../feedback'
-import { usePushOverview } from '../PushCard'
+import { usePushNow, usePushOverview } from '../PushCard'
 import { Button, Callout, Checkbox, Field, Input, Modal, Segmented, Select, Textarea, cx } from '../ui'
 import { ExamSchedule } from './ExamSchedule'
 import { PortalPreview, type PreviewClass } from './PortalPreview'
@@ -76,6 +76,7 @@ export function AnnouncementEditor({ start, prev, startIssues = [], others, outd
   const live = !!prev && (!prev.publish_at || new Date(prev.publish_at) <= new Date())
   // إشعار الهاتف مع كل جديد: إعلان، أو تعديل يُنبَّه إليه
   const pushQ = usePushOverview(full)
+  const pushNow = usePushNow()
   const canPush = full && !!pushQ.data?.ready && (!live || alert)
   const push = f.push ?? true
 
@@ -101,11 +102,7 @@ export function AnnouncementEditor({ start, prev, startIssues = [], others, outd
       await backend.saveAnnouncement(outdated ? { ...(id && { id }), title, body, level, department_id, audience: who, pinned, expires_at } : { ...r.input, ...(canPush && { push }) })
       const later = f.publish === 'later'
       toast.success(later ? 'جُدول الإعلان، ويظهر في وقته' : prev ? 'تم تحديث الإعلان' : 'تم نشر الإعلان')
-      if (canPush && push && !later)
-        void backend
-          .pushRun()
-          .catch((e) => toast.error(`نُشر الإعلان، ولم يُرسل إشعار الهاتف الآن. ${errorText(e)}`))
-          .then(() => qc.invalidateQueries({ queryKey: ['announcement-reach'] }))
+      if (canPush && push && !later) void pushNow('نُشر الإعلان').then(() => qc.invalidateQueries({ queryKey: ['announcement-reach'] }))
       onSaved(later)
       onClose()
     } catch (e) {

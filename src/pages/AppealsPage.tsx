@@ -6,6 +6,7 @@ import { APPEAL_TONE, appealCounts, appealScopeText, filterAppeals, isOpenAppeal
 import { useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { errorText, useToast } from '../components/feedback'
+import { usePushNews, usePushNow } from '../components/PushCard'
 import { Button, Callout, Card, CardHeader, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, Segmented, Select, StatCard, Textarea, StatusMark, type ShapeKind } from '../components/ui'
 import { backend } from '../data'
 import { fmtDateTime } from '../lib/format'
@@ -256,6 +257,8 @@ const RESPONSES: { value: Exclude<AppealStatus, 'pending'>; label: string }[] = 
 
 function RespondDialog({ appeal, onClose, onDone }: { appeal: GradeAppeal; onClose: () => void; onDone: () => void }) {
   const toast = useToast()
+  const push = usePushNews()
+  const pushNow = usePushNow()
   const [status, setStatus] = useState<Exclude<AppealStatus, 'pending'>>(appeal.status === 'pending' ? 'reviewing' : appeal.status)
   const [text, setText] = useState(appeal.response ?? '')
   const [busy, setBusy] = useState(false)
@@ -266,6 +269,7 @@ function RespondDialog({ appeal, onClose, onDone }: { appeal: GradeAppeal; onClo
     setBusy(true)
     try {
       await backend.respondAppeal(appeal.id, status, text.trim() || null)
+      if (push?.ready) void pushNow('حُفظ الرد')
       toast.success(status === 'reviewing' ? 'حُدّثت حالة الطلب' : status === 'accepted' ? 'قُبل الطلب وأُرسل الرد إلى الطالب' : 'رُفض الطلب وأُرسل الرد إلى الطالب')
       onDone()
     } catch (e) {
@@ -303,6 +307,7 @@ function RespondDialog({ appeal, onClose, onDone }: { appeal: GradeAppeal; onClo
         <Field label={final ? 'رد اللجنة (يظهر للطالب)' : 'ملاحظة للطالب (اختيارية)'} error={missing ? 'اكتب رد اللجنة قبل القبول أو الرفض' : null}>
           <Textarea rows={4} maxLength={1000} value={text} onChange={(e) => setText(e.target.value)} placeholder={final ? 'مثلاً: رُوجعت ورقة الإجابة وعُدّلت الدرجة…' : 'مثلاً: أُحيل الطلب إلى مدرّس المادة.'} />
         </Field>
+        {push?.opened && status !== appeal.status && <p className="text-caption text-muted">يصل إلى هاتف الطالب أن {final ? 'الرد وصل، بلا ذكر القبول أو الرفض' : 'الطلب قيد المراجعة'}، إن كان قد فعّل الإشعارات.</p>}
         {status === 'accepted' && (
           <Callout tone="info">
             قبول الطلب لا يغيّر الدرجة تلقائياً: عدّل الدرجة من قائمة درجات المادة واعتمدها، ثم أعد نشر النتيجة من صفحة «بوابة الطلبة» حتى تظهر للطالب.
