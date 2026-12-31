@@ -1,4 +1,4 @@
-// المواد المستوفاة للراسب الذي يعيد السنة (CLAUDE.md القسم 3-هـ): قواعد مشتركة بين خطة المراجعة والواجهة والوضع التجريبي،
+// المواد المستوفاة للراسب الذي يعيد السنة (CLAUDE.md القسم 3-هـ)، وللعائد من تأجيل الفصل الثاني (القسم 3-و): قواعد مشتركة بين خطة المراجعة والواجهة والوضع التجريبي،
 // مطابقة للدالة keep_passed_subjects في supabase/schema.sql. الاحتساب نفسه في calc.ts وحده.
 import { componentsOf, computeRow, type AnnualOutcome, type CalcSettings, type RowResult } from './calc'
 import { officialGrade } from './carried'
@@ -45,6 +45,22 @@ export function passedOrigin(subject: Subject, g: Grade | undefined, yearLabel: 
     kept_student_id: (r.kept && g.kept_student_id) || g.student_id,
   }
 }
+
+/**
+ * اجتاز كل مواد الفصل الأول في قوائمها المعتمدة: فتأجيله للفصل الثاني وحده (القسم 3-و، المادة 22/رابعاً-ب).
+ * مطابقة للدالة first_term_passed في قاعدة البيانات
+ */
+export function firstTermPassed(subjects: Subject[], gradeOf: (subjectId: string) => Grade | undefined, settings: CalcSettings): boolean {
+  const first = subjects.filter((x) => x.term === 1)
+  return first.length > 0 && first.every((x) => passedOrigin(x, gradeOf(x.id), '', settings) != null)
+}
+
+/**
+ * هل تبقى له درجة ما اجتازه من هذه المادة؟ للراسب كل ما اجتازه (القسم 3-هـ)؛ وللمؤجل مواد الفصل الأول إن اجتازها كلها،
+ * وما كان مستوفياً له قبل تأجيله (القسم 3-و)
+ */
+export const staysKept = (old: Pick<Student, 'status'>, subject: Pick<Subject, 'term'>, g: Pick<Grade, 'kept_year'> | undefined, firstTerm: boolean): boolean =>
+  old.status !== 'postponed' || !!g?.kept_year || (firstTerm && subject.term === 1)
 
 const LATIN = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
 /** مفتاح مطابقة اسم المادة بين سنتين: بلا فرق في الهمزات والأقواس والفواصل، ورقمها منفصل عن كلمتها («الطبية1» = «الطبية (1)») */
@@ -103,6 +119,8 @@ export interface KeptCheck {
   /** سنته السابقة أسبق من الجديدة */
   earlier: boolean
   outcome: AnnualOutcome | string | undefined
+  /** اجتاز كل مواد الفصل الأول (firstTermPassed)، للمؤجل */
+  firstTerm: boolean
   /** ذُكرت المادة في القائمة من قبل */
   again: boolean
   /** له فيها درجة قرار معتمدة هذه السنة */
@@ -121,8 +139,10 @@ export function keptError(x: KeptCheck, settings: CalcSettings): string | null {
   if (student.status !== 'active') return 'غير مستمر في السنة الجديدة'
   if (!old || !x.earlier || old.department_id !== student.department_id || old.stage !== student.stage) return 'سجله السابق ليس في المرحلة نفسها من القسم نفسه'
   if (!sameStudent(student, old)) return 'السجلان ليسا للطالب نفسه'
-  if (x.outcome !== 'fail') return `ليس راسباً في ${x.oldYear}`
+  if (old.status !== 'postponed' && x.outcome !== 'fail') return `ليس راسباً في ${x.oldYear}`
   if (!from || !inClass(old, from)) return `المادة المقابلة لـ «${subject.name}» ليست من مواد صفه في ${x.oldYear}`
+  if (!staysKept(old, from, x.grade, x.firstTerm))
+    return from.term === 1 ? `مؤجل في ${x.oldYear} ولم يجتز كل مواد الفصل الأول` : `مؤجل في ${x.oldYear}، فلا تبقى له درجة «${from.name}» من الفصل الثاني`
   const now = passedOrigin(from, x.grade, x.oldYear, settings)?.mark
   if (now == null) return `لم يجتز «${from.name}» في ${x.oldYear}`
   if (now !== x.mark) return `درجته في «${from.name}» الآن ${fmtNum(now)}، وكانت ${fmtNum(x.mark)} عند المراجعة`

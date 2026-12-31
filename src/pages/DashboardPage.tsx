@@ -437,7 +437,7 @@ function AttentionList({ rows }: { rows: SubjectProgress[] }) {
   )
 }
 
-/** معيدون لم تُثبَّت موادهم المستوفاة: تبقى نتائجهم غير مكتملة، ويُطالَب التدريسيون بدرجاتهم (CLAUDE.md القسم 3-هـ) */
+/** معيدون أو عائدون من التأجيل لم تُثبَّت موادهم المستوفاة: تبقى نتائجهم غير مكتملة، ويُطالَب التدريسيون بدرجاتهم (CLAUDE.md القسمان 3-هـ و3-و) */
 function RepeatersNotice() {
   const s = useSession()
   const alerts = useRepeaterAlerts(s.yearId, canViewAll(s.profile) || s.profile.role === 'head').data ?? []
@@ -450,7 +450,7 @@ function RepeatersNotice() {
         <BookCheck className="mt-0.5 size-4 shrink-0 text-warning" />
         <span className="min-w-0 flex-1">
           <span className="block text-body font-medium text-ink">
-            {waiting ? `مواد مستوفاة لم تُثبَّت لـ ${ofStudents(waiting)} من المعيدين` : `درجات مستوفاة تغيّر أصلها لـ ${ofStudents(stale)} من المعيدين`}
+            {waiting ? `مواد مستوفاة لم تُثبَّت لـ ${ofStudents(waiting)}` : `درجات مستوفاة تغيّر أصلها لـ ${ofStudents(stale)}`}
           </span>
           <span className="block text-meta text-muted">
             {waiting ? 'تبقى نتائجهم غير مكتملة حتى تُثبَّت من صفحة «ترحيل الطلبة».' : 'صُحّحت درجاتهم في السنة السابقة بعد تثبيتها. راجعها في صفحة «ترحيل الطلبة».'}

@@ -67,7 +67,7 @@ export interface DemoDB {
   sessionUserId: string | null
 }
 
-export const DEMO_VERSION = 15
+export const DEMO_VERSION = 16
 export const DEMO_PASSWORD = '123456'
 
 function mulberry32(seed: number) {
@@ -662,6 +662,7 @@ function addCriticalClass({ students, subjects, grades, iso }: Pick<DemoDB, 'stu
 /**
  * راسبان من التخدير المسائي (المرحلة الأولى، 2025-2026) يعيدان السنة في صفهما الجديد، لبطاقة «المعيدون» في صفحة «ترحيل الطلبة»:
  * الأول ينتظر تثبيت مواده المستوفاة وأُدخل له سعي في إحداها، والثاني ثُبّتت مواده. ومادة تغيّر اسمها بين السنتين يحدد المستخدم مقابلها.
+ * ومعهما عائد من تأجيل الفصل الثاني، اجتاز الفصل الأول كله قبل تأجيله (CLAUDE.md القسم 3-و).
  * لها مولّد أرقام مستقل فلا تتغير بقية البيانات.
  */
 function addRepeaters({ students, subjects, grades, iso }: Pick<DemoDB, 'students' | 'subjects' | 'grades'> & { iso: (minutesAgo: number) => string }) {
@@ -710,9 +711,20 @@ function addRepeaters({ students, subjects, grades, iso }: Pick<DemoDB, 'student
     })
   })
   const [first, other] = [before[2], before[5]]
+  const back = mulberry32(20261232)
+  const [awayName] = makeNames(back, 1)
+  const away: Student = { ...at('y-2025', 1), id: 'st-ans-old-9', seq: 9, full_name: awayName, status: 'postponed', gender: FEMALE.includes(awayName.split(' ')[0]) ? 'female' : 'male', notes: null, verify_code: demoVerifyCode(back) }
+  students.push(away)
+  for (const s of past.filter((x) => x.term === 1)) {
+    const v = (max: number) => (max > 0 ? Math.round(max * (0.66 + back() * 0.2)) : null)
+    grades.push({
+      subject_id: s.id, student_id: away.id, cw_theory: v(cwTheoryMax(s)), cw_practical: v(s.cw_practical_max), final_practical: v(s.practical_max), final_theory: v(s.final_max),
+      special: null, note: null, r2_final_practical: null, r2_final_theory: null, r2_special: null, updated_at: old, updated_by: null, cw_updated_at: old,
+    })
+  }
   classOf(at('y-2026', 2), 'st-ans2', before.filter((x) => x !== first && x !== other).map((x) => x.full_name))
   subjectsOf(at('y-2026', 2), 'sb-ans2', false)
-  const today = classOf(at('y-2026', 1), 'st-ans1', [first.full_name, other.full_name, ...makeNames(rand, 9)].sort((a, b) => a.localeCompare(b, 'ar')))
+  const today = classOf(at('y-2026', 1), 'st-ans1', [first.full_name, other.full_name, away.full_name, ...makeNames(rand, 9)].sort((a, b) => a.localeCompare(b, 'ar')))
   const subs = subjectsOf(at('y-2026', 1), 'sb-ans1', false)
   subs[5].name = 'أساسيات الحاسوب'
   const mark = (s: Subject, st: Student, v: Partial<Grade>) =>

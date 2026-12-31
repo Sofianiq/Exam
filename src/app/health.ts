@@ -277,10 +277,10 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
       })
   }
 
-  // المعيدون (CLAUDE.md القسم 3-هـ): مواد اجتازوها ولم تُثبَّت، وما تغيّر أصله بعد تثبيته
+  // المعيدون والعائدون من التأجيل (CLAUDE.md القسمان 3-هـ و3-و): مواد اجتازوها ولم تُثبَّت، وما تغيّر أصله بعد تثبيته
   for (const [kind, level, pick, title, detail] of [
-    ['kept_waiting', 'warning', (x: RepeaterAlert) => x.waiting, (n: number) => `مواد مستوفاة لم تُثبَّت لـ ${ofStudents(n)} من المعيدين`, 'اجتازوها في السنة السابقة ولا يعيدونها. تبقى نتائجهم غير مكتملة حتى تُثبَّت'],
-    ['kept_stale', 'error', (x: RepeaterAlert) => x.stale > 0, (n: number) => `درجات مستوفاة تخالف أصلها لـ ${ofStudents(n)} من المعيدين`, 'تغيّرت درجاتهم في السنة السابقة بعد تثبيتها، أو لم تعد مجتازة. راجعها ثم ثبّتها من جديد أو ألغِ تثبيتها'],
+    ['kept_waiting', 'warning', (x: RepeaterAlert) => x.waiting, (n: number) => `مواد مستوفاة لم تُثبَّت لـ ${ofStudents(n)}`, 'اجتازوها في السنة السابقة ولا يعيدونها. تبقى نتائجهم غير مكتملة حتى تُثبَّت'],
+    ['kept_stale', 'error', (x: RepeaterAlert) => x.stale > 0, (n: number) => `درجات مستوفاة تخالف أصلها لـ ${ofStudents(n)}`, 'تغيّرت درجاتهم في السنة السابقة بعد تثبيتها، أو لم تعد مجتازة. راجعها ثم ثبّتها من جديد أو ألغِ تثبيتها'],
   ] as const) {
     const byRepeaters = new Map<string, RepeaterAlert[]>()
     for (const x of (input.repeaters ?? []).filter(pick)) {

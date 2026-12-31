@@ -5,7 +5,7 @@ import type { AcademicYear, Department, Grade, Settings, Student, Subject } from
 import { slipModel } from '../components/ResultSlip'
 import { subjectNeed } from '../lib/decisions'
 import { runHealthCheck } from './health'
-import { buildKeptPlan, keptRows, linkKey, linkRows, repeatersOf, type KeptInput } from './kept'
+import { buildKeptPlan, keptRows, linkKey, linkRows, keepersOf, sameStageOf, type KeptInput } from './kept'
 import { masterCell, masterGroups } from './masterLayout'
 import { buildOfficialGroups, toPrinted } from './official'
 import { verifyOfficial } from './officialVerify'
@@ -188,15 +188,93 @@ describe('خطة المواد المستوفاة للمعيد', () => {
   })
 })
 
-describe('من هو المعيد', () => {
-  const items = (rows: V[], target: Student[]) =>
-    buildPromotionPlan({ from: year25(rows), earlier: [], target: { year: Y26, students: target }, settings, departments }).classes.flatMap((c) => c.items)
+describe('العائد من تأجيل الفصل الثاني (القسم 3-و)', () => {
+  const away = student('s1', Y25, { status: 'postponed' })
+  const none: V = {}
+  /** خطة مؤجل سُجل في مرحلته من جديد: درجاته في السنة المنتهية بترتيب المواد (أربع في كل فصل) */
+  const back = (rows: V[], { list = subjects25, ...over }: Partial<KeptInput> & { list?: Subject[] } = {}) =>
+    buildKeptPlan({ repeaters: [{ student: away, record, outcome: 'postponed' }], from: year25(rows, list, away), now: { subjects: classSubjects(Y26), grades: [] }, settings, ...over })
+
+  it('T81: اجتاز كل مواد الفصل الأول ← مستوفٍ لها بدرجاتها النهائية، ويؤدي مواد الفصل الثاني بلا أي درجة سابقة', () => {
+    const [p] = back([ok, late, decided, ok, none, none, none, none])
+    expect(p.keep.map((x) => [x.subject.name, x.mark, x.year])).toEqual([
+      ['علم الأحياء 1', 67, '2025-2026'],
+      ['الكيمياء', 55, '2025-2026'],
+      ['التشريح', 50, '2025-2026'],
+      ['اللغة الإنجليزية', 67, '2025-2026'],
+    ])
+    expect(p.repeat.map((x) => [x.subject.name, x.mark, x.unmatched])).toEqual([
+      ['علم الأحياء 2', '', false],
+      ['الحاسوب', '', false],
+      ['الفسلجة', '', false],
+      ['حقوق الإنسان', '', false],
+    ])
+    expect([p.outcome, p.blocked, p.broken, p.spare]).toEqual(['postponed', null, [], []])
+    expect(keptRows([p])).toHaveLength(4)
+  })
+
+  it('T83: بقيت عليه مادة من الفصل الأول، أو قائمة منه لم تُعتمد ← لا تُنقل له درجة ويُعرض سببه', () => {
+    const [lost] = back([ok, bad, ok, ok, none, none, none, none])
+    expect([lost.keep, lost.blocked]).toEqual([[], 'لم يجتز من مواد الفصل الأول: الكيمياء'])
+    expect(keptRows([lost])).toEqual([])
+    const open = subjects25.map((x, i) => (i === 3 ? { ...x, status: 'submitted' as const } : x))
+    expect(back([ok, ok, ok, ok, none, none, none, none], { list: open }).map((p) => [p.keep, p.blocked])).toEqual([[[], 'لم تُعتمد من قوائم الفصل الأول: اللغة الإنجليزية']])
+    // من أجّل السنة كلها، أو لم يجتز شيئاً: ليس في البطاقة ما يُعرض له
+    expect(back([none, none, none, none, none, none, none, none])).toEqual([])
+    expect(back([{ cw_theory: 20 }, bad, none, none, none, none, none, none])).toEqual([])
+  })
+
+  it('T84: درجة أُدخلت له في الفصل الثاني قبل تأجيله لا تُنقل ولو بلغت النجاح، ولا يُسأل عن مقابل مواده', () => {
+    const [p] = back([ok, ok, ok, ok, ok, { cw_theory: 30 }, none, none])
+    expect(names(p.keep)).toHaveLength(4)
+    expect(p.repeat.map((x) => x.subject.name)).toEqual(['علم الأحياء 2', 'الحاسوب', 'الفسلجة', 'حقوق الإنسان'])
+    const now = classSubjects(Y26, ['علم الأحياء 1', 'كيمياء عامة', 'التشريح', 'اللغة الإنجليزية', 'علم الأحياء 2', 'مبادئ الحاسبات', 'الفسلجة', 'حقوق الإنسان'])
+    const plans = back([ok, ok, ok, ok, ok, none, none, none], { now: { subjects: now, grades: [] } })
+    expect(linkRows(plans).map((r) => [r.subject.name, r.options.map((o) => o.name)])).toEqual([['كيمياء عامة', ['الكيمياء']]])
+  })
+
+  it('T85: معيد أُجّلت دراسته يبقى مستوفياً لما كان مستوفياً له من الفصلين، ولو لم يجتز الفصل الأول كله', () => {
+    const before: V = { final_override: 71, kept_year: '2024-2025', kept_subject_id: 'y24/1', kept_student_id: 's0' }
+    const [p] = back([before, bad, ok, ok, before, none, none, none])
+    expect(p.keep.map((x) => [x.subject.name, x.mark, x.year])).toEqual([
+      ['علم الأحياء 1', 71, '2024-2025'],
+      ['علم الأحياء 2', 71, '2024-2025'],
+    ])
+    expect(p.blocked).toBe('لم يجتز من مواد الفصل الأول: الكيمياء')
+  })
+
+  it('صُحّحت درجة من الفصل الأول بعد التثبيت فلم يعد مجتازاً له كله: لا يُثبَّت له شيء، وتظهر المثبتة ليُلغى تثبيتها', () => {
+    const now = classSubjects(Y26)
+    const kept = (i: number, mark: number): Grade => grade(now[i], record, { final_override: mark, kept_year: '2025-2026', kept_subject_id: `y25/morning/${i}`, kept_student_id: 's1' })
+    const [p] = back([ok, bad, ok, ok, none, none, none, none], { now: { subjects: now, grades: [kept(0, 67), kept(1, 60)] } })
+    expect([p.keep, p.kept, p.broken.map((x) => x.name), p.blocked]).toEqual([[], [], ['علم الأحياء 1', 'الكيمياء'], 'لم يجتز من مواد الفصل الأول: الكيمياء'])
+  })
+
+  it('صفه الجديد بلا مواد بعد: يظهر لتُضاف، ومن لا يبقى له شيء لا يظهر', () => {
+    expect(back([ok, ok, ok, ok, none, none, none, none], { now: { subjects: [], grades: [] } })[0]).toMatchObject({ empty: true, keep: [], blocked: null })
+    expect(back([none, none, none, none, none, none, none, none], { now: { subjects: [], grades: [] } })).toEqual([])
+  })
+})
+
+describe('من تبقى له درجات', () => {
+  const keepers = (rows: V[], target: Student[], st = old) => {
+    const from = year25(rows, subjects25, st)
+    const plan = buildPromotionPlan({ from, earlier: [], target: { year: Y26, students: target }, settings, departments })
+    return keepersOf(sameStageOf(plan.classes.flatMap((c) => c.items)), from, settings).map((x) => [x.student.id, x.record.id])
+  }
   it('الراسب المسجل في مرحلته وقسمه؛ لا الناجح، ولا من سُجل في مرحلة أخرى، ولا المنسحب', () => {
-    expect(repeatersOf(items(FAILED, [record])).map((x) => [x.student.id, x.record.id])).toEqual([['s1', 'n1']])
-    expect(repeatersOf(items(FAILED, []))).toEqual([])
-    expect(repeatersOf(items(FAILED, [student('n1', Y26, { stage: 2 })]))).toEqual([])
-    expect(repeatersOf(items(FAILED, [student('n1', Y26, { status: 'withdrawn' })]))).toEqual([])
-    expect(repeatersOf(items(Array(8).fill(ok), [record]))).toEqual([])
+    expect(keepers(FAILED, [record])).toEqual([['s1', 'n1']])
+    expect(keepers(FAILED, [])).toEqual([])
+    expect(keepers(FAILED, [student('n1', Y26, { stage: 2 })])).toEqual([])
+    expect(keepers(FAILED, [student('n1', Y26, { status: 'withdrawn' })])).toEqual([])
+    expect(keepers(Array(8).fill(ok), [record])).toEqual([])
+  })
+
+  it('والمؤجل إن اجتاز الفصل الأول كله، أو كان مستوفياً لمادة قبل تأجيله (القسم 3-و)', () => {
+    const away = student('s1', Y25, { status: 'postponed' })
+    expect(keepers([ok, ok, late, ok, {}, {}, {}, {}], [record], away)).toEqual([['s1', 'n1']])
+    expect(keepers([ok, bad, ok, ok, {}, {}, {}, {}], [record], away)).toEqual([])
+    expect(keepers([bad, bad, bad, bad, { final_override: 60, kept_year: '2024-2025' }, {}, {}, {}], [record], away)).toEqual([['s1', 'n1']])
   })
 })
 
@@ -255,7 +333,7 @@ describe('المستوفاة في بقية النظام', () => {
     const fourth = run(grades([bad, ok, ok]), 4)
     expect(fourth.groups[0].lists.fail.map((x) => x.id)).toEqual(['n1'])
     expect(fourth.report.differences).toEqual([])
-    // نصف المواد من كل مواد الصف (حتى يُحسم): 3 من 8 لا تمنع الدور الثاني، والاحتسابان متفقان
+    // T79: نصف المواد من كل مواد صفه: 3 من 8 لا تمنع الدور الثاني، والاحتسابان متفقان
     const three = run(grades([bad, bad, bad]))
     expect(three.groups[0].lists.fail.map((x) => [x.id, x.count])).toEqual([['n1', '3']])
     expect(three.report.differences).toEqual([])

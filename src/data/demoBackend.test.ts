@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { buildKeptPlan, keptRows, linkKey, repeatersOf, type SubjectLinks } from '../app/kept'
+import { buildKeptPlan, keptRows, linkKey, sameStageOf, type SubjectLinks } from '../app/kept'
 import { buildPromotionPlan, promotionRows } from '../app/promotion'
 import { DemoBackend } from './demoBackend'
 import { DEMO_PASSWORD } from './demoSeed'
@@ -693,16 +693,17 @@ describe('ترحيل الطلبة إلى السنة الجديدة (كما في 
 
 describe('المواد المستوفاة للراسب المعيد (كما في قاعدة البيانات، القسم 3-هـ)', () => {
   const [Y25, Y26] = [{ id: 'y-2025', label: '2025-2026' }, { id: 'y-2026', label: '2026-2027' }]
-  /** المعيدون كما تعرضهم صفحة «ترحيل الطلبة»: الأول ينتظر التثبيت، والثاني ثُبّتت مواده */
+  /** المعيدون كما تعرضهم صفحة «ترحيل الطلبة»: الأول ينتظر التثبيت، والثاني ثُبّتت مواده؛ ومعهما عائد من تأجيل الفصل الثاني */
   const load = async (links: SubjectLinks = {}) => {
     const subjects = await b.listSubjects({ year_id: Y25.id })
     const now = await b.listSubjects({ year_id: Y26.id })
     const from = { year: Y25, subjects, students: await b.listYearStudents(Y25.id), grades: await b.getGrades(subjects.map((x) => x.id)) }
     const settings = await b.getSettings()
     const plan = buildPromotionPlan({ from, earlier: [], target: { year: Y26, students: await b.listYearStudents(Y26.id) }, settings, departments: await b.listDepartments() })
-    const repeaters = repeatersOf(plan.classes.flatMap((c) => c.items))
+    const repeaters = sameStageOf(plan.classes.flatMap((c) => c.items))
     const list = buildKeptPlan({ repeaters, from, now: { subjects: now, grades: await b.getGrades(now.map((x) => x.id)) }, settings, links })
-    return { list, waiting: list.find((x) => x.keep.length)!, settled: list.find((x) => x.kept.length)!, subjects, now }
+    const repeating = list.filter((x) => x.outcome === 'fail')
+    return { list: repeating, waiting: repeating.find((x) => x.keep.length)!, settled: repeating.find((x) => x.kept.length)!, away: list.find((x) => x.outcome === 'postponed')!, subjects, now }
   }
 
   it('T69 وT74 وT75: يثبّت ما اجتازه، ويمسح ما أُدخل له قبله، ويطابق مادة تغيّر اسمها', async () => {
@@ -713,7 +714,7 @@ describe('المواد المستوفاة للراسب المعيد (كما في
     expect(x.waiting.repeat.filter((r) => r.unmatched).map((r) => r.subject.name)).toEqual(['أساسيات الحاسوب'])
     expect(x.waiting.keep.filter((k) => k.entered).map((k) => k.subject.name)).toEqual(['البايولوجي'])
     expect([x.settled.kept.length, x.settled.keep.length]).toEqual([12, 0])
-    expect((await b.repeaterAlerts(Y26.id)).map((a) => [a.student_id, a.waiting, a.stale])).toEqual([[x.waiting.record.id, true, 0]])
+    expect((await b.repeaterAlerts(Y26.id)).map((a) => [a.student_id, a.waiting, a.stale]).sort()).toEqual([[x.waiting.record.id, true, 0], [x.away.record.id, true, 0]].sort())
     // يختار المستخدم مقابل المادة التي تغيّر اسمها، فتصير لمن ثُبّتت مواده أيضاً
     const link = { [linkKey(x.waiting.repeat.find((r) => r.unmatched)!.subject, x.waiting.student)]: x.waiting.spare[0].id }
     const y = await load(link)
@@ -721,7 +722,7 @@ describe('المواد المستوفاة للراسب المعيد (كما في
     expect(await b.keepPassed(keptRows(y.list))).toBe(13)
     const z = await load()
     expect(z.list.map((p) => [p.keep.length, p.kept.length, p.repeat.length]).sort()).toEqual([[0, 12, 4], [0, 13, 3]])
-    expect(await b.repeaterAlerts(Y26.id)).toEqual([])
+    expect((await b.repeaterAlerts(Y26.id)).map((a) => a.student_id)).toEqual([x.away.record.id])
     const g = (await b.getGrades([x.waiting.keep.find((k) => k.entered)!.subject.id])).find((r) => r.student_id === x.waiting.record.id)!
     expect(g).toMatchObject({ cw_theory: null, cw_practical: null, kept_year: '2025-2026', kept_student_id: x.waiting.student.id })
     await login('admin')
@@ -773,7 +774,7 @@ describe('المواد المستوفاة للراسب المعيد (كما في
     const { settled } = await load()
     const { subject } = settled.kept[0]
     const p = (await b.listProgress(Y26.id)).find((x) => x.subject_id === subject.id)!
-    expect([p.n_students, p.n_kept]).toEqual([10, 1])
+    expect([p.n_students, p.n_kept]).toEqual([11, 1])
     const owner = (await b.listProfiles()).find((x) => x.id === subject.teacher_ids[0])!
     await login(owner.username)
     expect((await b.getGrades([subject.id])).find((g) => g.student_id === settled.record.id)).toMatchObject({ kept_year: '2025-2026', final_override: null })
@@ -790,6 +791,35 @@ describe('المواد المستوفاة للراسب المعيد (كما في
     await b.deleteSubject(first.subject.id)
     await b.saveSubject({ ...copy, code: null })
     expect((await b.repeaterAlerts(Y26.id)).find((a) => a.student_id === settled.record.id)).toMatchObject({ waiting: true, stale: 0 })
+  })
+
+  it('T81 وT83 وT84: العائد من تأجيل الفصل الثاني تبقى له درجات الفصل الأول وحدها، وبشرط أن يجتازه كله', async () => {
+    await login('committee')
+    const { away, subjects } = await load()
+    expect([away.keep.length, away.repeat.length, away.blocked, away.spare.map((s) => s.name)]).toEqual([8, 8, null, ['مبادئ الحاسوب']])
+    expect(away.keep.every((x) => x.subject.term === 1 && x.year === '2025-2026')).toBe(true)
+    // درجة من الفصل الثاني لا تُنقل، ولو أُدخلت له قبل تأجيله ناجحة
+    const rows = keptRows([away])
+    const second = subjects.find((s) => s.department_id === 'd-ans' && s.term === 2 && s.name === 'التشريح 2')!
+    const target = away.repeat.find((x) => x.subject.name === second.name)!.subject
+    await login('admin')
+    await b.saveGrades(second.id, [{ student_id: away.student.id, cw_theory: 20, cw_practical: 12, final_practical: 20, final_theory: 30 }], 'قبل تأجيله')
+    await expect(b.keepPassed([...rows, { ...rows[0], subject_id: target.id, from_subject_id: second.id, mark: 82 }])).rejects.toThrow(/فلا تبقى له درجة «التشريح 2» من الفصل الثاني/)
+    // مادة من الفصل الأول لم تعد مجتازة: لا يبقى له شيء
+    const { from } = away.keep[0]
+    const was = (await b.getGrades([from.id])).find((g) => g.student_id === away.student.id)!
+    await b.saveGrades(from.id, [{ student_id: away.student.id, final_theory: 0, final_practical: 0 }], 'تصحيح')
+    await expect(b.keepPassed(rows.slice(1))).rejects.toThrow(/مؤجل في 2025-2026 ولم يجتز كل مواد الفصل الأول/)
+    expect((await load()).away).toMatchObject({ keep: [], blocked: `لم يجتز من مواد الفصل الأول: ${from.name}` })
+    expect((await b.repeaterAlerts(Y26.id)).some((a) => a.student_id === away.record.id)).toBe(false)
+    await b.saveGrades(from.id, [{ student_id: away.student.id, final_theory: was.final_theory, final_practical: was.final_practical }], 'إعادتها')
+    expect(await b.keepPassed(rows)).toBe(8)
+    const after = (await load()).away
+    expect([after.keep.length, after.kept.length]).toEqual([0, 8])
+    // صُحّحت بعد التثبيت: كل ما ثُبّت له يحتاج إلى مراجعة
+    await b.saveGrades(from.id, [{ student_id: away.student.id, final_theory: 0, final_practical: 0 }], 'تصحيح')
+    expect((await b.repeaterAlerts(Y26.id)).find((a) => a.student_id === away.record.id)).toMatchObject({ waiting: false, stale: 8 })
+    expect((await load()).away.broken).toHaveLength(8)
   })
 
   it('الأصل الذي تغيّر بعد التثبيت يظهر للمراجعة، والصلاحية للإدارة واللجنة ومقرر القسم', async () => {

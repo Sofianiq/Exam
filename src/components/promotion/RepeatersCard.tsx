@@ -25,15 +25,18 @@ interface Props {
   target: AcademicYear
   /** يُسمح بالتنفيذ: قاعدة البيانات محدَّثة، والنتائج مطابقة لإعادة احتسابها */
   act: boolean
+  /** قاعدة البيانات تعرف العائد من تأجيل الفصل الثاني (الإصدار 19) */
+  actReturning: boolean
   /** قرأ الخادم درجة غير التي في الصفحة: تُقرأ نتائج السنة المنتهية من جديد */
   onStale: () => Promise<unknown>
 }
 
 /**
  * المعيدون (CLAUDE.md القسم 3-هـ): ما اجتازه الراسب تبقى درجته في سجله الجديد، ويعيد ما رسب فيه وحده.
+ * ومعهم من أجّل الفصل الثاني وحده (القسم 3-و): تبقى له درجات الفصل الأول، ويؤدي الثاني.
  * تُعرض القائمة للمراجعة، ولا يُثبَّت شيء قبل أن ينفّذها المستخدم.
  */
-export function RepeatersCard({ registered: repeaters, from, target, act, onStale }: Props) {
+export function RepeatersCard({ registered: repeaters, from, target, act, actReturning, onStale }: Props) {
   const s = useSession()
   const toast = useToast()
   const confirm = useConfirm()
@@ -68,18 +71,20 @@ export function RepeatersCard({ registered: repeaters, from, target, act, onStal
     return { plans: buildKeptPlan({ ...input, links }), rows: linkRows(buildKeptPlan(input)) }
   }, [q.data, repeaters, from, settings, links])
 
-  // من لم يرسب يظهر إن كانت له مواد مثبتة ثم صُحّحت نتيجته: يُعرف بعد قراءة درجاته
-  if (q.data ? !plans.length : !repeaters.some((r) => r.outcome === 'fail')) return null
+  // غير الراسب يظهر إن بقيت له درجات من فصله الأول، أو كانت له مواد مثبتة ثم صُحّحت نتيجته: يُعرف بعد قراءة درجاته
+  if (q.data ? !plans.length : !repeaters.some((r) => r.outcome === 'fail' || (q.isError && r.outcome === 'postponed'))) return null
   const [fromLabel, toLabel] = [yearLabel(from.year.label), yearLabel(target.label)]
   /** ما ينتظر التثبيت ويملك المستخدم تثبيته (القائمة المرسلة للجنة والإدارة) */
-  const ready = (p: RepeaterPlan) => p.keep.filter((x) => canKeepIn(s.profile, x.subject))
+  const ready = (p: RepeaterPlan) => (isAway(p) && !actReturning ? [] : p.keep.filter((x) => canKeepIn(s.profile, x.subject)))
   const chosenOf = (list: RepeaterPlan[]) => list.filter((p) => !unticked.has(p.record.id)).map((p) => ({ ...p, keep: ready(p) })).filter((p) => p.keep.length > 0)
   const chosen = act ? chosenOf(plans) : []
   const count = (list: { keep: KeptItem[] }[]) => list.reduce((n, p) => n + p.keep.length, 0)
-  const needsWork = (p: RepeaterPlan) => p.keep.length > 0 || p.broken.length > 0 || p.outcome !== 'fail'
+  const needsWork = (p: RepeaterPlan) => p.keep.length > 0 || p.broken.length > 0 || isSettled(p)
   const sorted = [...plans].sort((a, b) => Number(needsWork(b)) - Number(needsWork(a)))
   const waiting = plans.filter(needsWork).length
   const shown = all ? sorted : sorted.slice(0, SHORT)
+  const away = plans.filter(isAway).length
+  const who = !away ? 'المعيدون' : away === plans.length ? 'العائدون من التأجيل' : 'المعيدون والعائدون من التأجيل'
 
   /** يثبّت القائمة كما هي في الخادم لحظة التأكيد: ما أُدخل بعد فتح الصفحة يظهر قبل مسحه */
   const run = async (pick: (list: RepeaterPlan[]) => (Repeater & { keep: KeptItem[] })[]) => {
@@ -110,10 +115,11 @@ export function RepeatersCard({ registered: repeaters, from, target, act, onStal
   return (
     <Card data-repeaters={waiting}>
       <CardHeader
-        title={q.data ? `المعيدون (${plans.length})` : 'المعيدون'}
+        title={q.data ? `${who} (${plans.length})` : who}
         subtitle={
           <>
-            رسبوا في {fromLabel} وسُجلوا في المرحلة نفسها. تبقى لكل منهم درجات المواد التي اجتازها، ويعيد ما رسب فيه وحده بسعي وامتحان جديدين.
+            {away < plans.length && `رسبوا في ${fromLabel} وسُجلوا في المرحلة نفسها: تبقى لكل منهم درجات المواد التي اجتازها، ويعيد ما رسب فيه وحده بسعي وامتحان جديدين.`}
+            {away > 0 && ` ومن أجّل الفصل الثاني في ${fromLabel} تبقى له درجات الفصل الأول إن اجتازه كله، ويؤدي الثاني.`}
           </>
         }
       />
@@ -130,6 +136,7 @@ export function RepeatersCard({ registered: repeaters, from, target, act, onStal
                 key={p.record.id}
                 p={p}
                 ready={ready(p).length}
+                waitsForUpdate={act && isAway(p) && !actReturning && p.keep.length > 0}
                 ticked={act && ready(p).length > 0 ? !unticked.has(p.record.id) : null}
                 onTick={(on) =>
                   setUnticked((old) => {
@@ -196,7 +203,7 @@ function Links({ rows, links, from, disabled, onChange }: { rows: LinkRow[]; lin
   return (
     <div className="space-y-3 border-b border-line bg-surface-2/50 px-5 py-4" data-kept-links={rows.length}>
       <p className="max-w-[75ch] text-meta text-ink">
-        {rows.length === 1 ? 'مادة في الصف الجديد لا مقابل لها بالاسم' : 'مواد في الصف الجديد لا مقابل لها بالاسم'} في {from}. إن كانت المادة نفسها باسم آخر فاختر مقابلها؛ وإن كانت مستحدثة فاتركها، فيؤديها المعيدون.
+        {rows.length === 1 ? 'مادة في الصف الجديد لا مقابل لها بالاسم' : 'مواد في الصف الجديد لا مقابل لها بالاسم'} في {from}. إن كانت المادة نفسها باسم آخر فاختر مقابلها؛ وإن كانت مستحدثة فاتركها، فيؤدونها مع صفهم.
       </p>
       <div className="grid gap-x-6 gap-y-3 md:grid-cols-2">
         {rows.map((r) => {
@@ -219,25 +226,31 @@ function Links({ rows, links, from, disabled, onChange }: { rows: LinkRow[]; lin
   )
 }
 
+/** أُجّلت دراسته في السنة المنتهية */
+const isAway = (p: Pick<RepeaterPlan, 'outcome'>) => p.outcome === 'postponed'
+/** لم يعد راسباً ولا مؤجلاً، ومواده ما زالت مثبتة */
+const isSettled = (p: Pick<RepeaterPlan, 'outcome'>) => p.outcome !== 'fail' && !isAway(p)
+
 const marksOf = (p: RepeaterPlan, ready: number): { key: string; tone: Tone; shape: ShapeKind; text: string }[] => {
   const changed = p.keep.filter((x) => x.was != null).length
   const fresh = p.keep.length - changed
   const locked = p.keep.length - ready
-  const settled = p.outcome !== 'fail' ? [{ key: 'outcome', tone: 'danger' as const, shape: 'cross' as const, text: `نتيجته الآن: ${OUTCOME_LABEL[p.outcome]}` }] : []
+  const settled = isSettled(p) ? [{ key: 'outcome', tone: 'danger' as const, shape: 'cross' as const, text: `نتيجته الآن: ${OUTCOME_LABEL[p.outcome]}` }] : []
   if (p.empty) return [{ key: 'empty', tone: 'neutral', shape: 'dashed', text: 'لا مواد في صفه بعد' }]
   return [
     ...settled,
-    ...(p.broken.length ? [{ key: 'broken', tone: 'danger' as const, shape: 'cross' as const, text: `لم تعد مجتازة: ${p.broken.length}` }] : []),
+    ...(p.broken.length ? [{ key: 'broken', tone: 'danger' as const, shape: 'cross' as const, text: `${p.blocked ? 'لم تعد تبقى له' : 'لم تعد مجتازة'}: ${p.broken.length}` }] : []),
     ...(changed ? [{ key: 'changed', tone: 'warning' as const, shape: 'triangle' as const, text: `تغيّرت بعد التثبيت: ${changed}` }] : []),
     ...(fresh ? [{ key: 'waiting', tone: 'pending' as const, shape: 'diamond' as const, text: locked ? `تنتظر اللجنة: ${locked}` : `تنتظر التثبيت: ${fresh}` }] : []),
     ...(p.kept.length ? [{ key: 'kept', tone: 'success' as const, shape: 'dot' as const, text: `مستوفاة: ${p.kept.length}` }] : []),
-    ...(!p.keep.length && !p.kept.length && !p.broken.length ? [{ key: 'none', tone: 'neutral' as const, shape: 'ring' as const, text: 'لا مادة مستوفاة' }] : []),
+    ...(!p.keep.length && !p.kept.length && !p.broken.length ? [{ key: 'none', tone: 'neutral' as const, shape: 'ring' as const, text: p.blocked ? 'لا تبقى له درجات' : 'لا مادة مستوفاة' }] : []),
   ]
 }
 
 function Row({
   p,
   ready,
+  waitsForUpdate,
   ticked,
   onTick,
   onRelease,
@@ -247,6 +260,8 @@ function Row({
 }: {
   p: RepeaterPlan
   ready: number
+  /** عائد من التأجيل، وقاعدة البيانات لم تُحدَّث بعد */
+  waitsForUpdate: boolean
   /** null = لا شيء لتثبيته، أو للاطلاع فقط */
   ticked: boolean | null
   onTick: (on: boolean) => void
@@ -280,7 +295,8 @@ function Row({
           </div>
           <p className="mt-0.5 text-caption text-muted">{classLabel(s.deptById(p.record.department_id), p.record.stage, p.record.shift)}</p>
           <p className="mt-1 text-meta text-ink">
-            {p.outcome !== 'fail' ? (
+            {isAway(p) && `مؤجل في ${from}. ${p.blocked ? `${p.blocked}، فلا تبقى له درجاته. ` : ''}`}
+            {isSettled(p) ? (
               `لم يعد راسباً في ${from}، ومواده ما زالت مثبتة. راجع نتيجته ومرحلته، ثم ألغِ تثبيتها إن لم يكن معيداً.`
             ) : p.empty ? (
               <>
@@ -290,11 +306,12 @@ function Row({
                 </Link>
               </>
             ) : again.length ? (
-              `يعيد ${subjectsText(again.length)}: ${again.map((x) => x.name).join('، ')}`
+              `${isAway(p) ? 'يؤدي' : 'يعيد'} ${subjectsText(again.length)}: ${again.map((x) => x.name).join('، ')}`
             ) : (
-              'لا مادة يعيدها في صفه الجديد: تأكد من أن مواد الصف كاملة.'
+              `لا مادة ${isAway(p) ? 'يؤديها' : 'يعيدها'} في صفه الجديد: تأكد من أن مواد الصف كاملة.`
             )}
           </p>
+          {waitsForUpdate && <p className="mt-1 text-meta text-warning">ينتظر تثبيتها تحديث قاعدة البيانات.</p>}
         </div>
         {!p.empty && (
           <Button size="sm" variant="ghost" aria-expanded={open} aria-label={`تفاصيل ${p.record.full_name}`} onClick={() => setOpen(!open)} icon={<ChevronDown className={cx('transition-transform duration-[160ms]', open && 'rotate-180')} />}>
@@ -304,7 +321,7 @@ function Row({
       </div>
       {open && (
         <div className="grid gap-x-8 gap-y-5 border-t border-line bg-surface-2/50 px-5 py-4 lg:grid-cols-2" data-repeater-details>
-          <Group title="تبقى درجتها" empty="لم يجتز أي مادة من مواد صفه الجديد.">
+          <Group title="تبقى درجتها" empty={p.blocked ? `${p.blocked}.` : 'لم يجتز أي مادة من مواد صفه الجديد.'}>
             {[...p.keep, ...p.kept]
               .sort((a, b) => a.subject.term - b.subject.term || a.subject.sort - b.subject.sort)
               .map((x) => (
@@ -318,11 +335,11 @@ function Row({
               ))}
             {p.broken.map((x) => (
               <Line key={x.id} subject={x} mark="—">
-                <span className="text-danger">لم تعد مجتازة في {from}. ألغِ تثبيتها، أو راجع درجتها هناك</span>
+                <span className="text-danger">{p.blocked ? 'لم تعد تبقى له' : `لم تعد مجتازة في ${from}`}. ألغِ تثبيتها، أو راجع درجاته هناك</span>
               </Line>
             ))}
           </Group>
-          <Group title="يعيدها بكل درجاتها" empty="لا شيء.">
+          <Group title={`${isAway(p) ? 'يؤديها' : 'يعيدها'} بكل درجاتها`} empty="لا شيء.">
             {p.repeat.map((x) => (
               <Line key={x.subject.id} subject={x.subject} mark={x.mark || '—'}>
                 {x.unmatched && <span>لا مقابل لها بالاسم في {from}</span>}

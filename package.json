@@ -1,7 +1,7 @@
 {
   "name": "exam-committee",
   "private": true,
-  "version": "18.0.0",
+  "version": "19.0.0",
   "description": "نظام إدارة اللجنة الامتحانية — كلية التقنيات الصحية والطبية / جامعة السراج",
   "type": "module",
   "scripts": {

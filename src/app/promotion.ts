@@ -4,6 +4,7 @@
 import type { AnnualOutcome } from '../lib/calc'
 import { officialGrade } from '../lib/carried'
 import { OUTCOME_LABEL, SHIFT_LABEL, SHIFT_LONG, stageLabel, stageShort, STUDENT_STATUS_LABEL } from '../lib/labels'
+import { firstTermPassed } from '../lib/kept'
 import { nameKey } from '../lib/parse'
 import type { AcademicYear, Department, Grade, PromotionRow, Settings, Shift, Student, Subject } from '../lib/types'
 import { absentTerms, buildOfficialGroups, LIST_KINDS, officialKey, toPrinted } from './official'
@@ -300,7 +301,12 @@ export function buildPromotionPlan({ from, earlier, target, settings, department
       ...(h.unclear.length ? [`اسمه مكرر في ${listText(h.unclear)}، فلم يُعرف سجله فيها`] : []),
     ]
     if (st.status === 'withdrawn') return { outcome: 'withdrawn', state: 'withdrawn', moves: [], reasons: [], notes }
-    if (st.status === 'postponed') return ask('postponed', ['stay'], [`مؤجل في ${from.year.label}: يُسجَّل في مرحلته إن عاد إلى الدراسة`], notes)
+    if (st.status === 'postponed') {
+      // تأجيله للفصل الثاني وحده (CLAUDE.md القسم 3-و): تُثبَّت له درجات الأول بعد تسجيله
+      const mine = new Map(from.grades.filter((g) => g.student_id === st.id).map((g) => [g.subject_id, g]))
+      const first = firstTermPassed(from.subjects.filter((x) => officialKey(x) === officialKey(st)), (id) => mine.get(id), settings)
+      return ask('postponed', ['stay'], [`مؤجل في ${from.year.label}: يُسجَّل في مرحلته إن عاد إلى الدراسة`], [...(first ? ['اجتاز مواد الفصل الأول كلها: تبقى له درجاتها، ويؤدي الفصل الثاني (المادة 22)'] : []), ...notes])
+    }
     const outcome = results.get(st.id)
     if (!outcome) {
       const why = withSubjects.has(officialKey(st)) ? (openOf.get(st.id) ?? 'نتيجته غير مكتملة') : 'لا مواد مسجلة لصفه'

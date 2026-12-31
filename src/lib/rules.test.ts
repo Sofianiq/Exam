@@ -348,10 +348,40 @@ describe('الراسب الذي يعيد السنة: المواد المستوف
     expect(repeat([lost(), lost(), lost(), good])).toMatchObject({ status: 'fail', finalFailed: ['مادة 13', 'مادة 14', 'مادة 15'], passedCount: 13 })
   })
 
-  it('نصف المواد (القسم 3-ب) من كل مواد الصف حتى يُحسم (القسم 10 البند 13): 3 من 16 لا تمنع الدور الثاني', () => {
+  it('T79: نصف المواد من كل مواد صفه (القسم 3-هـ البند 9): من لم يجتز 3 من 4 يعيدها، أو الأربع كلها، يدخل الدور الثاني', () => {
     expect(repeat([lost(null), lost(null), lost(null), good])).toMatchObject({ status: 'carry', bar: null })
+    expect(repeat([lost(null), lost(null), lost(null), lost(null)])).toMatchObject({ status: 'carry', bar: null })
+  })
+
+  it('T80: يؤدي 12 من 16: لم يجتز 8 ← مكمل، ولم يجتز 9 ← راسب في الدور الأول', () => {
+    const of = (n: number) => repeat(Array.from({ length: 12 }, (_, i) => (i < n ? lost(null) : good)))
+    expect(of(8)).toMatchObject({ status: 'carry', bar: null })
+    expect(of(9)).toMatchObject({ status: 'fail', bar: 'half' })
     // والغياب بلا عذر عن معادة رسوب كغيره
     expect(repeat([{ cw_theory: 30, special: 'absent' }, good, good, good])).toMatchObject({ status: 'fail', bar: 'absence', finalFailed: ['مادة 13'] })
+  })
+})
+
+describe('العائد من تأجيل الفصل الثاني (القسم 3-و)', () => {
+  const YEAR: AcademicYear = { id: 'y26', label: '2026-2027' }
+  /** ثماني مواد من الفصل الأول مستوفاة بدرجة 60، وثمانٍ من الثاني يؤديها */
+  const back = (second: Partial<GradeValues>[], stage = 1) => {
+    const list = [...Array.from({ length: 8 }, (): Partial<GradeValues> => ({ kept_year: '2025-2026', final_override: 60 })), ...second]
+    const meta = list.map((_, i) => ({ name: `مادة ${i + 1}`, units: 2, term: (i < 8 ? 1 : 2) as 1 | 2, year_id: YEAR.id }))
+    const cut = { ...settings, round1_rules: { [YEAR.id]: round1Rules(YEAR)! } }
+    return summarizeStudent(meta, list.map((v) => computeRow(NORMAL, v, cut)), cut, 'annual', stage)
+  }
+  const good: Partial<GradeValues> = { cw_theory: 30, final_theory: 50 } // 80
+  const lost: Partial<GradeValues> = { cw_theory: 20, final_theory: 20, r2_final_theory: 10 }
+  const second = (n: number) => Array.from({ length: 8 }, (_, i) => (i < n ? lost : good))
+
+  it('T82: نتيجته من مواد الفصلين معاً: ناجح، ثم ناجح بالتحميل (وفي الرابعة راسب)، ثم راسب', () => {
+    expect(back(second(0))).toMatchObject({ status: 'pass', statusText: 'ناجح', r1Failed: [], average: 70 }) // (8 × 60 + 8 × 80) ÷ 16
+    expect(back(second(2))).toMatchObject({ status: 'pass_carry', finalFailed: ['مادة 9', 'مادة 10'] })
+    expect(back(second(2), 4).status).toBe('fail')
+    expect(back(second(3))).toMatchObject({ status: 'fail', finalFailed: ['مادة 9', 'مادة 10', 'مادة 11'] })
+    // والبداية: لا درجة سابقة في الفصل الثاني
+    expect(back(Array.from({ length: 8 }, () => ({})))).toMatchObject({ status: 'incomplete', missing: 8 })
   })
 })
 
