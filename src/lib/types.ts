@@ -435,6 +435,8 @@ export interface AuditEntry {
 }
 
 export interface AuditFilter {
+  /** عملية واحدة باسمها كاملاً: تُقرأ من فهرسها مباشرة */
+  action?: string | null
   department_id?: string | null
   action_prefix?: string | null
   search?: string | null

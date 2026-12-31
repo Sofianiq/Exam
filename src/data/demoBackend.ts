@@ -91,6 +91,13 @@ import { createDemoDB, DEMO_VERSION, demoId, demoVerifyCode, type DemoDB, type D
 
 const KEY = 'exam.demo.db'
 const clone = <T,>(v: T): T => structuredClone(v)
+/** تفاصيل العملية بلا حقول فارغة، كما يكتبها write_audit في قاعدة البيانات (jsonb_strip_nulls) */
+const withoutEmpty = <T,>(v: T): T =>
+  Array.isArray(v)
+    ? (v.map(withoutEmpty) as T)
+    : v && typeof v === 'object'
+      ? (Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (x == null ? [] : [[k, withoutEmpty(x)]]))) as T)
+      : v
 // تأخير بسيط يحاكي الخادم في المتصفح؛ بلا أثر في الاختبارات الآلية
 const LATENCY = import.meta.env.MODE !== 'test'
 const wait = (ms = 40) => (LATENCY ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve())
@@ -166,7 +173,7 @@ export class DemoBackend implements Backend {
       entity_id: entityId,
       department_id: deptId,
       summary,
-      details,
+      details: withoutEmpty(details),
     })
     if (this.db.audit.length > 5000) this.db.audit.splice(0, this.db.audit.length - 5000)
   }
@@ -2129,6 +2136,7 @@ export class DemoBackend implements Backend {
           (a) =>
             (canViewAll(me) || (me.role === 'head' && a.department_id === me.department_id)) &&
             (!f.department_id || a.department_id === f.department_id) &&
+            (!f.action || a.action === f.action) &&
             (!f.action_prefix || a.action.startsWith(f.action_prefix)) &&
             (!f.before_id || a.id < f.before_id) &&
             (!term || normalizeArabic(`${a.summary ?? ''} ${a.user_name ?? ''}`).includes(term)),

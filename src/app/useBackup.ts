@@ -9,7 +9,7 @@ import type { AuditEntry } from '../lib/types'
 export function useLastBackup(enabled = true) {
   return useQuery({
     queryKey: ['last-backup'],
-    queryFn: async (): Promise<AuditEntry | null> => (await backend.listAudit({ action_prefix: 'backup.export', limit: 1 }))[0] ?? null,
+    queryFn: async (): Promise<AuditEntry | null> => (await backend.listAudit({ action: 'backup.export', limit: 1 }))[0] ?? null,
     enabled,
     staleTime: 5 * 60_000,
   })
