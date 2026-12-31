@@ -343,6 +343,9 @@
 .mp-table tr > td.mp-updated {
   background: #d9ebcf;
 }
+.mp-table tr > td.mp-kept {
+  background: #ececea;
+}
 .mp-table td.mp-special {
   font-weight: 700;
   color: var(--mp-carry);

@@ -44,6 +44,7 @@ function needInRound(subject: Subject, grade: Grade | undefined, round: MarkDeci
   if (subject.status !== 'approved') return out('unapproved')
   // اجتازها (في أي دور معتمد): بدرجته، أو بقرار سابق
   if (subject.r2_status === 'approved' ? r.finalPassed : r.passed) return out((second ? grade?.r2_decision : grade?.decision) ? 'granted' : 'passed')
+  if (r.kept) return out('passed')
   if (r.overridden) return out('fixed')
   if (second) {
     if (!r.complete) return out('missing')

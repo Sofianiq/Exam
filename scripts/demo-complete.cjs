@@ -31,6 +31,7 @@ module.exports = `(size) => {
       subs.forEach((s, j) => {
         let g = db.grades.find((x) => x.subject_id === s.id && x.student_id === st.id)
         if (!g) db.grades.push((g = { subject_id: s.id, student_id: st.id, note: null, updated_at: new Date().toISOString(), updated_by: null }))
+        if (g.kept_year) return // مستوفاة من سنة سابقة: درجتها محسومة ولا تُدخل
         const gone = i === 3 && s.term === 2
         const f = j < weak ? 0.35 : 0.58 + rnd() * 0.38
         const again = j >= weak && rnd() < 0.05

@@ -121,11 +121,15 @@ export interface RowResult {
   overridden: boolean
   /** كان الطالب محملاً بالمادة وحُدّثت درجته بامتحان لاحق: سنة الامتحان، والنتيجة قبل التحديث (CLAUDE.md القسم 3-أ) */
   carried?: { year: string; before: RowResult }
+  /** مادة مستوفاة: اجتازها الراسب المعيد في هذه السنة السابقة ولم يؤدها في سنته (CLAUDE.md القسم 3-هـ) */
+  kept?: string
 }
 
 export type CalcSettings = Pick<Settings, 'pass_mark' | 'grade_scale'> & Partial<Pick<Settings, 'second_round_cap' | 'second_round_deduction'>>
 
 export function computeRow(subject: Scheme, v: Partial<GradeValues> | undefined, settings: CalcSettings): RowResult {
+  // المستوفاة: درجتها من سنة اجتيازها، ولا سعي لها ولا امتحان في هذه السنة فلا ينقصها شيء (ولا تصل درجتها إلى التدريسي)
+  if (v?.kept_year) return { ...computeRow(subject, { final_override: v.final_override }, settings), complete: true, missing: [], kept: v.kept_year }
   const comps = componentsOf(subject)
   const val = (k: GradeComponent | R2Component) => (v?.[k] ?? null) as number | null
   const missing = comps.filter((c) => val(c.key) == null).map((c) => c.key)

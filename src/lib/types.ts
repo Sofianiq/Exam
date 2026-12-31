@@ -118,6 +118,25 @@ export interface PromotionRow {
   reason: string | null
 }
 
+/** مادة يُثبَّت الراسب المعيد مستوفياً لها كما راجعها المستخدم (CLAUDE.md القسم 3-هـ)؛ وتعيد قاعدة البيانات التحقق منها كلها */
+export interface KeptRow {
+  /** سجله في السنة الجديدة، وسجله في السنة المنتهية */
+  student_id: string
+  from_id: string
+  /** المادة في صفه الجديد، والمادة التي اجتازها */
+  subject_id: string
+  from_subject_id: string
+  mark: number
+}
+export type KeptKey = Pick<KeptRow, 'student_id' | 'subject_id'>
+/** معيد يحتاج إلى عمل: لم تُثبَّت مواده المستوفاة بعد (waiting)، أو تغيّر أصل ما ثُبّت له (stale) */
+export interface RepeaterAlert extends Omit<ClassKey, 'year_id'> {
+  student_id: string
+  full_name: string
+  waiting: boolean
+  stale: number
+}
+
 export interface Subject extends ClassKey {
   id: string
   term: Term
@@ -216,8 +235,10 @@ export interface GradeValues {
   /** درجات القرار (قرار اللجنة/المجلس) المضافة إلى مجموع الدور الأول والثاني */
   decision?: number | null
   r2_decision?: number | null
-  /** درجة نهائية مثبتة يدوياً (تسوية) تتقدم على الحساب — تُستخدم للبيانات المرحّلة */
+  /** درجة نهائية مثبتة يدوياً (تسوية) تتقدم على الحساب — تُستخدم للبيانات المرحّلة، ودرجة المادة المستوفاة */
   final_override?: number | null
+  /** مادة مستوفاة: اجتازها الراسب المعيد في هذه السنة السابقة، فلا سعي لها ولا امتحان (CLAUDE.md القسم 3-هـ) */
+  kept_year?: string | null
 }
 
 export interface Grade extends GradeValues {
@@ -229,6 +250,9 @@ export interface Grade extends GradeValues {
   cw_updated_at?: string | null
   /** السجل الأصلي كما ورد من النظام السابق (للمراجعة) */
   legacy?: LegacyGradeRaw | null
+  /** أصل درجة المادة المستوفاة: المادة وسجل الطالب في سنة اجتيازها. وبلا kept_year: أُلغي تثبيتها ليعيدها */
+  kept_subject_id?: string | null
+  kept_student_id?: string | null
   /** آخر امتحان تحميل معتمد في المادة: يحل محل الدرجة أعلاه في سجل الطالب (CLAUDE.md القسم 3-أ) */
   carried?: YearCarried | null
 }
@@ -374,6 +398,8 @@ export interface SubjectProgress {
   /** حالة السعي وعدد الطلبة المكتمل سعيهم (لا تُحسب للتدريسي لأنه لا يقرأ جدول الدرجات) */
   cw_status: SubjectStatus
   n_cw_complete: number
+  /** مستوفون للمادة من سنة سابقة: خارج n_students وما بعده (من الإصدار 18) */
+  n_kept?: number
 }
 
 /** مادة في الخطة الدراسية للقسم (تُستورد منها مواد كل سنة) */
@@ -479,6 +505,8 @@ export interface VerifiedSubject extends VerifiedRounds {
   approved: boolean
   /** درجة نهائية مثبتة (بيانات النظام السابق): تقديرها وهل بلغت النجاح */
   fixed?: { label: string; passed: boolean } | null
+  /** مستوفاة: السنة التي اجتازها فيها الراسب المعيد، وتقديرها في fixed (الإصدار 18) */
+  kept?: string | null
   by_decision?: boolean
   r2_by_decision?: boolean
   /** امتحان تحميل معتمد أداه في سنة لاحقة: يحل محل النتيجة أعلاه (الإصدار 13) */

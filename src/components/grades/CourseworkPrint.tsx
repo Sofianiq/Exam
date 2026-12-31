@@ -1,5 +1,6 @@
 import { courseworkComponents, courseworkSum, type CourseworkStats } from '../../lib/coursework'
 import { fmtNum } from '../../lib/format'
+import { keptNote } from '../../lib/kept'
 import { CW_STATUS_LABEL, SPECIAL_LABEL } from '../../lib/labels'
 import type { Student, Subject } from '../../lib/types'
 import { PrintHeader, PrintSignatures } from '../PrintParts'
@@ -70,7 +71,7 @@ export function CourseworkPrint({
                 </td>
                 {split && cw.map((c) => <td key={c.key}>{fmtNum(v?.[c.key] ?? null)}</td>)}
                 <td style={{ fontWeight: 700 }}>{fmtNum(courseworkSum(subject, v))}</td>
-                <td className="name">{[v?.special ? SPECIAL_LABEL[v.special] : '', v?.note ?? ''].filter(Boolean).join(' — ')}</td>
+                <td className="name">{[keptNote({ kept: v?.kept_year ?? undefined }), v?.special ? SPECIAL_LABEL[v.special] : '', v?.note ?? ''].filter(Boolean).join(' — ')}</td>
               </tr>
             )
           })}

@@ -1,8 +1,9 @@
 import { cwTheoryMax, computeRow, lackingTerm, round2 } from '../lib/calc'
 import { carriedAtYearEnd } from '../lib/carried'
 import { fmtNum, ofStudents, studentsText, subjectsText } from '../lib/format'
+import { nameKey } from '../lib/parse'
 import { barredFromRound2 } from '../lib/round1'
-import type { DecisionBook, Department, Grade, Settings, Student, Subject } from '../lib/types'
+import type { DecisionBook, Department, Grade, RepeaterAlert, Settings, Student, Subject } from '../lib/types'
 import { approvedProblem } from './decisions'
 import { noMarks } from './results'
 
@@ -34,6 +35,8 @@ export type HealthKind =
   | 'single_term'
   | 'carried_orphan'
   | 'decision_record'
+  | 'kept_waiting'
+  | 'kept_stale'
   | 'short_name'
   | 'no_gender'
 
@@ -60,20 +63,6 @@ export interface HealthReport {
 
 export const LEVEL_ORDER: HealthLevel[] = ['error', 'warning', 'info']
 
-/** تطبيع الاسم للمقارنة: «عبد الله» = «عبدالله»، والهمزات والتاء المربوطة والألف المقصورة موحّدة */
-export function nameKey(s: string): string {
-  return String(s ?? '')
-    .replace(/[ً-ٰٟـ]/g, '')
-    .replace(/[أإآٱ]/g, 'ا')
-    .replace(/ى/g, 'ي')
-    .replace(/ة/g, 'ه')
-    .replace(/ؤ/g, 'و')
-    .replace(/ئ/g, 'ي')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/(^| )(عبد|ابو) /g, '$1$2')
-}
-
 const classKeyOf = (x: { department_id: string; stage: number; shift: Student['shift'] }) => `${x.department_id}|${x.stage}|${x.shift}`
 const classLink = (x: { department_id: string; stage: number; shift: Student['shift'] }, tab: 'subjects' | 'students' | 'master' = 'subjects', term?: number) =>
   `/class/${x.department_id}/${x.stage}/${x.shift}?tab=${tab}${term ? `&term=${term}` : ''}`
@@ -88,7 +77,7 @@ export const RULE_MINISTERIAL_MAX = 60
 /** حقول الدرجات التي قد تحمل كسراً سُجّل قبل اعتماد جبر الكسور */
 const MARK_FIELDS = ['cw_theory', 'cw_practical', 'final_practical', 'final_theory', 'r2_final_practical', 'r2_final_theory'] as const
 
-export function runHealthCheck(input: { subjects: Subject[]; students: Student[]; grades: Grade[]; settings: Settings; departments?: Department[]; decisions?: DecisionBook | null }): HealthReport {
+export function runHealthCheck(input: { subjects: Subject[]; students: Student[]; grades: Grade[]; settings: Settings; departments?: Department[]; decisions?: DecisionBook | null; repeaters?: RepeaterAlert[] }): HealthReport {
   const { subjects, students, grades, settings } = input
   const issues: HealthIssue[] = []
   const gmap = new Map<string, Grade>()
@@ -260,7 +249,7 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
     if (sub.final_min != null) {
       const below = results
         .filter(({ g }) => {
-          if (g?.final_override == null || g.final_override < settings.pass_mark) return false
+          if (g?.final_override == null || g.final_override < settings.pass_mark || g.kept_year) return false
           const r2 = g.r2_final_practical != null || g.r2_final_theory != null
           const exam = r2 ? (g.r2_final_practical ?? 0) + (g.r2_final_theory ?? 0) : (g.final_practical ?? 0) + (g.final_theory ?? 0)
           return exam < (sub.final_min ?? 0)
@@ -286,6 +275,22 @@ export function runHealthCheck(input: { subjects: Subject[]; students: Student[]
         ...where,
         link: classLink(where, 'subjects', sub.term),
       })
+  }
+
+  // المعيدون (CLAUDE.md القسم 3-هـ): مواد اجتازوها ولم تُثبَّت، وما تغيّر أصله بعد تثبيته
+  for (const [kind, level, pick, title, detail] of [
+    ['kept_waiting', 'warning', (x: RepeaterAlert) => x.waiting, (n: number) => `مواد مستوفاة لم تُثبَّت لـ ${ofStudents(n)} من المعيدين`, 'اجتازوها في السنة السابقة ولا يعيدونها. تبقى نتائجهم غير مكتملة حتى تُثبَّت'],
+    ['kept_stale', 'error', (x: RepeaterAlert) => x.stale > 0, (n: number) => `درجات مستوفاة تخالف أصلها لـ ${ofStudents(n)} من المعيدين`, 'تغيّرت درجاتهم في السنة السابقة بعد تثبيتها، أو لم تعد مجتازة. راجعها ثم ثبّتها من جديد أو ألغِ تثبيتها'],
+  ] as const) {
+    const byRepeaters = new Map<string, RepeaterAlert[]>()
+    for (const x of (input.repeaters ?? []).filter(pick)) {
+      const k = `${x.department_id}|${x.stage}|${x.shift}`
+      byRepeaters.set(k, [...(byRepeaters.get(k) ?? []), x])
+    }
+    for (const list of byRepeaters.values()) {
+      const names = list.map((x) => x.full_name)
+      issues.push({ kind, level, title: title(names.length), detail: `${detail}: ${listNames(names)}`, department_id: list[0].department_id, stage: list[0].stage, shift: list[0].shift, link: '/promotion', names })
+    }
   }
 
   // 2أ) الغياب عن فصل كامل: يبقى الطالب مشمولاً وموادّه غير مجتازة، ويُعرض للتأكد من وضعه الإداري (CLAUDE.md القسم 5)

@@ -20,13 +20,14 @@ const bySort = (a: Subject, b: Subject) => a.term - b.term || a.sort - b.sort ||
 /**
  * السعي: مجموع السعي لكل مادة فقط — لا يُنشر تفصيل النظري والعملي ولا أي درجة امتحان.
  * يُنشر سعي المواد التي اعتمدتها اللجنة الامتحانية وحدها؛ وتظهر بقية المواد للطالب «لم يُرصد بعد»
- * (بلا درجة، مع pending) حتى يُعتمد سعيها ثم يُحدَّث النشر
+ * (بلا درجة، مع pending) حتى يُعتمد سعيها ثم يُحدَّث النشر.
+ * ولا تظهر مادة هو مستوفٍ لها من سنة سابقة: لا سعي له فيها (CLAUDE.md القسم 3-هـ)
  */
 export function courseworkSnapshot(subjects: Subject[], grades: Map<string, Grade>, settings: Settings): PortalCourseworkSnapshot {
   return {
     v: 1,
     subjects: subjects
-      .filter((x) => x.coursework_max > 0)
+      .filter((x) => x.coursework_max > 0 && !grades.get(x.id)?.kept_year)
       .map((x) =>
         x.cw_status === 'approved'
           ? { name: x.name, units: x.units, cw: computeRow(x, grades.get(x.id), settings).coursework, max: x.coursework_max }

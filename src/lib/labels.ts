@@ -92,6 +92,8 @@ export const ACTION_LABEL: Record<string, string> = {
   'student.delete': 'حذف طالب',
   'student.promote': 'ترحيل طلبة إلى السنة الجديدة',
   'student.promote_undo': 'التراجع عن ترحيل طلبة',
+  'student.keep': 'تثبيت مواد مستوفاة',
+  'student.release': 'إلغاء تثبيت مواد مستوفاة',
   'entry.open': 'فتح الإدخال',
   'entry.close': 'غلق الإدخال',
   'settings.update': 'تعديل الإعدادات',
@@ -157,6 +159,7 @@ export const GRADE_FIELD_LABEL: Record<string, string> = {
   r2_special: 'حالة الدور الثاني',
   r2_decision: 'درجات القرار (الدور الثاني)',
   final_override: 'الدرجة المثبتة',
+  kept_year: 'مستوفاة من سنة',
   approved_round: 'الاعتماد',
   note: 'الملاحظة',
 }

@@ -6,6 +6,7 @@ import { FONT, fitText, keepNumber, lineCount } from '../app/textFit'
 import { overallGrade, type StudentReport } from '../app/results'
 import { type ResultStatus, type Round1Bar, type RowResult, type StudentSummary } from '../lib/calc'
 import { counted, fmtDate, yearLabel as isolatedYear } from '../lib/format'
+import { KEPT_WORD } from '../lib/kept'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from '../lib/labels'
 import { normalizeArabic } from '../lib/parse'
 import type { CurriculumItem, Department, Settings, Student, Subject, Term } from '../lib/types'
@@ -95,7 +96,7 @@ export function slipModel(student: Pick<Student, 'status'>, report: SlipSource, 
       let note = '—'
       let tone: Tone = 'muted'
       if (r.finalPassed === true) {
-        note = r.carried ? 'ناجح (تحميل)' : r.byDecision ? 'ناجح بقرار' : r.finalRound === 2 ? 'ناجح (د2)' : 'ناجح'
+        note = r.kept ? KEPT_WORD : r.carried ? 'ناجح (تحميل)' : r.byDecision ? 'ناجح بقرار' : r.finalRound === 2 ? 'ناجح (د2)' : 'ناجح'
         tone = 'ok'
       } else if (r.finalPassed === false) {
         const pending = r.needsR2 && !r.r2Complete

@@ -3,6 +3,7 @@ import type * as ExcelJS from 'exceljs'
 import type { ClassResults } from '../app/results'
 import { componentsOf, type RowResult, type SheetStats } from './calc'
 import { CARRIED_LEGEND } from './carried'
+import { KEPT_LEGEND, keptNote } from './kept'
 import { courseworkComponents, courseworkSum, type CourseworkStats } from './coursework'
 import { fmtPct } from './format'
 import { SHIFT_LONG, SPECIAL_LABEL, TERM_LABEL, stageShort } from './labels'
@@ -200,7 +201,7 @@ function writeSubjectSheet(ws: ExcelJS.Worksheet, e: SubjectExport) {
     }
     bodyCell(ws.getCell(r, c++), res?.finalSpecial ? SPECIAL_LABEL[res.finalSpecial] : res?.finalTotal ?? null, { bold: true, red: fail, zebra })
     bodyCell(ws.getCell(r, c++), res?.finalLabel ?? '', { red: fail, zebra })
-    bodyCell(ws.getCell(r, c++), [st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : '', v?.note ?? ''].filter(Boolean).join(' — '), { left: true, zebra })
+    bodyCell(ws.getCell(r, c++), [st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : '', res ? keptNote(res) : '', v?.note ?? ''].filter(Boolean).join(' — '), { left: true, zebra })
   })
 
   let r = 8 + e.students.length + 1
@@ -289,7 +290,7 @@ export async function exportCourseworkXlsx(e: CourseworkExport) {
     bodyCell(ws.getCell(r, c++), st.full_name, { left: true, zebra })
     if (split) cw.forEach((k) => bodyCell(ws.getCell(r, c++), v?.[k.key] ?? null, { zebra }))
     bodyCell(ws.getCell(r, c++), courseworkSum(s, v), { bold: true, zebra })
-    const notes = [st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : '', v?.special ? SPECIAL_LABEL[v.special] : '', v?.note ?? '']
+    const notes = [st.status !== 'active' ? (st.status === 'withdrawn' ? 'منسحب' : 'مؤجل') : '', keptNote({ kept: v?.kept_year ?? undefined }), v?.special ? SPECIAL_LABEL[v.special] : '', v?.note ?? '']
     bodyCell(ws.getCell(r, c++), notes.filter(Boolean).join(' — '), { left: true, zebra })
   })
 
@@ -333,6 +334,7 @@ const MS_FILL = {
   final: 'FFFDF8E6',
   carried: 'FFF9D8BD',
   updated: 'FFD9EBCF',
+  kept: 'FFECECEA',
   fail: 'FFFBE3E0',
   zebra: 'FFF7F9F7',
   sum: 'FFEFF2EF',
@@ -486,7 +488,7 @@ export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Work
     ws.getRow(h1 + i).height = h * MM_PT
   })
 
-  const TONE_FILL: Record<string, string> = { r2: MS_FILL.r2, carried: MS_FILL.carried, updated: MS_FILL.updated, fail: MS_FILL.fail }
+  const TONE_FILL: Record<string, string> = { r2: MS_FILL.r2, carried: MS_FILL.carried, updated: MS_FILL.updated, kept: MS_FILL.kept, fail: MS_FILL.fail }
   let r = FIRST_ROW
   rows.forEach((row, i) => {
     const base = i % 2 === 1 ? MS_FILL.zebra : undefined
@@ -569,6 +571,7 @@ export async function buildMasterWorkbook(e: MasterExport): Promise<ExcelJS.Work
     ...(groups.some((g) => g.decided) ? [['decision', 'درجة القرار: السابقة مشطوبة بخط أحمر مائل في عمود «قبل القرار»، وبجانبها الدرجة بعد القرار'] as [string, string]] : []),
     [MS_FILL.carried, 'مادة محمل بها الطالب'],
     ...(rows.some((x) => x.before) ? [[MS_FILL.updated, CARRIED_LEGEND] as [string, string]] : []),
+    ...(rows.some((x) => x.results.some((y) => y.kept)) ? [[MS_FILL.kept, KEPT_LEGEND] as [string, string]] : []),
     [MS_FILL.r2, 'درجات الدور الثاني'],
     [MS_FILL.fail, 'درجة راسبة'],
     ['', 'غ = غائب · ح = محروم · م = مؤجل' + (e.compact ? ' · د2 = حُسمت في الدور الثاني' : '')],

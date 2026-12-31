@@ -153,6 +153,24 @@ describe('صفحة التحقق: النتيجة التي في أعلى الصف�
   })
 })
 
+describe('المعيد في صفحة التحقق (القسم 3-هـ)', () => {
+  const kept = { total: null, passed: null, override: 67, kept: '2025-2026' }
+
+  it('المادة المستوفاة بتقديرها، ومن اجتاز ما أعاده ناجح', () => {
+    const v = verified([subject('أ', 1, kept), subject('ب', 1), subject('ج', 2, kept)], 'active', '2026-2027')
+    expect(v.subjects.map((x) => [x.kept, x.fixed?.label ?? null])).toEqual([['2025-2026', 'متوسط'], [null, null], ['2025-2026', 'متوسط']])
+    expect(JSON.stringify(v.subjects)).not.toMatch(/67/)
+    expect(notes(v)).toEqual([['مستوفاة', 'ناجح'], ['مستوفاة']])
+    expect(verifiedView(v)).toMatchObject({ scope: 0, open: 0, sealed: true, head: { statusText: 'ناجح', failed: [] } })
+  })
+
+  it('ما لم تُعتمد قائمته لا يظهر، وإن كان الطالب مستوفياً لها', () => {
+    const x = verifiedView(verified([subject('أ', 1, { ...kept, approved: false }), subject('ب', 2)], 'active', '2026-2027'))
+    expect(x).toMatchObject({ scope: 2, open: 1, sealed: false })
+    expect(x.terms[0].rows[0].open).toBe(true)
+  })
+})
+
 describe('لا تصل إلى الصفحة درجة، بل تقديرها (المادة 17 من تعليمات 11 لسنة 2026)', () => {
   it('ما يصل إلى المتصفح لا رقم فيه يدل على درجة، ولو كُتب في بيانات قاعدة أقدم', () => {
     const v = verified([
@@ -230,6 +248,7 @@ describe('صفحة التحقق تطابق الورقة المطبوعة', () =>
       { special: 'postponed', r2_final_theory: 40, r2_final_practical: 10 },
       { special: 'banned', r2_special: 'absent' },
       { decision: 5 },
+      { cw_theory: null, cw_practical: null, final_practical: null, final_theory: null, special: null, r2_final_practical: null, r2_final_theory: null, r2_special: null, final_override: 71, kept_year: '2024-2025' },
     ]
     ;(b as unknown as { db: DemoDB }).db.grades.forEach((g, i) => i % 9 === 0 && Object.assign(g, rare[(i / 9) % rare.length]))
     expect((await compareAll()).seen).toEqual(expect.arrayContaining(['ناجح بقرار', 'مكمل', 'راسب']))
