@@ -12,6 +12,7 @@ import type { AppealStatus, GradeAppeal,
   AnnouncementClass,
   AnnouncementInput,
   AnnouncementReach,
+  PushOverview,
   AcademicYear,
   AccountInput,
   AccountUpdate,
@@ -713,7 +714,7 @@ export class SupabaseBackend implements Backend {
       pinned: a.pinned,
       expires_at: a.expires_at,
       // حقول الإصدار 21: لا تُرسل ما لم تُذكر، فيعمل النموذج الأبسط على قاعدة بيانات أقدم
-      ...Object.fromEntries((['kind', 'stages', 'shift', 'publish_at', 'link_url', 'link_label', 'schedule', 'revision'] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, a[k]]]))),
+      ...Object.fromEntries((['kind', 'stages', 'shift', 'publish_at', 'link_url', 'link_label', 'schedule', 'revision', 'push'] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, a[k]]]))),
     }
     const res = a.id
       ? await this.sb.from('announcements').update(payload).eq('id', a.id).select('id')
@@ -733,6 +734,42 @@ export class SupabaseBackend implements Backend {
 
   async announcementAudience(): Promise<AnnouncementClass[]> {
     return this.rpc('announcement_audience', {})
+  }
+
+  // ---------- إشعارات الهاتف ----------
+  private async push(action: 'setup' | 'run'): Promise<{ ok: number; more?: boolean }> {
+    const { data, error } = await this.sb.functions.invoke<{ ok: number; more?: boolean }>('push', { body: { action } })
+    if (!error) return data!
+    const res = (error as { context?: unknown }).context
+    const fix = 'افتح الوظيفة push في Supabase وأوقف خيار Verify JWT في إعداداتها، ثم أعد المحاولة.'
+    if (!(res instanceof Response)) throw new AppError(`تعذر الوصول إلى الوظيفة push. تأكد من اتصال الإنترنت، ومن نشرها بهذا الاسم. فإن كانت منشورة: ${fix}`)
+    if (res.status === 404) throw new AppError('لا وظيفة باسم push في Supabase. انشرها بهذا الاسم تماماً، ثم أعد المحاولة.')
+    if (res.status === 401) throw new AppError(`رُفض الطلب قبل وصوله إلى الوظيفة. ${fix}`)
+    const body = (await res.json().catch(() => null)) as { error?: string } | null
+    throw new AppError(body?.error ?? 'تعذر تشغيل الوظيفة push. تأكد أن الشيفرة لُصقت كاملة.')
+  }
+  async pushOverview(): Promise<PushOverview> {
+    return this.rpc('push_overview', {})
+  }
+  async pushSetup(): Promise<void> {
+    await this.push('setup')
+  }
+  async pushSave(opened: boolean, testLogin: string | null): Promise<void> {
+    await this.rpc('push_save', { p_opened: opened, p_test_login: testLogin })
+  }
+  async pushTest(): Promise<{ ok: number }> {
+    await this.rpc('push_test', {})
+    return this.push('run')
+  }
+  async pushRun(): Promise<{ ok: number }> {
+    // كل تشغيل يرسل دفعة، ويقول إن بقي بعدها شيء
+    let ok = 0
+    for (let i = 0; i < 20; i++) {
+      const r = await this.push('run')
+      ok += r.ok
+      if (!r.more) break
+    }
+    return { ok }
   }
 
   // ---------- الدرجات ----------

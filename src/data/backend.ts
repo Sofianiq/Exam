@@ -12,6 +12,7 @@ import type { AppealStatus, GradeAppeal,
   AnnouncementClass,
   AnnouncementInput,
   AnnouncementReach,
+  PushOverview,
   AccountUpdate,
   AuditEntry,
   AuditFilter,
@@ -67,7 +68,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 21
+export const SCHEMA_VERSION = 22
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -183,6 +184,17 @@ export interface Backend {
   announcementReach(): Promise<AnnouncementReach[]>
   /** طلبة كل صف: من يصلهم الإعلان، ومن هم بلا حساب في البوابة (المقرر: قسمه) */
   announcementAudience(): Promise<AnnouncementClass[]>
+
+  // إشعارات الهاتف (وظيفة Supabase باسم push)
+  pushOverview(): Promise<PushOverview>
+  /** ربط الوظيفة بعد نشرها: تولّد مفاتيحها مرة واحدة */
+  pushSetup(): Promise<void>
+  /** لمن تُفتح: لكل الطلبة، أو لرقم دخول التجربة وحده */
+  pushSave(opened: boolean, testLogin: string | null): Promise<void>
+  /** إشعار تجريبي إلى هواتف رقم التجربة */
+  pushTest(): Promise<{ ok: number }>
+  /** إرسال ما ينتظر الآن. وما تعذر تعيده القاعدة وحدها */
+  pushRun(): Promise<{ ok: number }>
 
   /**
    * درجات المواد (حسب الصلاحية)، ومعها آخر امتحان تحميل معتمد (Grade.carried).

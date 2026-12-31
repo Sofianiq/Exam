@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 21, 'schema version');
+select t.ok(public.schema_version() = 22, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -1928,6 +1928,115 @@ select t.ok((select kind = 'exams' and jsonb_array_length(schedule) = 1 from pub
 update public.announcements set schedule = jsonb_set(schedule, '{0,d}', '"2027-01-06"') where id = :'ex';
 select t.ok((select details -> 'old' ->> 'schedule' like '2027-01-04 11:00%فيزياء%' and details -> 'new' ->> 'schedule' like '2027-01-06 11:00%فيزياء%' and not (details -> 'new') ? 'title'
              from public.audit_log where action = 'announcement.update' and entity_id = :'ex' order by id desc limit 1), 'the log says which exam moved');
+
+-- ===== إشعارات الهاتف (الإصدار 22): الموافقة، والتجربة على رقم واحد، ومن يصله، والطابور، والإبلاغ =====
+reset role;
+grant usage on schema t to service_role; grant execute on all functions in schema t to service_role;
+delete from public.announcements;
+create function pg_temp.sub(n text) returns jsonb language sql as $$ select jsonb_build_object('endpoint', 'https://fcm.googleapis.com/fcm/send/' || n, 'p256dh', repeat('A', 87), 'auth', repeat('B', 22)) $$;
+grant execute on function pg_temp.sub(text) to anon, authenticated;
+set role anon;
+-- قبل ربط الوظيفة: لا مفتاح للطالب، ولا يُقبل اشتراك، ولا يُستهلك إعلان
+select t.ok(public.portal_me(:'k1') -> 'data' -> 'push_key' = 'null' and public.portal_push_save(:'k1', pg_temp.sub('one')) ->> 'code' = 'closed', 'nothing is offered before the setup');
+select t.expect_error($$select private_key from public.push_config$$, '%permission denied%'), t.expect_error($$select public.push_claim(1)$$, '%permission denied%'), t.expect_error($$select public.push_setup('a','b','c','d',1)$$, '%permission denied%'), t.expect_error($$select public.push_tick()$$, '%permission denied%'), t.expect_error($$select public.push_call()$$, '%permission denied%'), t.expect_error($$select count(*) from public.push_devices$$, '%permission denied%');
+:as_admin
+select t.expect_error($$select private_key from public.push_config$$, '%permission denied%'), t.expect_error($$select public.push_claim(1)$$, '%permission denied%'), t.expect_error($$select public.push_setup('a','b','c','d',1)$$, '%permission denied%'), t.expect_error($$select public.push_tick()$$, '%permission denied%'), t.expect_error($$select public.push_call()$$, '%permission denied%'), t.expect_error($$select endpoint from public.push_ready_devices$$, '%permission denied%');
+insert into public.announcements (title, audience) values ('قديم بلا إشعار', 'students');
+insert into public.announcements (title, audience, push) values ('قبل الربط', 'students', true) returning id as p0 \gset
+select t.ok(public.push_overview() @> '{"ready": false, "opened": false, "students": 0}', 'not ready');
+reset role; select public.push_enqueue(); select t.ok((select count(*) = 0 from public.push_sends), 'not consumed before the setup');
+-- بلا pg_cron وpg_net: يُربط ويُقال إن المجدول لا يصل وحده
+set role service_role; select public.push_setup('PUB', 'PRIV', 'https://x/functions/v1/push', 'eyJold', 1); reset role;
+:as_admin
+select t.ok(public.push_overview() @> '{"ready": true, "scheduled": false, "reached": false, "version": 1}', 'connected without the extensions');
+reset role; create schema net; create table net.calls (id bigserial, url text, body jsonb, headers jsonb);
+create function net.http_post(url text, body jsonb default '{}', params jsonb default '{}', headers jsonb default '{}', timeout_milliseconds int default 5000) returns bigint language sql as $$ insert into net.calls (url, body, headers) values (url, body, headers) returning id $$;
+create schema cron; create table cron.job (jobname text primary key, schedule text, command text, active boolean not null default true); create table cron.job_run_details (end_time timestamptz);
+create function cron.schedule(n text, s text, c text) returns bigint language sql as $$ insert into cron.job values (n, s, c) on conflict (jobname) do update set schedule = excluded.schedule, command = excluded.command; select 1::bigint $$;
+set role service_role; select public.push_setup('PUB2', 'PRIV2', 'https://y/functions/v1/push', 'sb_publishable_x', 2); reset role;
+select t.ok((select public_key = 'PUB' and private_key = 'PRIV' and url like 'https://y%' and auth = 'sb_publishable_x' and version = 2 from public.push_config), 'the keys never change');
+-- الربط يجرّب الطريق من قاعدة البيانات إلى الوظيفة: المفتاح الجديد في apikey وحده، والقديم فيهما
+select t.ok((select count(*) = 1 and bool_and(url = 'https://y/functions/v1/push' and body = '{"action": "tick"}' and headers = '{"Content-Type": "application/json", "apikey": "sb_publishable_x"}') from net.calls), 'a new key is not sent as a bearer token');
+update public.push_config set auth = 'eyJold'; select public.push_call(); select t.ok((select headers = '{"Content-Type": "application/json", "apikey": "eyJold", "Authorization": "Bearer eyJold"}' from net.calls order by id desc limit 1), 'a legacy key is');
+update public.push_config set auth = 'sb_publishable_x'; truncate net.calls;
+:as_admin
+select t.ok(public.push_overview() @> '{"scheduled": true, "reached": false, "checking": true, "version": 2}', 'waiting for the function to answer');
+reset role; update public.push_config set setup_at = now() - interval '1 minute';
+:as_admin
+select t.ok(public.push_overview() @> '{"reached": false, "checking": false}', 'it never answered');
+set role service_role; select public.push_claim(1, false, 2); reset role; select t.ok((select reached_at is null from public.push_config), 'a request from the site says nothing about the database');
+set role service_role; select public.push_claim(1, true, 3); reset role;
+:as_admin
+select t.ok(public.push_overview() @> '{"reached": true, "version": 3}', 'the function was reached from the database');
+reset role;
+delete from public.announcements where id = :'p0';
+-- التجربة: رقم دخول واحد
+:as_radhead
+select t.expect_error($$select public.push_save(true, null)$$, '%صلاحية%'), t.expect_error($$select public.push_test()$$, '%صلاحية%'); select t.ok(public.push_overview() ? 'ready', 'a head sees whether it is ready');
+:as_t1
+select t.expect_error($$select public.push_overview()$$, '%صلاحية%');
+:as_admin
+select t.expect_error($$select public.push_save(false, '1')$$, '%لا حساب%'); select public.push_save(false, :'l1');
+set role anon;
+select t.ok(public.portal_me(:'k1') -> 'data' ->> 'push_key' = 'PUB' and public.portal_me(:'k2') -> 'data' -> 'push_key' = 'null', 'only the test student is offered');
+select t.ok(public.portal_push_save(:'k1', pg_temp.sub('one')) ->> 'ok' = 'true' and public.portal_push_save(:'k2', pg_temp.sub('two')) ->> 'code' = 'closed' and public.portal_push_save('x', pg_temp.sub('x')) ->> 'code' = 'session', 'and only that phone is accepted');
+select t.ok(bool_and(public.portal_push_save(:'k1', pg_temp.sub('one') || x) ->> 'code' = 'invalid'), 'an address outside the push services is refused')
+  from unnest(array['{"endpoint": "https://evil.example/a"}', '{"endpoint": "http://fcm.googleapis.com/a"}', '{"endpoint": "https://fcm.googleapis.com.evil.example/a"}', '{"endpoint": "https://fcm.googleapis.com@evil.example/a"}', '{"endpoint": null}', '{"auth": "x"}', '{"p256dh": "x"}']::jsonb[]) x;
+:as_admin
+select t.ok(public.push_test() = 1 and public.push_overview() @> '{"ready": true, "students": 1, "test_phones": 1}', 'a test goes to the test phone');
+set role service_role; select public.push_claim(10) as c \gset
+select t.ok(jsonb_array_length((:'c')::jsonb -> 'items') = 1 and (:'c')::jsonb -> 'items' -> 0 -> 'a' = 'null' and (:'c')::jsonb -> 'keys' = '{"public": "PUB", "private": "PRIV"}', 'the test item');
+select t.ok(jsonb_array_length(public.push_claim(10) -> 'items') = 0, 'claimed once');
+select public.push_report(jsonb_build_array(jsonb_build_object('id', (:'c')::jsonb -> 'items' -> 0 -> 'id', 'r', 'ok')));
+reset role; select t.ok((select count(*) = 0 from public.push_queue), 'done');
+-- مفتوحة للجميع: كل طالب ما يخصه، والجدول لمن له امتحان قادم
+:as_admin
+select public.push_save(true, :'l1');
+set role anon; select public.portal_push_save(:'k2', pg_temp.sub('two')), public.portal_push_save(:'k3', pg_temp.sub('three'));
+reset role; select to_char((now() at time zone 'Asia/Baghdad')::date + 3, 'YYYY-MM-DD') as soon, to_char((now() at time zone 'Asia/Baghdad')::date - 1, 'YYYY-MM-DD') as gone \gset
+:as_admin
+insert into public.announcements (title, audience, kind, push, schedule) values ('جدول', 'students', 'exams', true, jsonb_build_array(
+  jsonb_build_object('d', :'gone', 'rows', jsonb_build_array(jsonb_build_object('dept', :'rad', 'stage', 2, 'name', 'مضى'), jsonb_build_object('dept', :'rad', 'stage', 3, 'name', 'مضى'))),
+  jsonb_build_object('d', :'soon', 't', '09:00', 'rows', jsonb_build_array(jsonb_build_object('dept', :'rad', 'stage', 3, 'name', 'علم الأمراض', 'place', 'قاعة 1'), jsonb_build_object('dept', :'ans', 'stage', 3, 'name', 'باطنية'))))) returning id as px \gset
+set role service_role; select public.push_claim(10) -> 'items' as c \gset
+select t.ok(not (public.push_claim(1) ->> 'more')::boolean, 'nothing left');
+select t.ok((select string_agg(x ->> 'endpoint' || (x -> 'a' -> 'exams')::text, '|' order by x ->> 'endpoint') from jsonb_array_elements((:'c')::jsonb) x)
+  = 'https://fcm.googleapis.com/fcm/send/one[{"d": "' || :'soon' || '", "t": "09:00", "name": "علم الأمراض", "place": "قاعة 1"}]|https://fcm.googleapis.com/fcm/send/two[{"d": "' || :'soon' || '", "t": "09:00", "name": "باطنية"}]', 'the own coming exams; nothing to a class without one');
+-- واحد وصل، وواحد أُلغي اشتراكه فيُحذف هاتفه
+select public.push_report((select jsonb_agg(jsonb_build_object('id', x -> 'id', 'r', case when x ->> 'endpoint' like '%one' then 'ok' else 'gone' end)) from jsonb_array_elements((:'c')::jsonb) x));
+reset role; select t.ok((select sent = 1 and failed = 1 from public.push_sends where announcement_id = :'px') and (select count(*) = 2 from public.push_devices) and (select count(*) = 0 from public.push_queue), 'counted, and the dead phone removed');
+:as_admin
+select t.ok((select phones = 1 from public.announcement_reach() where id = :'px'), 'the publisher sees the phones');
+-- تعديل بلا تنبيه لا يُرسل، وبتنبيه يُرسل مرة، ومن قرأ النسخة قبل الإرسال لا يُشعر بها
+update public.announcements set body = 'x' where id = :'px'; reset role; select t.ok((select count(*) = 0 from public.push_pending()), 'a small edit sends nothing');
+:as_admin
+update public.announcements set revision = 2 where id = :'px';
+set role service_role; select public.push_claim(10) -> 'items' as c \gset
+select t.ok(jsonb_array_length((:'c')::jsonb) = 1 and jsonb_array_length(public.push_claim(10) -> 'items') = 0, 'an alerted edit is sent once');
+-- فشل مؤقت: يُعاد بعد ثلاث دقائق، ثلاث مرات على الأكثر
+select public.push_report(jsonb_build_array(jsonb_build_object('id', (:'c')::jsonb -> 0 -> 'id', 'r', 'retry')));
+reset role; update public.push_queue set claimed_at = now() - interval '4 minutes'; select t.ok(jsonb_array_length(public.push_claim(10) -> 'items') = 1, 'second try');
+update public.push_queue set claimed_at = now() - interval '4 minutes'; select t.ok(jsonb_array_length(public.push_claim(10) -> 'items') = 1, 'third try');
+select public.push_report((select jsonb_agg(jsonb_build_object('id', id, 'r', 'retry')) from public.push_queue));
+select t.ok((select count(*) = 0 from public.push_queue) and (select sent = 0 and failed = 1 from public.push_sends where announcement_id = :'px'), 'then it gives up');
+-- المجدول ينتظر وقته، والمهمة الدورية توقظ الوظيفة عند الحاجة وحدها
+:as_admin
+insert into public.announcements (title, audience, push, publish_at) values ('لاحقاً', 'students', true, now() + interval '1 hour') returning id as pl \gset
+insert into public.announcements (title, audience, push) values ('للموظفين', 'teachers', true);
+reset role; insert into cron.job_run_details values (now() - interval '2 days'), (now());
+select public.push_tick(); select t.ok((select count(*) = 1 from cron.job_run_details), 'the log of the job does not grow'); select t.ok((select count(*) = 0 from net.calls), 'nothing to do, no request');
+update public.announcements set publish_at = now() - interval '1 second' where id = :'pl';
+set role service_role; select public.push_tick(); reset role; select t.ok((select count(*) = 1 and min(headers ->> 'apikey') = 'sb_publishable_x' from net.calls), 'its time came');
+-- دفعة أصغر من الطابور: يبقى ما بعدها
+set role service_role; select t.ok((public.push_claim(1) ->> 'more')::boolean, 'more is waiting'); select t.ok(not (public.push_claim(5) ->> 'more')::boolean, 'and nothing after it'); reset role;
+-- الخروج وإيقاف الإشعارات وإيقاف البوابة: لا يُرسل شيء
+set role anon; select public.portal_logout(:'k3'); reset role; select t.ok((select count(*) = 1 from public.push_devices), 'signing out removes the phone');
+update public.portal_accounts set disabled = true where login_id = :'l1'; select t.ok((select count(*) = 0 from public.push_ready_devices), 'a disabled account receives nothing'); update public.portal_accounts set disabled = false where login_id = :'l1';
+:as_admin
+select public.push_save(false, null); reset role; select t.ok((select count(*) = 0 from public.push_ready_devices) and jsonb_array_length(public.push_claim(10) -> 'items') = 0, 'closed: nobody receives');
+set role anon; select public.portal_push_remove(:'k1'); reset role; select t.ok((select count(*) = 0 from public.push_devices), 'the student turned it off');
+drop schema net cascade; drop schema cron cascade;
+
 reset role;
 drop function t.anns(text), t.titles(text), t.ann(text, text);
 update public.settings set current_year_id = nullif(:'cur', '')::uuid;

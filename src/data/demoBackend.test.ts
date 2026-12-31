@@ -301,7 +301,7 @@ describe('DemoBackend', () => {
     // المقرر يعدّ طلبة قسمه وحدهم
     const classes = await b.announcementAudience()
     expect(new Set(classes.map((c) => c.department_id))).toEqual(new Set(['d-cht']))
-    expect((await b.announcementReach()).find((r) => r.id === mine.id)).toEqual({ id: mine.id, accounts: classes.reduce((n, c) => n + c.accounts, 0), seen: 0 })
+    expect((await b.announcementReach()).find((r) => r.id === mine.id)).toEqual({ id: mine.id, accounts: classes.reduce((n, c) => n + c.accounts, 0), seen: 0, phones: null })
     await login('admin')
     await b.saveAnnouncement({ ...base, title: 'لاحقاً', audience: 'all', department_id: null, publish_at: new Date(Date.now() + 3600_000).toISOString() })
     expect((await b.listAnnouncements()).some((a) => a.title === 'لاحقاً')).toBe(true)

@@ -49,6 +49,7 @@ import type {
   AnnouncementClass,
   AnnouncementInput,
   AnnouncementReach,
+  PushOverview,
   AcademicYear,
   AccountInput,
   AccountUpdate,
@@ -2121,6 +2122,7 @@ export class DemoBackend implements Backend {
         publish_at: (a.publish_at === undefined ? cur.publish_at : a.publish_at) ?? null,
         revision: (cur.revision ?? 1) + (raise ? 1 : 0),
         revised_at: raise ? now : (cur.revised_at ?? null),
+        push: a.push ?? cur.push ?? false,
       }
     }
     if (a.id) {
@@ -2189,8 +2191,47 @@ export class DemoBackend implements Backend {
       .filter((a) => a.audience === 'students' && this.canReadAnnouncement(me, a))
       .map((a) => {
         const { reach } = audienceOf({ kind: a.kind ?? 'general', department_id: a.department_id, stages: a.stages ?? null, shift: a.shift ?? null, sessions: a.schedule ?? [] }, classes)
-        return { id: a.id, accounts: reach, seen: Math.min(reach, this.db.views[a.id] ?? 0) }
+        return { id: a.id, accounts: reach, seen: Math.min(reach, this.db.views[a.id] ?? 0), phones: this.db.push?.sent[`${a.id}|${a.revision ?? 1}`] ?? null }
       })
+  }
+
+  // ---------- إشعارات الهاتف: محاكاة بلا إرسال ----------
+  private get push() {
+    return (this.db.push ??= { ready: false, opened: false, test_login: null, sent: {} })
+  }
+  async pushOverview(): Promise<PushOverview> {
+    await wait(10)
+    const me = this.me()
+    if (!canViewAll(me) && me.role !== 'head') fail('ليست لديك صلاحية لتنفيذ هذه العملية.')
+    const { ready, opened, test_login } = this.push
+    return { ready, opened, scheduled: ready, reached: ready, checking: false, version: null, test_login: this.portalManage(me) ? test_login : null, students: opened ? 1 : 0, test_phones: test_login ? 1 : 0 }
+  }
+  async pushSetup(): Promise<void> {
+    await wait()
+    if (!this.portalManage(this.me())) fail('ربط الإشعارات من صلاحية مدير النظام أو العميد فقط')
+    this.push.ready = true
+    this.persist()
+  }
+  async pushSave(opened: boolean, testLogin: string | null): Promise<void> {
+    await wait()
+    if (!this.portalManage(this.me())) fail('إدارة بوابة الطالب من صلاحية مدير النظام أو العميد فقط')
+    Object.assign(this.push, { opened, test_login: testLogin })
+    this.persist()
+  }
+  async pushTest(): Promise<{ ok: number }> {
+    await wait()
+    return { ok: this.push.test_login ? 1 : 0 }
+  }
+  async pushRun(): Promise<{ ok: number }> {
+    await wait()
+    let ok = 0
+    for (const a of this.db.announcements) {
+      const k = `${a.id}|${a.revision ?? 1}`
+      if (!this.push.ready || !a.push || k in this.push.sent || (a.publish_at && new Date(a.publish_at) > new Date())) continue
+      ok += this.push.sent[k] = 1
+    }
+    this.persist()
+    return { ok }
   }
 
   async listAudit(f: AuditFilter): Promise<AuditEntry[]> {

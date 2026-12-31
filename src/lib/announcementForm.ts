@@ -29,11 +29,13 @@ export interface AnnouncementForm {
   expires_on: string
   /** تنبيه الطلبة إلى التعديل. null = ما يناسب التعديل نفسه */
   alert: boolean | null
+  /** إرساله إلى هواتف الطلبة. null = نعم متى كانت الإشعارات مربوطة */
+  push: boolean | null
 }
 
 export const blankForm = (o: Pick<AnnouncementForm, 'audience' | 'department_id'> & Partial<AnnouncementForm>): AnnouncementForm => ({
   kind: 'general', title: '', body: '', level: 'info', pinned: false, stages: [], shift: '', link_url: '', link_label: '', sessions: [], event: { d: '', t: '', place: '' },
-  publish: 'now', publish_at: '', expires: 'auto', expires_on: '', alert: null, ...o,
+  publish: 'now', publish_at: '', expires: 'auto', expires_on: '', alert: null, push: null, ...o,
 })
 
 // بغداد بلا توقيت صيفي: ثلاث ساعات دائماً
@@ -72,7 +74,7 @@ export function formOf(a: Announcement, now = new Date()): AnnouncementForm {
     id: a.id, audience: a.audience, kind: a.kind ?? 'general', title, body: a.body, level: a.level, pinned: a.pinned, department_id: a.department_id, stages: a.stages ?? [], shift: a.shift ?? '',
     link_url: a.link_url ?? '', link_label: a.link_label ?? '', sessions: a.kind === 'exams' ? (a.schedule ?? []) : [], event: { d: e?.d ?? '', t: e?.t ?? '', place: e?.place ?? '' },
   })
-  if (!isOut(a, now)) Object.assign(f, { publish: 'later', publish_at: toLocal(a.publish_at!).at })
+  if (!isOut(a, now)) Object.assign(f, { publish: 'later', publish_at: toLocal(a.publish_at!).at, push: a.push ?? null })
   const auto = autoLastDay(f)
   if ((auto ? endOf(auto) : null) !== (a.expires_at ? new Date(a.expires_at).toISOString() : null)) Object.assign(f, a.expires_at ? { expires: 'date', expires_on: toLocal(a.expires_at).d } : { expires: 'none' })
   return f
