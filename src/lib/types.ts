@@ -129,7 +129,7 @@ export interface KeptRow {
   mark: number
 }
 export type KeptKey = Pick<KeptRow, 'student_id' | 'subject_id'>
-/** معيد يحتاج إلى عمل: لم تُثبَّت مواده المستوفاة بعد (waiting)، أو تغيّر أصل ما ثُبّت له (stale) */
+/** معيد أو عائد من التأجيل يحتاج إلى عمل: لم تُثبَّت مواده المستوفاة بعد (waiting)، أو تغيّر أصل ما ثُبّت له (stale) */
 export interface RepeaterAlert extends Omit<ClassKey, 'year_id'> {
   student_id: string
   full_name: string

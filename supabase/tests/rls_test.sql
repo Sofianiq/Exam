@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 18, 'schema version');
+select t.ok(public.schema_version() = 19, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -1711,6 +1711,67 @@ begin;
 delete from public.academic_years where id = :'y';
 select t.ok((select count(*) = 1 and bool_and(final_override = 60 and kept_subject_id is null and kept_student_id is null) from public.grades where kept_year = '2026-2027' and subject_id = t.sj('رحيل2 مادة 4', :'y27')), 'deleting the earlier year keeps the mark and its year');
 rollback;
+
+-- ===== العائد من تأجيل الفصل الثاني (الإصدار 19، CLAUDE.md القسم 3-و) =====
+-- المرحلة الثالثة في التخدير: «عائد أول» اجتاز الفصل الأول (الثانية في الدور الثاني: 65 وبعد الخصم 55)، و«باقٍ» بقيت عليه مادة منه،
+-- و«بدرجة» أُدخلت له درجة ناجحة في الفصل الثاني، و«مبكر» أجّل السنة كلها، و«مستوفٍ» معيد له مادة مستوفاة من كل فصل ثم أُجّلت دراسته
+reset role;
+delete from public.subjects where year_id in (:'y', :'y27') and department_id = :'ans' and stage = 3 and shift = 'evening';
+delete from public.students where year_id in (:'y', :'y27') and department_id = :'ans' and stage = 3 and shift = 'evening';
+select t.promo_class(:'y', :'ans', 3, 'تأجيل', '[
+  ["عائد أول", "40 10>45 40 x x x", "postponed"], ["عائد باق", "40 10 40 x x x", "postponed"], ["عائد بدرجة", "40 40 40 40 x x", "postponed"],
+  ["عائد مبكر", "x x x x x x", "postponed"], ["عائد مستوف", "40 10 40 x x x", "postponed"], ["عائد ناجح", "40 40 40 40 40 40"]]');
+create function t.pin(p_name text, p_subject text, p_mark numeric) returns void language sql security definer as $$
+  update public.grades g set cw_theory = null, final_theory = null, r2_final_theory = null, special = null, final_override = p_mark, kept_year = '2025-2026'
+  from public.students st join public.academic_years y on y.id = st.year_id where st.full_name = p_name and y.label = '2026-2027' and g.student_id = st.id and g.subject_id = t.sj(p_subject, y.id) $$;
+alter table public.grades disable trigger user;
+select t.pin('عائد مستوف', 'تأجيل مادة 1', 71), t.pin('عائد مستوف', 'تأجيل مادة 5', 72);
+alter table public.grades enable trigger user;
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max)
+select :'y27', :'ans', 3, 'evening', case when j <= 3 then 1 else 2 end, 'تأجيل مادة ' || j, 2, 40, 0, 0 from generate_series(1, 6) j;
+create function t.back(p_name text, p_subject int, p_mark numeric) returns jsonb language sql stable security definer as $$
+  select jsonb_build_object('student_id', t.st(p_name, n.id), 'from_id', t.st(p_name, o.id), 'subject_id', t.sj('تأجيل مادة ' || p_subject, n.id), 'from_subject_id', t.sj('تأجيل مادة ' || p_subject, o.id), 'mark', p_mark)
+  from public.academic_years n, public.academic_years o where n.label = '2027-2028' and o.label = '2026-2027' $$;
+grant execute on all functions in schema t to authenticated;
+:as_admin
+select public.add_students(:'y27', :'ans', 3::smallint, 'evening', array['عائد أول', 'عائد باق', 'عائد بدرجة', 'عائد مبكر', 'عائد مستوف', 'عائد ناجح']);
+:as_anshead
+select t.expect_error(format('select public.first_term_passed(%L)', t.st('عائد أول', :'y')), '%permission denied%');
+select t.ok((select array_agg(full_name order by full_name) from public.repeater_alerts(:'y27') where waiting) = array['عائد أول', 'عائد بدرجة', 'عائد مستوف'], 'T81, T83, T85: who returned with something to keep');
+-- T83: بقيت عليه مادة من الفصل الأول، فلا تبقى له ما اجتازه منه
+select t.expect_error($$select public.keep_passed_subjects(jsonb_build_array(t.back('عائد باق', 1, 60)))$$, '%مؤجل في 2026-2027 ولم يجتز كل مواد الفصل الأول%');
+select t.expect_error($$select public.keep_passed_subjects(jsonb_build_array(t.back('عائد مستوف', 3, 60)))$$, '%ولم يجتز كل مواد الفصل الأول%');
+select t.expect_error($$select public.keep_passed_subjects(jsonb_build_array(t.back('عائد مبكر', 1, 60)))$$, '%ولم يجتز كل مواد الفصل الأول%');
+-- T84: لا يُنقل شيء من الفصل الثاني، ولو بلغ درجة النجاح
+select t.expect_error($$select public.keep_passed_subjects(jsonb_build_array(t.back('عائد بدرجة', 1, 60), t.back('عائد بدرجة', 4, 60)))$$, '%فلا تبقى له درجة «تأجيل مادة 4» من الفصل الثاني%');
+select t.expect_error($$select public.keep_passed_subjects(jsonb_build_array(t.back('عائد ناجح', 1, 60)))$$, '%ليس راسباً%');
+select t.expect_error($$select public.keep_passed_subjects(jsonb_build_array(t.back('عائد أول', 2, 65)))$$, '%الآن 55، وكانت 65%');
+select t.ok(not exists (select 1 from public.grades g join public.subjects s on s.id = g.subject_id where s.year_id = :'y27' and s.name like 'تأجيل%'), 'nothing was kept by any refused attempt');
+-- T81: مواد الفصل الأول بدرجاتها النهائية؛ وT85: المعيد يبقى له ما كان مستوفياً له من الفصلين
+select t.ok(public.keep_passed_subjects(jsonb_build_array(t.back('عائد أول', 1, 60), t.back('عائد أول', 2, 55), t.back('عائد أول', 3, 60), t.back('عائد مستوف', 1, 71), t.back('عائد مستوف', 5, 72))) = 5, 'T81, T85: kept');
+select t.ok((select array_agg(s.name || ' ' || trim_scale(g.final_override) || ' ' || g.kept_year order by s.name) from public.grades g join public.subjects s on s.id = g.subject_id where g.student_id = t.st('عائد أول', :'y27'))
+  = array['تأجيل مادة 1 60 2026-2027', 'تأجيل مادة 2 55 2026-2027', 'تأجيل مادة 3 60 2026-2027'], 'the first term, with its final marks and year');
+select t.ok((select array_agg(g.kept_year order by s.name) from public.grades g join public.subjects s on s.id = g.subject_id where g.student_id = t.st('عائد مستوف', :'y27')) = array['2025-2026', '2025-2026'], 'from the year he passed them');
+select t.ok((select array_agg(full_name order by full_name) from public.repeater_alerts(:'y27')) = array['عائد بدرجة'], 'the two no longer wait');
+-- T82: نتيجته من مواد الفصلين معاً
+reset role; alter table public.subjects disable trigger user; alter table public.grades disable trigger user;
+update public.subjects set status = 'approved', cw_status = 'approved', r2_status = 'approved' where year_id = :'y27' and department_id = :'ans' and stage = 3 and shift = 'evening';
+insert into public.grades (subject_id, student_id, cw_theory, final_theory) select t.sj('تأجيل مادة ' || j, :'y27'), t.st('عائد أول', :'y27'), 20, 40 from generate_series(4, 6) j;
+\set back_outcome 'select outcome from public.annual_outcomes(:''y27'', :''ans'', 3::smallint, ''evening'') where student_id = t.st(''عائد أول'', :''y27'')'
+select t.ok((:back_outcome) = 'pass', 'T82: passes with the first term he kept');
+update public.grades set final_theory = 10, r2_final_theory = 10 where student_id = t.st('عائد أول', :'y27') and subject_id in (t.sj('تأجيل مادة 4', :'y27'), t.sj('تأجيل مادة 5', :'y27'));
+select t.ok((:back_outcome) = 'carry', 'T82: carries two');
+update public.grades set final_theory = 10, r2_final_theory = 10 where student_id = t.st('عائد أول', :'y27') and subject_id = t.sj('تأجيل مادة 6', :'y27');
+select t.ok((:back_outcome) = 'fail', 'T82: fails with three');
+alter table public.subjects enable trigger user; alter table public.grades enable trigger user;
+-- صُحّحت درجة من الفصل الأول فلم يعد مجتازاً له كله: كل ما ثُبّت له يحتاج إلى مراجعة
+:as_admin
+select public.save_grades(t.sj('تأجيل مادة 1', :'y'), jsonb_build_array(jsonb_build_object('student_id', t.st('عائد أول', :'y'), 'final_theory', 5)), 'تصحيح جمع');
+select t.ok((select (waiting, stale) = (false, 3) from public.repeater_alerts(:'y27') where full_name = 'عائد أول'), 'a corrected first term puts all of them in question');
+select t.expect_error($$select public.keep_passed_subjects(jsonb_build_array(t.back('عائد أول', 3, 60)))$$, '%ولم يجتز كل مواد الفصل الأول%');
+reset role;
+drop function t.pin(text, text, numeric), t.back(text, int, numeric);
+
 reset role;
 drop function t.st(text, uuid), t.sj(text, uuid), t.keep(text, numeric, text, text, text), t.kept(text, text);
 :as_admin

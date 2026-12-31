@@ -1,4 +1,4 @@
-// اختبار المواد المستوفاة للراسب المعيد في الوضع التجريبي (CLAUDE.md القسم 3-هـ): مستقل عن بقية الاختبارات، فيُشغَّل معها بالتوازي
+// اختبار المواد المستوفاة للراسب المعيد وللعائد من تأجيل الفصل الثاني في الوضع التجريبي (CLAUDE.md القسمان 3-هـ و3-و): مستقل عن بقية الاختبارات، فيُشغَّل معها بالتوازي
 const { chromium } = require('playwright')
 const path = require('path')
 const fs = require('fs')
@@ -12,9 +12,10 @@ const assert = (cond, msg) => {
   if (!cond) throw new Error(`ASSERTION FAILED: ${msg}`)
 }
 
-// طالبان تجريبيان من التخدير المسائي: الأول ينتظر التثبيت، والثاني ثُبّتت مواده (demoSeed.ts)
+// طلبة تجريبيون من التخدير المسائي: الأول ينتظر التثبيت، والثاني ثُبّتت مواده، والثالث أجّل الفصل الثاني (demoSeed.ts)
 const FIRST = 'بنين محسن خليل محسن'
 const OTHER = 'سجاد جاسم عبد الكريم رحيم'
+const AWAY = 'زينب صالح نبيل قاسم'
 
 async function main() {
   const browser = await chromium.launch()
@@ -62,27 +63,30 @@ async function main() {
   await page.goto(BASE)
   await login('committee')
   const notice = page.locator('[data-repeaters-notice]')
-  assert((await text(notice)).includes('مواد مستوفاة لم تُثبَّت لـ طالب واحد من المعيدين'), 'the dashboard says who waits')
+  assert((await text(notice)).includes('مواد مستوفاة لم تُثبَّت لـ طالبين'), 'the dashboard says who waits')
   await notice.locator('a').click()
   await page.waitForSelector('[data-repeaters] [data-repeater]')
-  assert((await text(card)).includes('المعيدون (2)') && (await row(FIRST).innerText()).includes('تنتظر التثبيت: 11') && (await row(OTHER).innerText()).includes('مستوفاة: 12'), 'both repeaters, and what each still needs')
+  assert((await text(card)).includes('المعيدون والعائدون من التأجيل (3)') && (await row(FIRST).innerText()).includes('تنتظر التثبيت: 11') && (await row(OTHER).innerText()).includes('مستوفاة: 12'), 'both repeaters, and what each still needs')
   assert((await text(row(FIRST))).includes('يعيد 5 مواد: التشريح 1، الكيمياء العامة، أساسيات الحاسوب، الفسلجة العامة 2، الكيمياء الحيوية'), `what he repeats is named (${await text(row(FIRST))})`)
   const list = await details(FIRST)
   assert(list.includes('تبقى درجتها (11)') && list.includes('يعيدها بكل درجاتها (5)') && /البايولوجي \(الفصل الأول\) أُدخل له هذه السنة: سعي \d+\. يُمسح عند التثبيت/.test(list), `every subject is shown before anything is kept (${list.slice(0, 300)})`)
-  log('the dashboard leads to the repeaters: what each keeps, what each repeats, and what will be cleared')
+  assert((await text(row(AWAY))).includes('تنتظر التثبيت: 8') && (await text(row(AWAY))).includes('مؤجل في 2025 - 2026. يؤدي 8 مواد'), `one who postponed the second term keeps the first (${await text(row(AWAY))})`)
+  const away = await details(AWAY)
+  assert(away.includes('تبقى درجتها (8)') && away.includes('يؤديها بكل درجاتها (8)') && !/تبقى درجتها \(8\).*الفصل الثاني.*يؤديها/.test(away), `and only the first (${away.slice(0, 400)})`)
+  log('the dashboard leads to the repeaters and to who postponed the second term: what each keeps, what each takes, and what will be cleared')
 
   // ---------- مادة تغيّر اسمها، ثم التأكيد والتنفيذ ----------
   const link = card.locator('[data-kept-links] select')
-  assert((await link.count()) === 1 && (await link.inputValue()) === '' && (await text(keep)) === 'تثبيت 11 مادة', 'a renamed subject is never matched by itself')
+  assert((await link.count()) === 1 && (await link.inputValue()) === '' && (await text(keep)) === 'تثبيت 19 مادة', 'a renamed subject is never matched by itself')
   await link.selectOption({ label: 'مبادئ الحاسوب (الفصل الأول)' })
-  assert((await text(keep)) === 'تثبيت 13 مادة' && (await text(row(FIRST))).includes('يعيد 4 مواد') && (await details(FIRST)).includes('باسم «مبادئ الحاسوب» في 2025 - 2026'), 'the counterpart the user picks applies to the whole class')
+  assert((await text(keep)) === 'تثبيت 22 مادة' && (await text(row(FIRST))).includes('يعيد 4 مواد') && (await details(FIRST)).includes('باسم «مبادئ الحاسوب» في 2025 - 2026'), 'the counterpart the user picks applies to the whole class')
   await row(OTHER).getByLabel(`تثبيت مواد ${OTHER}`).uncheck()
-  assert((await text(keep)) === 'تثبيت 12 مادة', 'anyone may be left out for now')
+  assert((await text(keep)) === 'تثبيت 21 مادة', 'anyone may be left out for now')
   await row(OTHER).getByLabel(`تثبيت مواد ${OTHER}`).check()
   const before = await kept()
   await keep.click()
   const summary = await text(dialog)
-  assert(summary.includes('تثبيت 13 مادة لـ طالبين') && summary.includes('يُمسح ما أُدخل لهم فيها هذه السنة') && new RegExp(`${FIRST}، البايولوجي: سعي`).test(summary), `the confirmation names the marks that will be cleared (${summary})`)
+  assert(summary.includes('تثبيت 22 مادة لـ 3 طلبة') && summary.includes('يُمسح ما أُدخل لهم فيها هذه السنة') && new RegExp(`${FIRST}، البايولوجي: سعي`).test(summary), `the confirmation names the marks that will be cleared (${summary})`)
   await page.waitForTimeout(250)
   await page.screenshot({ path: path.join(OUT, '50-kept-confirm.png') })
   await dialog.getByRole('button', { name: 'إلغاء' }).click()
@@ -90,14 +94,14 @@ async function main() {
   await keep.click()
   await dialog.getByRole('button', { name: 'تثبيت', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('[data-repeaters="0"]'))
-  assert((await kept()) === before + 13 && (await keep.count()) === 0 && (await row(FIRST).innerText()).includes('مستوفاة: 12') && (await row(OTHER).innerText()).includes('مستوفاة: 13'), 'all kept, nothing left to do')
+  assert((await kept()) === before + 22 && (await row(AWAY).innerText()).includes('مستوفاة: 9') && (await keep.count()) === 0 && (await row(FIRST).innerText()).includes('مستوفاة: 12') && (await row(OTHER).innerText()).includes('مستوفاة: 13'), 'all kept, nothing left to do')
   await page.screenshot({ path: path.join(OUT, '51-kept-done.png') })
   log('a renamed subject matched by the user, then all kept in one step after a confirmation')
 
   // ---------- أثرها: قائمة المادة، وصفحة الطالب، والماستر شيت، والتنبيه ----------
   await page.goto(`${BASE}#/subjects/${await subjectId('البايولوجي')}`)
   await page.waitForSelector('[data-kept]')
-  assert((await page.locator('[data-kept]').count()) === 2 && (await text(page.locator('[data-kept]', { hasText: FIRST }))).includes('مستوفاة') && (await page.locator('[data-kept] input').count()) === 0, 'the grade sheet has no box for a satisfied student')
+  assert((await page.locator('[data-kept]').count()) === 3 && (await text(page.locator('[data-kept]', { hasText: FIRST }))).includes('مستوفاة') && (await page.locator('[data-kept] input').count()) === 0, 'the grade sheet has no box for a satisfied student')
   await page.goto(`${BASE}#/promotion`)
   await page.waitForSelector('[data-repeaters] [data-repeater]')
   await row(FIRST).getByRole('link', { name: FIRST }).click()
@@ -125,7 +129,7 @@ async function main() {
   assert((await keep.count()) === 0 && (await row(OTHER).innerText()).includes('مستوفاة: 12'), 'what was released on purpose does not come back by itself')
   await page.goto(`${BASE}#/subjects/${await subjectId('البايولوجي')}`)
   await page.waitForSelector('[data-kept]')
-  assert((await page.locator('[data-kept]').count()) === 1, 'he is again one of the subject’s students')
+  assert((await page.locator('[data-kept]').count()) === 2, 'he is again one of the subject’s students')
   await page.goto(`${BASE}#/promotion`)
   await page.waitForSelector('[data-repeaters] [data-repeater]')
   await details(OTHER)

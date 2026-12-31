@@ -15,7 +15,7 @@ import {
   type PlanItem,
   type PromotionYear,
 } from '../app/promotion'
-import { sameStageOf } from '../app/kept'
+import { keepersOf, sameStageOf } from '../app/kept'
 import { failedQueries, useInvalidate, useSchemaOutdated } from '../app/queries'
 import { useSession } from '../app/session'
 import { LoadError } from '../components/LoadError'
@@ -61,9 +61,10 @@ function Promotion() {
   const toast = useToast()
   const confirm = useConfirm()
   const invalidate = useInvalidate()
-  // الترحيل من الإصدار 17، وتثبيت المواد المستوفاة من الإصدار 18
+  // الترحيل من الإصدار 17، وتثبيت المواد المستوفاة للمعيد من 18، وللعائد من تأجيل الفصل الثاني من 19
   const outdated = useSchemaOutdated(true, 17)
   const keptOutdated = useSchemaOutdated(true, 18)
+  const returnOutdated = useSchemaOutdated(true, 19)
   const own = s.profile.role === 'head' ? (s.profile.department_id ?? '') : null
   const [dept, setDept] = useState('')
   const [choices, setChoices] = useState<Record<string, { move: Move; seen: string } | undefined>>({})
@@ -102,7 +103,8 @@ function Promotion() {
   const items = useMemo(() => classes.flatMap((c) => c.items), [classes])
   const counts = useMemo(() => countStates(items), [items])
   const sameStage = useMemo(() => sameStageOf(items), [items])
-  const repeaters = sameStage.filter((x) => x.outcome === 'fail').length
+  const keepers = useMemo(() => (years ? keepersOf(sameStage, years[0], s.settings) : []), [sameStage, years, s.settings])
+  const returning = keepers.filter((x) => x.outcome === 'postponed').length
   const may = classes.some((c) => canManageDepartment(s.profile, c.department.id))
   const act = may && !outdated && !plan?.differences.length
   const choiceOf = (x: PlanItem) => {
@@ -247,7 +249,7 @@ function Promotion() {
           {added > 0 && (
             <Callout tone="success" className="mb-6" title={`أُضيف ${studentsText(added)} إلى ${toLabel}`}>
               الخطوات التالية: راجع قائمة كل صف وأضف إليها طلبته الجدد، ثم أضف مواده من الخطة الدراسية
-              {repeaters > 0 ? '، ثم ثبّت للمعيدين المواد التي اجتازوها من بطاقة «المعيدون» أدناه.' : '.'}
+              {keepers.length > 0 ? `، ثم ثبّت المواد المستوفاة ${returning ? 'للمعيدين والعائدين من التأجيل' : 'للمعيدين'} من بطاقتهم أدناه.` : '.'}
             </Callout>
           )}
         </div>
@@ -308,12 +310,12 @@ function Promotion() {
 
       <AskList items={asked} deptById={s.deptById} choiceOf={choiceOf} onChoose={act ? (x, move) => setChoices((c) => ({ ...c, [x.student.id]: move && { move, seen: seenReasons(x) } })) : null} onRename={setRename} />
       <ConflictList items={items.filter((x) => x.state === 'conflict')} deptById={s.deptById} target={toLabel} />
-      {repeaters > 0 && keptOutdated && !outdated && (
-        <Callout tone="warning" title="تثبيت المواد المستوفاة ينتظر تحديث قاعدة البيانات">
-          يشغّل مدير النظام ملف supabase/schema.sql الأحدث في SQL Editor مرة واحدة، ثم تُفتح الصفحة من جديد. ويمكنك مراجعة ما اجتازه كل معيد من الآن.
+      {!outdated && (keptOutdated ? keepers.length > 0 : returnOutdated && returning > 0) && (
+        <Callout tone="warning" title={`تثبيت المواد المستوفاة ${keptOutdated ? '' : 'للعائدين من التأجيل '}ينتظر تحديث قاعدة البيانات`}>
+          يشغّل مدير النظام ملف supabase/schema.sql الأحدث في SQL Editor مرة واحدة، ثم تُفتح الصفحة من جديد. ويمكنك مراجعة ما تبقى درجته من الآن.
         </Callout>
       )}
-      <RepeatersCard registered={sameStage} from={years![0]} target={target} act={!keptOutdated && !plan.differences.length} onStale={() => q.refetch()} />
+      <RepeatersCard registered={sameStage} from={years![0]} target={target} act={!keptOutdated && !plan.differences.length} actReturning={!returnOutdated} onStale={() => q.refetch()} />
       <ClassList
         classes={classes}
         unticked={unticked}

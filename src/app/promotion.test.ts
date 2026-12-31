@@ -139,6 +139,18 @@ describe('ترحيل الطلبة إلى السنة الجديدة (CLAUDE.md ا
     expect(item(p, 's1').notes[0]).toContain('أقل من 30')
   })
 
+  it('T81: المؤجل الذي اجتاز الفصل الأول كله يُذكر له ما يبقى من درجاته (القسم 3-و)', () => {
+    const y = year(Y25, [
+      [student('s1', 'علي حسن كاظم', { status: 'postponed' }), PASS],
+      [student('s2', 'سعد جبار ناصر', { status: 'postponed' }), FAIL],
+      [student('s3', 'كرار ناجي فاضل'), PASS],
+    ])
+    const p = plan(y)
+    expect(item(p, 's1').notes).toEqual(['اجتاز مواد الفصل الأول كلها: تبقى له درجاتها، ويؤدي الفصل الثاني (المادة 22)'])
+    expect(short(item(p, 's1'))).toEqual(['postponed', 'ask', ['stay']])
+    expect(item(p, 's2').notes).toEqual([])
+  })
+
   it('T62: المؤجل ينتظر قرار المستخدم ويبقى في مرحلته إن رُحّل، والمنسحب لا يُرحَّل', () => {
     const p = plan(
       year(Y25, [

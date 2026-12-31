@@ -362,6 +362,29 @@ describe('الراسب الذي يعيد السنة: المواد المستوف
   })
 })
 
+describe('العائد من تأجيل الفصل الثاني (القسم 3-و)', () => {
+  const YEAR: AcademicYear = { id: 'y26', label: '2026-2027' }
+  /** ثماني مواد من الفصل الأول مستوفاة بدرجة 60، وثمانٍ من الثاني يؤديها */
+  const back = (second: Partial<GradeValues>[], stage = 1) => {
+    const list = [...Array.from({ length: 8 }, (): Partial<GradeValues> => ({ kept_year: '2025-2026', final_override: 60 })), ...second]
+    const meta = list.map((_, i) => ({ name: `مادة ${i + 1}`, units: 2, term: (i < 8 ? 1 : 2) as 1 | 2, year_id: YEAR.id }))
+    const cut = { ...settings, round1_rules: { [YEAR.id]: round1Rules(YEAR)! } }
+    return summarizeStudent(meta, list.map((v) => computeRow(NORMAL, v, cut)), cut, 'annual', stage)
+  }
+  const good: Partial<GradeValues> = { cw_theory: 30, final_theory: 50 } // 80
+  const lost: Partial<GradeValues> = { cw_theory: 20, final_theory: 20, r2_final_theory: 10 }
+  const second = (n: number) => Array.from({ length: 8 }, (_, i) => (i < n ? lost : good))
+
+  it('T82: نتيجته من مواد الفصلين معاً: ناجح، ثم ناجح بالتحميل (وفي الرابعة راسب)، ثم راسب', () => {
+    expect(back(second(0))).toMatchObject({ status: 'pass', statusText: 'ناجح', r1Failed: [], average: 70 }) // (8 × 60 + 8 × 80) ÷ 16
+    expect(back(second(2))).toMatchObject({ status: 'pass_carry', finalFailed: ['مادة 9', 'مادة 10'] })
+    expect(back(second(2), 4).status).toBe('fail')
+    expect(back(second(3))).toMatchObject({ status: 'fail', finalFailed: ['مادة 9', 'مادة 10', 'مادة 11'] })
+    // والبداية: لا درجة سابقة في الفصل الثاني
+    expect(back(Array.from({ length: 8 }, () => ({})))).toMatchObject({ status: 'incomplete', missing: 8 })
+  })
+})
+
 describe('CLAUDE.md القسم 6: التقريب ROUND_HALF_UP', () => {
   it('النسب لمنزلة عشرية واحدة، و0.05 تُقرَّب للأعلى رغم التمثيل الثنائي للأعداد', () => {
     expect(fmtPct(23 / 80)).toBe('28.8%') // 28.75

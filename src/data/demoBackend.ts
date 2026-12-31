@@ -83,7 +83,7 @@ import type {
 } from '../lib/types'
 import { attachCarried, carriedAtYearEnd, carriedKey, carriedResult, carriedValues, approvedCarried, latestApproved, nextCarried, officialGrade, sameCarried } from '../lib/carried'
 import { chainOf, grantError } from '../lib/decisions'
-import { KEPT_WORD, keptError, matchSubjects, passedOrigin, sameStudent } from '../lib/kept'
+import { KEPT_WORD, firstTermPassed, keptError, matchSubjects, passedOrigin, sameStudent, staysKept } from '../lib/kept'
 import { teacherStudent } from '../lib/students'
 import { withoutMarks, type MarkedSubject } from '../lib/verified'
 import { AppError, SCHEMA_VERSION, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
@@ -1409,6 +1409,7 @@ export class DemoBackend implements Backend {
           student, old, subject, from, grade, mark: r.mark, oldYear,
           earlier: !!old && !!student && oldYear.slice(0, 4) < this.yearLabelOf(student.year_id).slice(0, 4),
           outcome: old && this.outcomeNow(old),
+          firstTerm: !!old && this.firstTermOf(old),
           again: rows.slice(0, i).some((x) => x.student_id === r.student_id && x.subject_id === r.subject_id),
           decided: this.db.grants.some((g) => g.approved_at && g.subject_id === r.subject_id && g.student_id === r.student_id),
           taken:
@@ -1472,6 +1473,11 @@ export class DemoBackend implements Backend {
     return list.length
   }
 
+  /** مؤجل اجتاز كل مواد الفصل الأول (first_term_passed) */
+  private firstTermOf(st: Student): boolean {
+    return st.status === 'postponed' && firstTermPassed(this.db.subjects.filter((s) => sameClass(s, st)), (id) => this.gradeOf(id, st.id), this.db.settings)
+  }
+
   /** اجتاز مادة لها مقابل في صفه الجديد ولم تُثبَّت ولم يُلغَ تثبيتها، أو لم يُثبَّت له شيء وبقيت مادتان بلا مقابل بالاسم (كما في repeater_alerts) */
   private keptWaiting(st: Student, old: Student): boolean {
     const mine = new Map(this.db.grades.filter((g) => g.student_id === st.id && (g.kept_year || g.kept_subject_id)).map((g) => [g.subject_id, g]))
@@ -1479,12 +1485,15 @@ export class DemoBackend implements Backend {
     const [now, before] = [st, old].map((x) => this.db.subjects.filter((s) => sameClass(s, x)))
     const pairs = matchSubjects(now, before)
     const matched = new Set([...pairs.values()].map((x) => x.id))
+    const away = old.status === 'postponed'
+    const firstTerm = this.firstTermOf(old)
     const free = (p: Subject) => {
+      if (!staysKept(old, p, this.gradeOf(p.id, old.id), firstTerm)) return false
       const origin = passedOrigin(p, this.gradeOf(p.id, old.id), this.yearLabelOf(old.year_id), this.db.settings)
       return !!origin && !used.has(origin.kept_subject_id)
     }
     const todo = now.filter((s) => !mine.has(s.id))
-    return todo.some((s) => pairs.has(s.id) && free(pairs.get(s.id)!)) || (mine.size === 0 && todo.some((s) => !pairs.has(s.id)) && before.some((p) => !matched.has(p.id) && free(p)))
+    return todo.some((s) => pairs.has(s.id) && free(pairs.get(s.id)!)) || (mine.size === 0 && todo.some((s) => !pairs.has(s.id) && (!away || s.term === 1)) && before.some((p) => !matched.has(p.id) && free(p)))
   }
 
   async repeaterAlerts(yearId: string): Promise<RepeaterAlert[]> {
@@ -1495,15 +1504,19 @@ export class DemoBackend implements Backend {
     const subjectById = new Map(this.db.subjects.map((x) => [x.id, x]))
     const markOf = (subjectId: string | null | undefined, studentId: string | null | undefined) => {
       const s = subjectId ? subjectById.get(subjectId) : undefined
-      return s && studentId ? (passedOrigin(s, this.gradeOf(s.id, studentId), this.yearLabelOf(s.year_id), this.db.settings)?.mark ?? null) : null
+      const old = studentId ? this.db.students.find((x) => x.id === studentId) : undefined
+      if (!s || !old || !staysKept(old, s, this.gradeOf(s.id, old.id), this.firstTermOf(old))) return null
+      return passedOrigin(s, this.gradeOf(s.id, old.id), this.yearLabelOf(s.year_id), this.db.settings)?.mark ?? null
     }
     return this.db.students
       .filter((st) => st.year_id === yearId && st.status === 'active' && (canViewAll(me) || (me.role === 'head' && me.department_id === st.department_id)))
       .flatMap((st): RepeaterAlert[] => {
         const kept = this.db.grades.filter((g) => g.student_id === st.id && g.kept_year)
         const stale = kept.filter((g) => subjectById.has(g.kept_subject_id ?? '') && markOf(g.kept_subject_id, g.kept_student_id) !== g.final_override).length
-        const old = this.db.students.find((o) => o.year_id === before?.id && o.status === 'active' && o.department_id === st.department_id && o.stage === st.stage && sameStudent(st, o))
-        const waiting = !!old && this.keptWaiting(st, old) && this.outcomeNow(old) === 'fail'
+        // سجله الذي رُحّل منه أولاً، ثم سجل من لم تُؤجَّل دراسته
+        const rank = (o: Student) => (o.id === st.promoted_from ? 0 : o.status === 'postponed' ? 2 : 1)
+        const [old] = this.db.students.filter((o) => o.year_id === before?.id && o.status !== 'withdrawn' && o.department_id === st.department_id && o.stage === st.stage && sameStudent(st, o)).sort((a, b) => rank(a) - rank(b))
+        const waiting = !!old && this.keptWaiting(st, old) && (old.status === 'postponed' || this.outcomeNow(old) === 'fail')
         return waiting || stale ? [{ student_id: st.id, full_name: st.full_name, department_id: st.department_id, stage: st.stage, shift: st.shift, waiting, stale }] : []
       })
   }

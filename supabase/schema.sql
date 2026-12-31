@@ -392,7 +392,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 18 $$;
+language sql immutable set search_path = '' as $$ select 19 $$;
 
 -- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
 -- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
@@ -3972,7 +3972,7 @@ begin
   return cardinality(v_ids);
 end $$;
 
--- 6.8 المواد المستوفاة للراسب الذي يعيد السنة (CLAUDE.md القسم 3-هـ) ------------------------------------
+-- 6.8 المواد المستوفاة للراسب الذي يعيد السنة (CLAUDE.md القسم 3-هـ)، وللعائد من تأجيل الفصل الثاني (3-و) -
 -- القائمة يراجعها المستخدم في صفحة «ترحيل الطلبة» (src/app/kept.ts)، وهنا يُتحقق من كل درجة من أصلها المعتمد قبل تثبيتها.
 
 -- الدرجة النهائية المعتمدة لمادة اجتازها الطالب (null = لم يجتزها أو لم تُحسم)
@@ -3982,6 +3982,16 @@ language sql stable set search_path = '' as $$
               when g.final_override is not null then round(g.final_override)
               when g.special is null and public.grade_passed(s, g) then public.grade_total(s, g)
               else public.grade_r2_total(s, g) end
+$$;
+
+-- اجتاز كل مواد الفصل الأول في قوائمها المعتمدة: فتأجيله للفصل الثاني وحده، وتبقى له درجاتها (القسم 3-و، المادة 22/رابعاً-ب)
+create or replace function public.first_term_passed(p_student_id uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select coalesce(bool_and(public.grade_final_mark(s, g) is not null), false)
+  from public.students st
+  join public.subjects s on (s.year_id, s.department_id, s.stage, s.shift) = (st.year_id, st.department_id, st.stage, st.shift) and s.term = 1
+  left join public.grades g on g.subject_id = s.id and g.student_id = st.id
+  where st.id = p_student_id
 $$;
 
 -- سجلان للطالب نفسه في سنتين: بالترحيل، أو بحساب البوابة، أو بالرقم الجامعي، أو بالاسم نفسه إن لم يختلف رقماهما
@@ -4005,9 +4015,13 @@ language sql stable security definer set search_path = '' as $$
     select distinct o.year_id, o.department_id, o.stage, o.shift from r join public.students o on o.id = r.from_id
   ), outcome as materialized (
     select a.student_id, a.outcome from old_class c cross join lateral public.annual_outcomes(c.year_id, c.department_id, c.stage, c.shift) a
+  ), away as materialized ( -- المؤجل: لا تبقى له إلا مواد الفصل الأول إن اجتازها كلها، وما كان مستوفياً له من قبل
+    select o.id, public.first_term_passed(o.id) as first_term
+    from public.students o where o.id in (select r.from_id from r) and o.status = 'postponed'
   ), j as (
     select r.student_id, r.subject_id, r.from_id, r.mark, r.again, st, o, s, p, g, e, oy.label as old_year,
-           left(oy.label, 4)::int < left(ny.label, 4)::int as earlier, u.outcome, public.grade_final_mark(p, g) as now_mark
+           left(oy.label, 4)::int < left(ny.label, 4)::int as earlier, u.outcome, public.grade_final_mark(p, g) as now_mark,
+           w.id is not null as away, w.id is not null and g.kept_year is null as limited, w.first_term
     from r
     left join public.students st on st.id = r.student_id
     left join public.students o on o.id = r.from_id
@@ -4018,6 +4032,7 @@ language sql stable security definer set search_path = '' as $$
     left join public.academic_years ny on ny.id = st.year_id
     left join public.academic_years oy on oy.id = o.year_id
     left join outcome u on u.student_id = r.from_id
+    left join away w on w.id = r.from_id
   )
   select j.student_id, j.subject_id, (j.st).full_name, (j.st).department_id, (j.s).name, (j.p).name, j.now_mark,
          coalesce((j.g).kept_year, j.old_year),
@@ -4037,9 +4052,11 @@ language sql stable security definer set search_path = '' as $$
            when j.earlier is not true or ((j.o).department_id, (j.o).stage) is distinct from ((j.st).department_id, (j.st).stage)
              then 'سجله السابق ليس في المرحلة نفسها من القسم نفسه'
            when not public.same_student(j.st, j.o) then 'السجلان ليسا للطالب نفسه'
-           when j.outcome is distinct from 'fail' then format('ليس راسباً في %s', j.old_year)
+           when not j.away and j.outcome is distinct from 'fail' then format('ليس راسباً في %s', j.old_year)
            when (j.p).id is null or ((j.o).year_id, (j.o).department_id, (j.o).stage, (j.o).shift) is distinct from ((j.p).year_id, (j.p).department_id, (j.p).stage, (j.p).shift)
              then format('المادة المقابلة لـ «%s» ليست من مواد صفه في %s', (j.s).name, j.old_year)
+           when j.limited and (j.p).term <> 1 then format('مؤجل في %s، فلا تبقى له درجة «%s» من الفصل الثاني', j.old_year, (j.p).name)
+           when j.limited and not j.first_term then format('مؤجل في %s ولم يجتز كل مواد الفصل الأول', j.old_year)
            when j.now_mark is null then format('لم يجتز «%s» في %s', (j.p).name, j.old_year)
            when j.now_mark is distinct from j.mark then format('درجته في «%s» الآن %s، وكانت %s عند المراجعة', (j.p).name, trim_scale(j.now_mark), trim_scale(j.mark))
            when exists (select 1 from public.decision_grants dg where dg.subject_id = j.subject_id and dg.student_id = j.student_id and dg.approved_at is not null)
@@ -4159,7 +4176,7 @@ language sql immutable set search_path = '' as $$
 $$;
 
 -- المعيدون الذين يحتاجون إلى عمل في سنة: من اجتازوا مادة لها مقابل في صفهم الجديد ولم تُثبَّت بعد (waiting)، ومن تغيّر أصل ما ثُبّت لهم (stale).
--- المعيد: راسب في السنة السابقة مباشرة، مسجل في مرحلته من القسم نفسه. وما أُلغي تثبيته قصداً لا ينتظر.
+-- المعيد: راسب في السنة السابقة مباشرة، مسجل في مرحلته من القسم نفسه؛ ومعه العائد من تأجيل الفصل الثاني. وما أُلغي تثبيته قصداً لا ينتظر.
 -- ومن لم يُثبَّت له شيء ينتظر أيضاً إن بقيت مادة اجتازها ومادة في صفه بلا مقابل بالاسم: قد تكون هي نفسها باسم جديد
 create or replace function public.repeater_alerts(p_year_id uuid)
 returns table (student_id uuid, full_name text, department_id uuid, stage smallint, shift text, waiting boolean, stale int)
@@ -4173,14 +4190,15 @@ language sql stable security definer set search_path = '' as $$
     where st.year_id = p_year_id and st.status = 'active' and (me.every or st.department_id = me.dept)
   ), past as materialized (
     select o.id, o.year_id, o.department_id, o.stage, o.shift, array_to_string(public.name_words(o.full_name), ' ') as k,
-           nullif(trim(o.student_no), '') as no, o.portal_account_id as acc
+           nullif(trim(o.student_no), '') as no, o.portal_account_id as acc, o.status = 'postponed' as away
     from public.students o join public.academic_years y on y.id = o.year_id cross join yr
-    where left(y.label, 4)::int = yr.n - 1 and o.status = 'active'
+    where left(y.label, 4)::int = yr.n - 1 and o.status in ('active', 'postponed')
   ), pairs as materialized (
-    select distinct on (m.id) m.id, m.stage as stage_now, m.shift as shift_now, p.id as old_id, p.year_id, p.department_id, p.stage, p.shift
+    select distinct on (m.id) m.id, m.stage as stage_now, m.shift as shift_now, p.id as old_id, p.year_id, p.department_id, p.stage, p.shift, p.away,
+           p.away and public.first_term_passed(p.id) as first_term
     from mine m join past p on p.department_id = m.department_id and p.stage = m.stage
       and (p.id = m.promoted_from or p.acc = m.acc or p.no = m.no or (p.k = m.k and coalesce(p.no = m.no, true)))
-    order by m.id, p.id
+    order by m.id, p.id is distinct from m.promoted_from, p.away, p.id
   ), names as materialized ( -- مواد الصفوف الجديدة والسابقة، وعدد ما يحمل الاسم نفسه في الصف وفي الفصل (المكرر لا يُحسم)
     select s.id, s.year_id, s.department_id, s.stage, s.shift, s.term, public.subject_key(s.name) as k,
            count(*) over (partition by s.year_id, s.department_id, s.stage, s.shift, public.subject_key(s.name)) as same,
@@ -4196,26 +4214,28 @@ language sql stable security definer set search_path = '' as $$
   ), had as materialized ( -- ومادة اجتازها ولم تُثبَّت في مقابل
     select x.id, n.id as subject_id, n.term, n.k, n.same, n.twins
     from pairs x join public.grades g on g.student_id = x.old_id join public.subjects p on p.id = g.subject_id join names n on n.id = p.id
-    where public.grade_final_mark(p, g) is not null
+    where public.grade_final_mark(p, g) is not null and (not x.away or g.kept_year is not null or (p.term = 1 and x.first_term))
       and not exists (select 1 from public.grades q where q.student_id = x.id and q.kept_year is not null and q.kept_subject_id = case when g.kept_year is null then p.id else coalesce(g.kept_subject_id, p.id) end)
   ), ready as materialized (
     select distinct x.* from pairs x join todo t on t.id = x.id join had h on h.id = x.id
     where t.k = h.k and ((t.term = h.term and t.twins = 1 and h.twins = 1) or (t.same = 1 and h.same = 1))
-       or t.untouched
+       or t.untouched and (not x.away or t.term = 1)
           and not exists (select 1 from names n where n.k = t.k and (n.year_id, n.department_id, n.stage, n.shift) = (x.year_id, x.department_id, x.stage, x.shift))
           and not exists (select 1 from names n where n.k = h.k and (n.year_id, n.department_id, n.stage, n.shift) = (p_year_id, x.department_id, x.stage_now, x.shift_now))
   ), failed as materialized (
-    select a.student_id from (select distinct x.year_id, x.department_id, x.stage, x.shift from ready x) c
+    select a.student_id from (select distinct x.year_id, x.department_id, x.stage, x.shift from ready x where not x.away) c
     cross join lateral public.annual_outcomes(c.year_id, c.department_id, c.stage, c.shift) a where a.outcome = 'fail'
   ), stale as materialized (
     select g.student_id as id, count(*)::int as n
     from public.subjects s join public.grades g on g.subject_id = s.id and g.kept_year is not null
     join public.subjects p on p.id = g.kept_subject_id
     left join public.grades q on q.subject_id = g.kept_subject_id and q.student_id = g.kept_student_id
+    left join public.students o on o.id = g.kept_student_id and o.status = 'postponed' and q.kept_year is null
     cross join me
-    where s.year_id = p_year_id and (me.every or s.department_id = me.dept) and public.grade_final_mark(p, q) is distinct from g.final_override
+    where s.year_id = p_year_id and (me.every or s.department_id = me.dept)
+      and (public.grade_final_mark(p, q) is distinct from g.final_override or (o.id is not null and not public.first_term_passed(o.id)))
     group by g.student_id
-  ), waiting as (select x.id from ready x where x.old_id in (select f.student_id from failed f))
+  ), waiting as (select x.id from ready x where x.away or x.old_id in (select f.student_id from failed f))
   select st.id, st.full_name, st.department_id, st.stage, st.shift, w.id is not null, coalesce(l.n, 0)
   from public.students st left join waiting w on w.id = st.id left join stale l on l.id = st.id
   where st.year_id = p_year_id and st.status = 'active' and (w.id is not null or l.id is not null)
@@ -4485,7 +4505,8 @@ revoke execute on function public.end_sessions(uuid, uuid) from authenticated;
 revoke execute on function public.decision_left(public.mark_decisions, uuid), public.decision_title(public.mark_decisions),
   public.decision_grant_error(public.mark_decisions, public.subjects, public.students, public.grades, numeric, numeric, numeric),
   public.decision_audit(text, public.mark_decisions, jsonb, text) from authenticated;
-revoke execute on function public.annual_outcomes(uuid, uuid, smallint, text), public.promotion_rows(uuid, jsonb), public.kept_rows(jsonb) from authenticated;
+revoke execute on function public.annual_outcomes(uuid, uuid, smallint, text), public.promotion_rows(uuid, jsonb), public.kept_rows(jsonb),
+  public.first_term_passed(uuid) from authenticated;
 grant execute on function
   public.my_role(), public.my_department(), public.is_super(), public.can_view_all(),
   public.can_manage_department(uuid), public.is_class_teacher(uuid, uuid, smallint, text),
