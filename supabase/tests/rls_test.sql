@@ -1667,7 +1667,7 @@ select t.sj('إعادة مادة ' || j, :'y27'), t.st('معيد أول', :'y27'
 select t.ok((select outcome from public.annual_outcomes(:'y27', :'rad', 3::smallint, 'evening') where student_id = t.st('معيد أول', :'y27')) = 'pass', 'T70: he passes the year');
 update public.grades set final_theory = 10, r2_final_theory = 10 where student_id = t.st('معيد أول', :'y27') and kept_year is null;
 select t.ok((select outcome from public.annual_outcomes(:'y27', :'rad', 3::smallint, 'evening') where student_id = t.st('معيد أول', :'y27')) = 'fail', 'T72: or fails it again');
-select t.ok((select (reason is null) from public.round1_bars where student_id = t.st('معيد أول', :'y27')), 'three of six is not more than half of the class subjects');
+select t.ok((select (reason is null) from public.round1_bars where student_id = t.st('معيد أول', :'y27')), 'T79: three of six is not more than half, though he repeats only three');
 alter table public.subjects enable trigger user; alter table public.grades enable trigger user;
 select t.ok((select jsonb_agg(x ->> 'kept' order by x ->> 'name') = '["2026-2027", null, null, null, "2026-2027", "2026-2027"]'
              and bool_and(x ->> 'kept' is null or (x -> 'fixed' ->> 'passed')::boolean) from jsonb_array_elements(public.verified_result((select verify_code from public.students where id = t.st('معيد أول', :'y27'))) -> 'subjects') x), 'the verification page says so');

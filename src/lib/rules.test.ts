@@ -348,8 +348,15 @@ describe('الراسب الذي يعيد السنة: المواد المستوف
     expect(repeat([lost(), lost(), lost(), good])).toMatchObject({ status: 'fail', finalFailed: ['مادة 13', 'مادة 14', 'مادة 15'], passedCount: 13 })
   })
 
-  it('نصف المواد (القسم 3-ب) من كل مواد الصف حتى يُحسم (القسم 10 البند 13): 3 من 16 لا تمنع الدور الثاني', () => {
+  it('T79: نصف المواد من كل مواد صفه (القسم 3-هـ البند 9): من لم يجتز 3 من 4 يعيدها، أو الأربع كلها، يدخل الدور الثاني', () => {
     expect(repeat([lost(null), lost(null), lost(null), good])).toMatchObject({ status: 'carry', bar: null })
+    expect(repeat([lost(null), lost(null), lost(null), lost(null)])).toMatchObject({ status: 'carry', bar: null })
+  })
+
+  it('T80: يؤدي 12 من 16: لم يجتز 8 ← مكمل، ولم يجتز 9 ← راسب في الدور الأول', () => {
+    const of = (n: number) => repeat(Array.from({ length: 12 }, (_, i) => (i < n ? lost(null) : good)))
+    expect(of(8)).toMatchObject({ status: 'carry', bar: null })
+    expect(of(9)).toMatchObject({ status: 'fail', bar: 'half' })
     // والغياب بلا عذر عن معادة رسوب كغيره
     expect(repeat([{ cw_theory: 30, special: 'absent' }, good, good, good])).toMatchObject({ status: 'fail', bar: 'absence', finalFailed: ['مادة 13'] })
   })

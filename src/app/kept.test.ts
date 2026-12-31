@@ -255,7 +255,7 @@ describe('المستوفاة في بقية النظام', () => {
     const fourth = run(grades([bad, ok, ok]), 4)
     expect(fourth.groups[0].lists.fail.map((x) => x.id)).toEqual(['n1'])
     expect(fourth.report.differences).toEqual([])
-    // نصف المواد من كل مواد الصف (حتى يُحسم): 3 من 8 لا تمنع الدور الثاني، والاحتسابان متفقان
+    // T79: نصف المواد من كل مواد صفه: 3 من 8 لا تمنع الدور الثاني، والاحتسابان متفقان
     const three = run(grades([bad, bad, bad]))
     expect(three.groups[0].lists.fail.map((x) => [x.id, x.count])).toEqual([['n1', '3']])
     expect(three.report.differences).toEqual([])
