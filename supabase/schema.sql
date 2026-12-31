@@ -422,7 +422,7 @@ create table if not exists public.push_sends (
   failed           int not null default 0,
   at               timestamptz not null default now()
 );
--- ما ينتظر الإرسال. announcement_id فارغ: إشعار تجريبي
+-- ما ينتظر الإرسال. announcement_id وmsg فارغان: إشعار تجريبي
 create table if not exists public.push_queue (
   id               bigint generated always as identity primary key,
   device_id        uuid not null references public.push_devices (id) on delete cascade,
@@ -430,6 +430,10 @@ create table if not exists public.push_queue (
   tries            smallint not null default 0,
   claimed_at       timestamptz
 );
+-- الإصدار 23: إشعار نشر السعي والنتيجة ورد اللجنة. msg رسالة جاهزة بشكل إعلان، فترسلها الوظيفة المنشورة كما هي؛
+-- وid فيها ما يفتحه التطبيق: coursework-الفصل-… أو results-الفصل-… أو appeals-…
+alter table public.push_queue add column if not exists msg jsonb;
+alter table public.push_queue add column if not exists at timestamptz not null default now();
 create index if not exists push_queue_device_idx on public.push_queue (device_id);
 create index if not exists push_queue_announcement_idx on public.push_queue (announcement_id);
 -- للإعلان المجدول وما لم يكتمل إرساله: مهمة كل خمس دقائق. وبدونهما يُرسل عند النشر من نظام اللجنة وحده
@@ -470,7 +474,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 22 $$;
+language sql immutable set search_path = '' as $$ select 23 $$;
 
 -- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
 -- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
@@ -2150,6 +2154,11 @@ begin
     withheld_by_name = case when v_on then (select p.full_name from public.profiles p where p.id = auth.uid()) end
   where id = p_student_id;
   perform set_config('app.withhold', 'off', true);
+  -- رُفع الحجب: نتيجته صارت ظاهرة له الآن، فيصله إشعارها (السنوية، وإلا فآخر فصل)
+  if st.result_withheld and not v_on then
+    perform public.push_published(st.id, 'results', sn.term, '{"first": true}')
+    from (select x.term from public.portal_snapshots x where x.student_id = st.id and x.kind = 'results' order by x.term = 0 desc, x.term desc limit 1) sn;
+  end if;
   perform public.write_audit(case when v_on then 'student.withhold' else 'student.unwithhold' end,
     'student', st.id::text, st.department_id,
     case when v_on then 'حجب نتيجة الطالب: ' else 'رفع حجب نتيجة الطالب: ' end || st.full_name,
@@ -2632,6 +2641,9 @@ declare
   v_kind text := p->>'kind';
   v_count int;
   v_dept_name text;
+  v_old jsonb;
+  v_notify boolean := coalesce((p->>'notify')::boolean, false);
+  v_phones int := 0;
 begin
   if not public.portal_can_manage() then
     raise exception 'النشر في بوابة الطالب من صلاحية مدير النظام أو العميد فقط' using errcode = '42501';
@@ -2669,14 +2681,25 @@ begin
       raise exception 'لا تُنشر درجة سعي لم تعتمده اللجنة الامتحانية' using errcode = '22023';
     end if;
   end if;
+  -- ما كان منشوراً لكل طالب: من لم يتغير له شيء يبقى له وقت نشره الأول، فلا يعود «جديداً» في تطبيقه ولا يصله إشعار
+  select coalesce(jsonb_object_agg(sn.student_id, jsonb_build_object('data', sn.data, 'at', sn.published_at)), '{}'::jsonb) into v_old
+  from public.portal_snapshots sn join public.students s on s.id = sn.student_id
+  where sn.term = v_term and sn.kind = v_kind
+    and s.year_id = v_year and s.department_id = v_dept and s.stage = v_stage and s.shift = v_shift;
   delete from public.portal_snapshots sn using public.students s
    where sn.student_id = s.id and sn.term = v_term and sn.kind = v_kind
      and s.year_id = v_year and s.department_id = v_dept and s.stage = v_stage and s.shift = v_shift;
-  insert into public.portal_snapshots (student_id, term, kind, data)
-  select (x.value->>'student_id')::uuid, v_term, v_kind, x.value->'data'
-  from jsonb_array_elements(coalesce(p->'snapshots', '[]')) x
-  where jsonb_typeof(x.value->'data') = 'object';
-  get diagnostics v_count = row_count;
+  with n as materialized (
+    select (x.value->>'student_id')::uuid as student_id, x.value->'data' as data, (v_old -> (x.value->>'student_id') ->> 'at')::timestamptz as at,
+           public.snapshot_news(v_kind, v_old -> (x.value->>'student_id') -> 'data', x.value->'data') as news
+    from jsonb_array_elements(coalesce(p->'snapshots', '[]')) x
+    where jsonb_typeof(x.value->'data') = 'object'),
+  added as (
+    insert into public.portal_snapshots (student_id, term, kind, data, published_at)
+    select n.student_id, v_term, v_kind, n.data, case when n.news is null then coalesce(n.at, now()) else now() end from n
+    returning student_id)
+  select count(*)::int, coalesce(sum(case when v_notify then public.push_published(n.student_id, v_kind, v_term, n.news) end), 0)::int into v_count, v_phones
+  from added join n using (student_id);
   insert into public.portal_publications (year_id, department_id, stage, shift, term, kind, students, published_by, published_by_name)
   values (v_year, v_dept, v_stage, v_shift, v_term, v_kind, v_count, auth.uid(), (select full_name from public.profiles where id = auth.uid()))
   on conflict (year_id, department_id, stage, shift, term, kind) do update set
@@ -2688,8 +2711,8 @@ begin
     'نشر في بوابة الطالب: ' || case when v_kind = 'coursework' then 'السعي' else 'النتيجة' end || ' — '
       || case v_term when 0 then 'السنوية' when 1 then 'الفصل الأول' else 'الفصل الثاني' end || ' — ' || v_dept_name
       || ' — المرحلة ' || v_stage || ' — ' || case v_shift when 'morning' then 'صباحي' else 'مسائي' end,
-    jsonb_build_object('year_id', v_year, 'stage', v_stage, 'shift', v_shift, 'term', v_term, 'kind', v_kind, 'students', v_count));
-  return jsonb_build_object('students', v_count);
+    jsonb_build_object('year_id', v_year, 'stage', v_stage, 'shift', v_shift, 'term', v_term, 'kind', v_kind, 'students', v_count, 'phones', nullif(v_phones, 0)));
+  return jsonb_build_object('students', v_count) || case when v_notify then jsonb_build_object('notified', v_phones) else '{}'::jsonb end;
 end $$;
 
 create or replace function public.portal_unpublish(p_year_id uuid, p_department_id uuid, p_stage smallint, p_shift text, p_term smallint, p_kind text)
@@ -2743,17 +2766,45 @@ language sql stable set search_path = '' as $$
      and (a.kind <> 'exams' or a.schedule @> jsonb_build_array(jsonb_build_object('rows', jsonb_build_array(jsonb_build_object('dept', p_department)))))
 $$;
 
+-- الإصدار 23: المواد المحملة كما أُعلنت للطالب: من نتيجته السنوية المنشورة «ناجح بالتحميل» في سنة سابقة، ما لم تُحجب.
+-- ما اجتازه بعدها ونُشر اجتيازه يختفي. ومحمل هذه السنة امتحانه في السنة اللاحقة (CLAUDE.md القسم 3-أ).
+-- ومن غيّر قسمه لا يُفترض أن امتحانه مع قسمه الجديد (CLAUDE.md القسم 10 البند 9)
+create or replace function public.portal_carried(p_account_id uuid) returns table (name text, term smallint, stage smallint, year text)
+language sql stable security definer set search_path = '' as $$
+  select r ->> 'name', (x ->> 'term')::smallint, s.stage, y.label
+  from public.portal_current_students me
+  join public.students cur on cur.id = me.student_id
+  join public.academic_years cy on cy.id = cur.year_id
+  join public.students s on s.portal_account_id = me.account_id and s.department_id = cur.department_id and not s.result_withheld
+  join public.academic_years y on y.id = s.year_id and y.label < cy.label
+  join public.portal_snapshots sn on sn.student_id = s.id and sn.kind = 'results' and sn.term = 0 and sn.data ->> 'status' = 'pass_carry'
+  cross join lateral jsonb_array_elements(case when jsonb_typeof(sn.data -> 'sections') = 'array' then sn.data -> 'sections' else '[]'::jsonb end) x
+  cross join lateral jsonb_array_elements(case when jsonb_typeof(x -> 'rows') = 'array' then x -> 'rows' else '[]'::jsonb end) r
+  where me.account_id = p_account_id and me.current and me.status = 'active' and r ->> 'tone' = 'carry' and r ->> 'name' <> ''
+  order by y.label, x ->> 'term', r ->> 'name'
+$$;
+
+-- هل يذكر سطر في جدول الامتحانات هذه المادة باسمها؟ «اللغة العربية + جرائم حزب البعث» يذكر مادتين، و«التشريح (نظري + عملي)» مادة.
+-- ما عدا ذلك لا يُخمَّن: اسم قريب ليس الاسم نفسه
+create or replace function public.exam_names(p_row text, p_subject text) returns boolean
+language sql immutable set search_path = '' as $$
+  select public.name_key(p_subject) <> '' and (public.name_key(p_row) = public.name_key(p_subject)
+      or exists (select 1 from regexp_split_to_table(regexp_replace(p_row, '\([^)]*\)', ' ', 'g'), '\+') x where public.name_key(x) = public.name_key(p_subject)))
+$$;
+
 -- إعلانات الطالب. من جدول الامتحانات يصله قسمه وحده، ومراحله كلها (المحمل يؤدي مادة من مرحلة سابقة).
--- created_at: وقت وصوله إليه، وهو وقت النشر للإعلان المجدول
+-- وامتحان المادة المحملة يُعلَّم له باسمها (carried). created_at: وقت وصوله إليه، وهو وقت النشر للإعلان المجدول
 create or replace function public.portal_announcements(p_account_id uuid) returns jsonb
 language sql stable security definer set search_path = '' as $$
+  with carried as materialized (select c.stage, c.name from public.portal_carried(p_account_id) c)
   select coalesce(jsonb_agg(to_jsonb(q) order by q.pinned desc, q.created_at desc), '[]'::jsonb) from (
     select a.id, a.title, a.body, a.level, a.pinned, greatest(a.created_at, a.publish_at) as created_at, a.created_by_name, d.name as department,
            a.kind, a.link_url, a.link_label, a.revision, a.revised_at, coalesce(v.revision >= a.revision, false) as seen,
            case when a.kind <> 'exams' then a.schedule else (
              select jsonb_agg(x.s || jsonb_build_object('rows', m.rows) order by x.n)
              from jsonb_array_elements(a.schedule) with ordinality x(s, n)
-             cross join lateral (select jsonb_agg(r - 'dept' order by i) as rows from jsonb_array_elements(x.s -> 'rows') with ordinality y(r, i) where r ->> 'dept' = me.department_id::text) m
+             cross join lateral (select jsonb_agg(r - 'dept' || coalesce((select jsonb_build_object('carried', jsonb_agg(c.name)) from carried c
+                                                                               where c.stage::text = r ->> 'stage' and public.exam_names(r ->> 'name', c.name) having count(*) > 0), '{}'::jsonb) order by i) as rows from jsonb_array_elements(x.s -> 'rows') with ordinality y(r, i) where r ->> 'dept' = me.department_id::text) m
              where m.rows is not null) end as schedule
     from public.portal_current_students me
     join public.announcements a on public.announcement_targets(a, me.department_id, me.stage, me.shift, me.current)
@@ -2843,6 +2894,7 @@ language sql stable security definer set search_path = '' as $$
       join public.departments d on d.id = s.department_id
       where s.portal_account_id = p_account_id), '[]'::jsonb),
     'announcements', public.portal_announcements(p_account_id),
+    'carried', coalesce((select jsonb_agg(to_jsonb(c)) from public.portal_carried(p_account_id) c), '[]'::jsonb),
     'appeals_open', coalesce((select ps.appeals_open from public.portal_settings ps where ps.id = 1), false),
     'appeals_note', (select ps.appeals_note from public.portal_settings ps where ps.id = 1),
     'appeals', coalesce((
@@ -2898,14 +2950,18 @@ create or replace view public.push_ready_devices with (security_invoker = true) 
   join public.push_config c on c.id = 1 and c.public_key is not null and (c.opened or c.test_login = a.login_id)
   join public.portal_settings p on p.id = 1 and p.enabled;
 
--- امتحانات الصف القادمة من جدول: ما يُكتب في إشعاره
-create or replace function public.push_exams(p_schedule jsonb, p_department uuid, p_stage smallint, p_shift text) returns jsonb
+-- امتحانات الطالب القادمة من جدول، ما يُكتب في إشعاره: امتحانات صفه، وامتحان المادة المحملة من مرحلتها.
+-- p_carried: مواده المحملة [{stage, name}]، يجلبها المستدعي بـ lateral: استدعاء portal_carried من داخل هذه الدالة يعيد تخطيطها لكل طالب
+drop function if exists public.push_exams(jsonb, uuid, smallint, text);
+create or replace function public.push_exams(p_schedule jsonb, p_department uuid, p_stage smallint, p_shift text, p_carried jsonb) returns jsonb
 language sql stable set search_path = '' as $$
-  select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('d', s ->> 'd', 't', s ->> 't', 'off', s -> 'off', 'name', r ->> 'name', 'place', r ->> 'place', 'was', r -> 'was'))
+  select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('d', s ->> 'd', 't', s ->> 't', 'off', s -> 'off',
+                     'name', (r ->> 'name') || case when (r ->> 'stage')::int = p_stage then '' else ' (محملة)' end, 'place', r ->> 'place', 'was', r -> 'was'))
                    order by s ->> 'd', s ->> 't')
   from jsonb_array_elements(p_schedule) s, jsonb_array_elements(s -> 'rows') r
-  where r ->> 'dept' = p_department::text and (r ->> 'stage')::int = p_stage and coalesce(s ->> 'shift', p_shift) = p_shift
+  where r ->> 'dept' = p_department::text and coalesce(s ->> 'shift', p_shift) = p_shift
     and s ->> 'd' >= to_char(now() at time zone 'Asia/Baghdad', 'YYYY-MM-DD')
+    and ((r ->> 'stage')::int = p_stage or exists (select 1 from jsonb_array_elements(p_carried) c where c ->> 'stage' = r ->> 'stage' and public.exam_names(r ->> 'name', c ->> 'name')))
 $$;
 
 -- إعلانات حان إرسالها ولم تُرسل نسختها هذه
@@ -2933,9 +2989,88 @@ begin
     select d.id, a.id
     from public.push_ready_devices d
     join public.portal_current_students me on me.account_id = d.account_id and public.announcement_targets(a, me.department_id, me.stage, me.shift, me.current)
-    where (a.kind <> 'exams' or public.push_exams(a.schedule, me.department_id, me.stage, me.shift) is not null)
+    left join lateral (select jsonb_agg(jsonb_build_object('stage', c.stage, 'name', c.name)) as v from public.portal_carried(me.account_id) c where a.kind = 'exams') load on true
+    where (a.kind <> 'exams' or (me.status = 'active' and public.push_exams(a.schedule, me.department_id, me.stage, me.shift, load.v) is not null))
       and not exists (select 1 from public.announcement_views v where v.announcement_id = a.id and v.account_id = d.account_id and v.revision >= a.revision);
   end loop;
+end $$;
+
+-- رسالة إلى هواتف طالب واحد. تعيد عدد الهواتف
+create or replace function public.push_message(p_account uuid, p_id text, p_title text, p_body text) returns int
+language plpgsql security definer set search_path = '' as $$
+declare v_n int;
+begin
+  insert into public.push_queue (device_id, msg)
+  select d.id, jsonb_build_object('id', p_id, 'kind', 'general', 'level', 'info', 'title', p_title, 'body', p_body, 'revision', 1)
+  from public.push_ready_devices d where d.account_id = p_account;
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
+
+create or replace function public.portal_term_text(p_term int) returns text
+language sql immutable set search_path = '' as $$ select case p_term when 1 then 'الفصل الأول' when 2 then 'الفصل الثاني' else 'السنوية' end $$;
+create or replace function public.portal_stage_text(p_stage int) returns text
+language sql immutable set search_path = '' as $$ select 'المرحلة ' || (array['الأولى','الثانية','الثالثة','الرابعة','الخامسة','السادسة'])[p_stage] $$;
+
+-- ما الجديد للطالب بين ما نُشر له سابقاً وما يُنشر الآن؟ فارغ: لا شيء (ولو اختلف ترتيب الصف أو همزة في اسم).
+-- السعي: fresh مواد ظهرت درجتها، وedited مواد تغيّرت، وcomplete رُصدت كلها. والنتيجة: first أول مرة، وإلا فتغيّرت الحالة أو تقدير مادة
+create or replace function public.snapshot_news(p_kind text, p_old jsonb, p_new jsonb) returns jsonb
+language sql immutable set search_path = '' as $$
+  select case when p_kind = 'results' then (
+    with sig as (
+      select o, jsonb_build_array(d ->> 'status', d ->> 'statusText', d ->> 'overallLabel', (
+               select jsonb_agg(jsonb_build_array(x ->> 'term', public.name_key(r ->> 'name'), r ->> 'label', r ->> 'note') order by x ->> 'term', public.name_key(r ->> 'name'))
+               from jsonb_array_elements(case when jsonb_typeof(d -> 'sections') = 'array' then d -> 'sections' else '[]'::jsonb end) x,
+                    jsonb_array_elements(case when jsonb_typeof(x -> 'rows') = 'array' then x -> 'rows' else '[]'::jsonb end) r)) as v
+      from (values (1, p_old), (2, p_new)) q(o, d))
+    select case when p_old is null or a.v is distinct from b.v then jsonb_build_object('first', p_old is null) end from sig a join sig b on a.o = 1 and b.o = 2)
+  else (
+    select case when bool_or(q.fresh or q.edited) then jsonb_build_object('fresh', coalesce(jsonb_agg(q.name order by q.n) filter (where q.fresh), '[]'::jsonb),
+             'edited', coalesce(jsonb_agg(q.name order by q.n) filter (where q.edited), '[]'::jsonb), 'complete', bool_and(q.now)) end
+    from (select e ->> 'name' as name, n, jsonb_typeof(e -> 'cw') = 'number' as now,
+                 jsonb_typeof(e -> 'cw') = 'number' and coalesce(jsonb_typeof(o.cw) <> 'number', true) as fresh,
+                 jsonb_typeof(e -> 'cw') = 'number' and jsonb_typeof(o.cw) = 'number' and e -> 'cw' <> o.cw as edited
+          from jsonb_array_elements(case when jsonb_typeof(p_new -> 'subjects') = 'array' then p_new -> 'subjects' else '[]'::jsonb end) with ordinality w(e, n)
+          left join lateral (select x -> 'cw' as cw from jsonb_array_elements(case when jsonb_typeof(p_old -> 'subjects') = 'array' then p_old -> 'subjects' else '[]'::jsonb end) x
+                             where public.name_key(x ->> 'name') = public.name_key(e ->> 'name') limit 1) o on true) q)
+  end
+$$;
+
+-- إشعار الطالب بما نُشر له: اسم المادة للسعي بلا درجتها، و«جاهزة للعرض» للنتيجة بلا حالته. تعيد عدد الهواتف
+create or replace function public.push_published(p_student uuid, p_kind text, p_term int, p_news jsonb) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  st public.students;
+  v_term text := public.portal_term_text(p_term);
+  v_stage text;
+  v_names text[];
+  v_new boolean;
+begin
+  select * into st from public.students where id = p_student;
+  if p_news is null or st.portal_account_id is null or st.status <> 'active' or (p_kind = 'results' and st.result_withheld) then return 0; end if;
+  v_stage := public.portal_stage_text(st.stage);
+  if p_kind = 'results' then
+    -- نُشرت مع السنوية نتيجة فصل ولم يخرج إشعارها بعد: إشعار واحد بالسنوية، ففيها الفصلان
+    if p_term = 0 then
+      delete from public.push_queue q using public.push_ready_devices d
+      where d.account_id = st.portal_account_id and q.device_id = d.id and q.claimed_at is null and q.msg ->> 'id' in (format('results-1-%s', st.id), format('results-2-%s', st.id));
+    elsif exists (select 1 from public.push_queue q join public.push_ready_devices d on d.id = q.device_id
+                  where d.account_id = st.portal_account_id and q.claimed_at is null and q.msg ->> 'id' = format('results-0-%s', st.id)) then
+      return 0;
+    end if;
+    v_term := case when p_term = 0 then 'النتيجة السنوية' else 'نتيجة ' || v_term end;
+    return public.push_message(st.portal_account_id, format('results-%s-%s', p_term, st.id),
+      case when (p_news ->> 'first')::boolean then v_term || ' جاهزة للعرض' else 'تحديث على ' || v_term end,
+      v_stage || '، ' || (select y.label from public.academic_years y where y.id = st.year_id) || '.');
+  end if;
+  v_new := p_news -> 'fresh' <> '[]';
+  v_names := array(select jsonb_array_elements_text(p_news -> case when v_new then 'fresh' else 'edited' end));
+  -- لكل نشر إشعاره في الهاتف: سعي مادة لا يمحو إشعار مادة قبلها
+  return public.push_message(st.portal_account_id, format('coursework-%s-%s-%s', p_term, left(md5(p_news::text || now()::text), 8), st.id),
+    case when cardinality(v_names) = 1 then case when v_new then 'نُشر سعي مادة ' else 'تحديث سعي مادة ' end || v_names[1]
+         else case when v_new then 'نُشر سعي ' else 'تحديث على سعي ' end || v_term end,
+    case when cardinality(v_names) = 1 then 'سعي ' || v_term || '، ' || v_stage || '.' || case when v_new and (p_news ->> 'complete')::boolean then ' رُصدت كل المواد.' else '' end
+         else v_stage || ': ' || case when v_new and (p_news ->> 'complete')::boolean then 'رُصدت كل المواد' else array_to_string(v_names, '، ') end || '.' end);
 end $$;
 
 -- للوظيفة وحدها: دفعة من الطابور ومعها ما يُكتب في كل إشعار. وما لم يصل خبره خلال ثلاث دقائق يُعاد، ثلاث مرات على الأكثر
@@ -2946,20 +3081,22 @@ begin
   perform public.push_enqueue();
   update public.push_config set version = coalesce(p_version, version), reached_at = case when p_tick then now() else reached_at end
    where id = 1 and (p_tick or version is distinct from coalesce(p_version, version));
-  delete from public.push_queue q where (q.tries >= 3 and q.claimed_at < now() - interval '3 minutes')
+  -- وما مضى عليه يوم لم يعد خبراً
+  delete from public.push_queue q where (q.tries >= 3 and q.claimed_at < now() - interval '3 minutes') or q.at < now() - interval '1 day'
      or not exists (select 1 from public.push_ready_devices d where d.id = q.device_id);
   with next as (
     select q.id from public.push_queue q where q.claimed_at is null or (q.claimed_at < now() - interval '3 minutes' and q.tries < 3)
     order by q.id limit least(greatest(p_limit, 1), 500) for update skip locked),
   got as (update public.push_queue q set claimed_at = now(), tries = q.tries + 1 from next where q.id = next.id returning q.*)
   select jsonb_agg(jsonb_build_object('id', g.id, 'endpoint', d.endpoint, 'p256dh', d.p256dh, 'auth', d.auth,
-           'a', case when a.id is not null then jsonb_build_object('id', a.id, 'kind', a.kind, 'level', a.level, 'title', a.title, 'body', left(a.body, 400), 'revision', a.revision,
+           'a', coalesce(g.msg, case when a.id is not null then jsonb_build_object('id', a.id, 'kind', a.kind, 'level', a.level, 'title', a.title, 'body', left(a.body, 400), 'revision', a.revision,
                   'when', case when a.kind = 'event' then a.schedule -> 0 end,
-                  'exams', case when a.kind = 'exams' then public.push_exams(a.schedule, me.department_id, me.stage, me.shift) end) end))
+                  'exams', case when a.kind = 'exams' then public.push_exams(a.schedule, me.department_id, me.stage, me.shift, load.v) end) end)))
     into v
     from got g join public.push_ready_devices d on d.id = g.device_id
     left join public.announcements a on a.id = g.announcement_id
-    left join public.portal_current_students me on me.account_id = d.account_id;
+    left join public.portal_current_students me on me.account_id = d.account_id
+    left join lateral (select jsonb_agg(jsonb_build_object('stage', c.stage, 'name', c.name)) as v from public.portal_carried(me.account_id) c where a.kind = 'exams') load on true;
   return jsonb_build_object('items', coalesce(v, '[]'::jsonb),
     'keys', (select jsonb_build_object('public', c.public_key, 'private', c.private_key) from public.push_config c where c.id = 1),
     'more', exists (select 1 from public.push_queue where claimed_at is null));
@@ -3264,6 +3401,13 @@ begin
     handled_by_name = (select p.full_name from public.profiles p where p.id = auth.uid()),
     handled_at = case when v_final then now() else handled_at end
   where id = p_id;
+  -- يصل الطالبَ أن الرد وصل، والقبول أو الرفض يقرؤه في التطبيق
+  if p_status <> a.status and p_status <> 'pending' and st.portal_account_id is not null then
+    perform public.push_message(st.portal_account_id, 'appeals-' || a.id,
+      case when v_final then 'وصل رد اللجنة على طلب إعادة النظر' else 'طلب إعادة النظر قيد المراجعة' end,
+      'مادة ' || a.subject_name || '، ' || case when a.kind = 'coursework' then 'سعي ' || public.portal_term_text(a.term)
+        when a.term = 0 then 'النتيجة السنوية' else 'نتيجة ' || public.portal_term_text(a.term) end || '.');
+  end if;
   perform public.write_audit('appeal.respond', 'appeal', a.id::text, st.department_id,
     'طلب إعادة النظر — ' || st.full_name || ' — ' || a.subject_name || ': ' ||
     case p_status when 'accepted' then 'مقبول' when 'rejected' then 'مرفوض' when 'reviewing' then 'قيد المراجعة' else 'جديد' end,
@@ -5026,7 +5170,9 @@ revoke execute on function public.portal_payload(uuid), public.portal_session_ac
   public.portal_link_records(uuid), public.portal_appeal_json(public.grade_appeals), public.portal_weak_code(text, text),
   public.portal_announcements(uuid), public.announcement_targets(public.announcements, uuid, smallint, text, boolean),
   public.announcement_schedule(jsonb, text, uuid), public.announcement_lines(jsonb),
-  public.push_exams(jsonb, uuid, smallint, text), public.push_pending(), public.push_enqueue(), public.push_claim(int, boolean, int), public.push_report(jsonb),
+  public.push_exams(jsonb, uuid, smallint, text, jsonb), public.portal_carried(uuid), public.exam_names(text, text), public.push_message(uuid, text, text, text),
+  public.portal_term_text(int), public.portal_stage_text(int), public.snapshot_news(text, jsonb, jsonb), public.push_published(uuid, text, int, jsonb),
+  public.push_pending(), public.push_enqueue(), public.push_claim(int, boolean, int), public.push_report(jsonb),
   public.push_call(), public.push_tick(), public.push_setup(text, text, text, text, int)
   from public, anon, authenticated;
 -- وظيفة الإرسال push

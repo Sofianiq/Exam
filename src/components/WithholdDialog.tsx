@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { useInvalidate } from '../app/queries'
 import { backend } from '../data'
 import { useToast } from './feedback'
+import { usePushNews, usePushNow } from './PushCard'
 import { Button, Callout, Field, Modal, Textarea } from './ui'
 
 /** حجب نتيجة طالب مؤقتاً عن بوابة الطالب وصفحة التحقق، أو رفع الحجب */
@@ -17,6 +18,8 @@ export function WithholdDialog({
 }) {
   const toast = useToast()
   const invalidate = useInvalidate()
+  const push = usePushNews()
+  const pushNow = usePushNow()
   const lifting = !!student.result_withheld
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
@@ -25,6 +28,7 @@ export function WithholdDialog({
     setBusy(true)
     try {
       await backend.setResultWithheld(student.id, !lifting, lifting ? null : note)
+      if (lifting && push?.ready) void pushNow('رُفع الحجب')
       toast.success(lifting ? 'رُفع الحجب — عادت النتيجة ظاهرة للطالب' : 'حُجبت النتيجة عن بوابة الطالب وصفحة التحقق')
       await invalidate('student', 'students', 'portal', 'audit')
       await onDone?.()
@@ -59,7 +63,7 @@ export function WithholdDialog({
         </p>
         {lifting ? (
           <>
-            <p className="text-muted">ستعود نتيجة الطالب ورمز التحقق منها للظهور في بوابة الطالب وصفحة التحقق فوراً.</p>
+            <p className="text-muted">ستعود نتيجة الطالب ورمز التحقق منها للظهور في بوابة الطالب وصفحة التحقق فوراً{push?.opened ? '، ويصل إلى هاتفه أنها جاهزة للعرض إن كان قد فعّل الإشعارات' : ''}.</p>
             {student.withheld_reason && (
               <Callout tone="neutral" title="الملاحظة الظاهرة للطالب حالياً">
                 {student.withheld_reason}

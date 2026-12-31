@@ -68,7 +68,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 22
+export const SCHEMA_VERSION = 23
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -161,7 +161,8 @@ export interface Backend {
   portalLinkPair(studentId: string, otherId: string): Promise<{ moved: number }>
   portalCards(k: ClassKey): Promise<PortalCard[]>
   portalResetCode(studentId: string): Promise<{ login_id: string; code: string }>
-  portalPublish(p: PortalPublishPayload): Promise<{ students: number }>
+  /** notified: كم هاتفاً دخل الطابور، حين يُطلب الإشعار (الإصدار 23). ويُرسل بـ pushRun */
+  portalPublish(p: PortalPublishPayload): Promise<{ students: number; notified?: number }>
   portalUnpublish(k: ClassKey, term: PortalTerm, kind: PortalKind): Promise<void>
 
   /** حجب نتيجة طالب مؤقتاً عن بوابة الطالب وصفحة التحقق، أو رفع الحجب (الإدارة واللجنة الامتحانية) */

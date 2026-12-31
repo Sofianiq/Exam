@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 22, 'schema version');
+select t.ok(public.schema_version() = 23, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -2036,6 +2036,152 @@ update public.portal_accounts set disabled = true where login_id = :'l1'; select
 select public.push_save(false, null); reset role; select t.ok((select count(*) = 0 from public.push_ready_devices) and jsonb_array_length(public.push_claim(10) -> 'items') = 0, 'closed: nobody receives');
 set role anon; select public.portal_push_remove(:'k1'); reset role; select t.ok((select count(*) = 0 from public.push_devices), 'the student turned it off');
 drop schema net cascade; drop schema cron cascade;
+
+-- ===== إشعار النشر ورد اللجنة، وامتحان المادة المحملة (الإصدار 23) =====
+reset role;
+delete from public.announcements;
+select id as sy from public.students where student_no = 'ANN-1' and year_id = :'y' \gset
+select id as s0 from public.students where student_no = 'ANN-1' and year_id = :'y0' \gset
+select id as sh from public.students where student_no = 'ANN-2' and year_id = :'y' \gset
+select label as yl from public.academic_years where id = :'y' \gset
+:as_admin
+select public.push_save(true, null);
+set role anon;
+select public.portal_push_save(:'k1', pg_temp.sub('one')), public.portal_push_save(:'k2', pg_temp.sub('two'));
+reset role;
+create function pg_temp.pub(p_year text, p_dept text, p_stage int, p_term int, p_kind text, p_student text, p_data text, p_notify boolean default true) returns jsonb language sql as $$
+  select public.portal_publish(jsonb_strip_nulls(jsonb_build_object('year_id', p_year, 'department_id', p_dept, 'stage', p_stage, 'shift', 'morning', 'term', p_term, 'kind', p_kind, 'notify', p_notify))
+    || jsonb_build_object('snapshots', jsonb_build_array(jsonb_build_object('student_id', p_student, 'data', p_data::jsonb)))) $$;
+-- ما ينتظر الإرسال سطراً لكل هاتف: «الهاتف | العنوان | النص»، ثم يُفرَّغ
+create function t.queued() returns text language plpgsql security definer as $$ declare v text; begin
+  select string_agg(split_part(d.endpoint, '/', 6) || ' | ' || (q.msg ->> 'title') || ' | ' || (q.msg ->> 'body'), e'\n' order by d.endpoint, q.id) into v from public.push_queue q join public.push_devices d on d.id = q.device_id;
+  delete from public.push_queue; return coalesce(v, ''); end $$;
+create function t.pub_at(p_student text, p_term int, p_kind text) returns timestamptz language sql security definer as $$ select published_at from public.portal_snapshots where student_id = p_student::uuid and term = p_term and kind = p_kind $$;
+grant execute on all functions in schema t to authenticated, anon, service_role; grant execute on all functions in schema pg_temp to authenticated;
+\set cw '{"v":1,"subjects":[{"name":"الفسلجة","units":2,"cw":30.5,"max":40},{"name":"الكيمياء","units":2,"cw":null,"max":40,"pending":true}]}'
+\set cw_same '{"v":1,"subjects":[{"name":"الفسلجه","units":3,"cw":30.5,"max":40},{"name":"الكيمياء","units":2,"cw":null,"max":40}]}'
+\set cw_all '{"v":1,"subjects":[{"name":"الفسلجة","units":2,"cw":30.5,"max":40},{"name":"الكيمياء","units":2,"cw":25,"max":40}]}'
+\set cw_fix '{"v":1,"subjects":[{"name":"الفسلجة","units":2,"cw":31,"max":40},{"name":"الكيمياء","units":2,"cw":25,"max":40}]}'
+\set cw_two '{"v":1,"subjects":[{"name":"الفسلجة","units":2,"cw":30,"max":40},{"name":"الكيمياء","units":2,"cw":25,"max":40},{"name":"الحاسوب","units":2,"cw":null,"max":40,"pending":true}]}'
+\set cw_none '{"v":1,"subjects":[{"name":"الفسلجة","units":2,"cw":null,"max":40},{"name":"الكيمياء","units":2,"cw":null,"max":40,"pending":true}]}'
+:as_radhead
+select t.expect_error($$select public.push_message(gen_random_uuid(), 'x', 'x', 'x')$$, '%permission denied%'), t.expect_error($$select public.portal_carried(gen_random_uuid())$$, '%permission denied%'), t.expect_error($$select public.snapshot_news('results', null, '{}')$$, '%permission denied%');
+-- سعي مادة: يصل إلى من ظهرت له درجتها، باسم المادة وبلا الدرجة
+:as_admin
+select t.ok(pg_temp.pub(:'y', :'rad', 3, 1, 'coursework', :'sy', :'cw') = '{"students": 1, "notified": 1}', 'the publisher learns how many phones');
+select t.ok(t.queued() = 'one | نُشر سعي مادة الفسلجة | سعي الفصل الأول، المرحلة الثالثة.', 'the subject that was published, without its mark');
+select t.pub_at(:'sy', 1, 'coursework') as at1 \gset
+-- النشر نفسه مرة أخرى، أو باختلاف همزة في الاسم: لا إشعار، ولا يعود «جديداً» في التطبيق
+select t.ok(pg_temp.pub(:'y', :'rad', 3, 1, 'coursework', :'sy', :'cw') ->> 'notified' = '0' and pg_temp.pub(:'y', :'rad', 3, 1, 'coursework', :'sy', :'cw_same') ->> 'notified' = '0' and t.queued() = '' and t.pub_at(:'sy', 1, 'coursework') = :'at1', 'nothing new, nothing sent, and not new again');
+select t.ok((select data -> 'subjects' -> 0 ->> 'units' = '3' from jsonb_path_query(public.portal_me(:'k1'), '$.data.records[*].items[*] ? (@.kind == "coursework")') x(data0), lateral (select data0 -> 'data' as data) q), 'though the student gets the latest copy');
+select pg_sleep(0.01);
+select pg_temp.pub(:'y', :'rad', 3, 1, 'coursework', :'sy', :'cw_all');
+select t.ok(t.queued() = 'one | نُشر سعي مادة الكيمياء | سعي الفصل الأول، المرحلة الثالثة. رُصدت كل المواد.' and t.pub_at(:'sy', 1, 'coursework') > :'at1', 'only the new subject, and it is new in the app');
+select pg_temp.pub(:'y', :'rad', 3, 1, 'coursework', :'sy', :'cw_fix');
+select t.ok(t.queued() = 'one | تحديث سعي مادة الفسلجة | سعي الفصل الأول، المرحلة الثالثة.', 'a corrected mark');
+select pg_temp.pub(:'y', :'rad', 3, 2, 'coursework', :'sy', :'cw_two');
+select t.ok(t.queued() = 'one | نُشر سعي الفصل الثاني | المرحلة الثالثة: الفسلجة، الكيمياء.', 'several at once in one message');
+select pg_temp.pub(:'y', :'rad', 3, 2, 'coursework', :'sy', :'cw_none');
+select t.ok(t.queued() = '', 'no mark, no message');
+select pg_temp.pub(:'y', :'rad', 3, 2, 'coursework', :'sy', :'cw_fix');
+select t.ok(t.queued() = 'one | نُشر سعي الفصل الثاني | المرحلة الثالثة: رُصدت كل المواد.', 'everything at once');
+-- الموقع السابق لا يطلب الإشعار، ومن ألغى الخيار كذلك
+select t.ok(pg_temp.pub(:'y', :'rad', 3, 2, 'coursework', :'sy', :'cw_two', null) = '{"students": 1}' and pg_temp.pub(:'y', :'rad', 3, 2, 'coursework', :'sy', :'cw_all', false) = '{"students": 1}' and t.queued() = '', 'only when asked');
+-- النتيجة: جاهزة للعرض، بلا الحالة
+\set r1 '{"v":1,"scope":1,"sections":[{"term":1,"label":"جيد","units":4,"rows":[{"name":"الفسلجة","units":2,"label":"جيد","note":"ناجح","tone":"ok"},{"name":"الكيمياء","units":2,"label":"ضعيف","note":"راسب","tone":"fail"}]}],"overallLabel":"جيد","units":4,"status":"fail","statusText":"راسب","failedTitle":"","failed":["الكيمياء"],"round":"الأول","rank":null}'
+select pg_temp.pub(:'y', :'rad', 3, 1, 'results', :'sy', :'r1');
+select t.ok(t.queued() = 'one | نتيجة الفصل الأول جاهزة للعرض | المرحلة الثالثة، ' || :'yl' || '.', 'ready, and nothing about passing or failing');
+select t.pub_at(:'sy', 1, 'results') as at2 \gset
+select t.ok(pg_temp.pub(:'y', :'rad', 3, 1, 'results', :'sy', (:'r1'::jsonb || '{"rank": 3, "units": 5}')::text) ->> 'notified' = '0' and t.queued() = '' and t.pub_at(:'sy', 1, 'results') = :'at2', 'a new rank is not a new result');
+select pg_temp.pub(:'y', :'rad', 3, 1, 'results', :'sy', jsonb_set(:'r1'::jsonb, '{sections,0,rows,1,label}', '"مقبول"')::text);
+select t.ok(t.queued() = 'one | تحديث على نتيجة الفصل الأول | المرحلة الثالثة، ' || :'yl' || '.', 'a changed one says so');
+select pg_temp.pub(:'y', :'rad', 3, 0, 'results', :'sy', :'r1');
+select t.ok(t.queued() = 'one | النتيجة السنوية جاهزة للعرض | المرحلة الثالثة، ' || :'yl' || '.', 'the annual result');
+select public.portal_unpublish(:'y', :'rad', 3::smallint, 'morning', 0::smallint, 'results');
+-- نُشرت نتيجة الفصل والسنوية معاً: إشعار واحد بالسنوية، بأي ترتيب. والفصلان وحدهما: لكل فصل إشعاره
+select pg_temp.pub(:'y', :'rad', 3, 2, 'results', :'sy', :'r1'), pg_temp.pub(:'y', :'rad', 3, 0, 'results', :'sy', :'r1');
+select t.ok(t.queued() = 'one | النتيجة السنوية جاهزة للعرض | المرحلة الثالثة، ' || :'yl' || '.', 'published together: one message, for the year');
+select public.portal_unpublish(:'y', :'rad', 3::smallint, 'morning', x::smallint, 'results') from generate_series(0, 2) x;
+select pg_temp.pub(:'y', :'rad', 3, 0, 'results', :'sy', :'r1'), pg_temp.pub(:'y', :'rad', 3, 1, 'results', :'sy', :'r1');
+select t.ok(t.queued() = 'one | النتيجة السنوية جاهزة للعرض | المرحلة الثالثة، ' || :'yl' || '.', 'in any order');
+select public.portal_unpublish(:'y', :'rad', 3::smallint, 'morning', x::smallint, 'results') from generate_series(0, 1) x;
+select pg_temp.pub(:'y', :'rad', 3, 1, 'results', :'sy', :'r1'), pg_temp.pub(:'y', :'rad', 3, 2, 'results', :'sy', :'r1');
+select t.ok(t.queued() ~ '^one . نتيجة الفصل الأول جاهزة للعرض .*\none . نتيجة الفصل الثاني جاهزة للعرض ', 'the two terms are two results');
+select public.portal_unpublish(:'y', :'rad', 3::smallint, 'morning', 2::smallint, 'results');
+-- المحجوبة: لا إشعار حتى يُرفع الحجب
+select public.set_result_withheld(:'sy', true, 'راجع اللجنة');
+select t.ok(pg_temp.pub(:'y', :'rad', 3, 2, 'results', :'sy', :'r1') ->> 'notified' = '0' and t.queued() = '', 'a withheld result is not announced');
+select public.set_result_withheld(:'sy', false);
+select t.ok(t.queued() = 'one | نتيجة الفصل الثاني جاهزة للعرض | المرحلة الثالثة، ' || :'yl' || '.', 'until it is released');
+select public.set_result_withheld(:'sy', false), public.set_result_withheld(:'sh', true, 'x'), public.set_result_withheld(:'sh', false);
+select t.ok(t.queued() = '', 'released twice, or with nothing published: no message');
+-- رد اللجنة على طلب إعادة النظر: وصل رد، بلا القبول أو الرفض
+select public.portal_set_appeals(true);
+set role anon;
+select public.portal_appeal_create(:'k1', :'sy', 1::smallint, 'coursework', 'الفسلجة', 'سبب طويل يكفي للاختبار') -> 'appeal' ->> 'id' as ap \gset
+:as_admin
+select public.appeal_respond(:'ap', 'reviewing');
+select t.ok(t.queued() = 'one | طلب إعادة النظر قيد المراجعة | مادة الفسلجة، سعي الفصل الأول.', 'under review');
+select public.appeal_respond(:'ap', 'reviewing', 'ملاحظة'); select t.ok(t.queued() = '', 'the same status again says nothing');
+select public.appeal_respond(:'ap', 'rejected', 'الدرجة صحيحة');
+select t.ok(t.queued() = 'one | وصل رد اللجنة على طلب إعادة النظر | مادة الفسلجة، سعي الفصل الأول.', 'answered, without the answer itself');
+select public.appeal_respond(:'ap', 'pending'); select t.ok(t.queued() = '', 'reopened: nothing to read');
+-- كما تتسلمه الوظيفة المنشورة: بشكل إعلان، ومعه ما يفتحه التطبيق
+select pg_temp.pub(:'y', :'rad', 3, 1, 'coursework', :'sy', jsonb_set(:'cw_fix'::jsonb, '{subjects,1,cw}', 'null')::text);
+set role service_role; select public.push_claim(10) -> 'items' as c \gset
+select t.ok(jsonb_array_length((:'c')::jsonb) = 0, 'marks that were taken back are not news');
+:as_admin
+select pg_temp.pub(:'y', :'rad', 3, 1, 'coursework', :'sy', :'cw_all'); select pg_temp.pub(:'y', :'rad', 3, 1, 'results', :'sy', jsonb_set(:'r1'::jsonb, '{sections,0,rows,1,label}', '"متوسط"')::text); select public.appeal_respond(:'ap', 'reviewing');
+set role service_role; select public.push_claim(10) -> 'items' as c \gset
+select t.ok((select string_agg(x -> 'a' ->> 'id', ' ' order by x ->> 'id') ~ ('^coursework-1-[0-9a-f]{8}-' || :'sy' || ' results-1-' || :'sy' || ' appeals-' || :'ap' || '$')
+  and bool_and(x -> 'a' @> '{"kind": "general", "level": "info", "revision": 1}') and bool_and(x ->> 'endpoint' like '%/one') from jsonb_array_elements((:'c')::jsonb) x), 'each opens its own page');
+select public.push_report((select jsonb_agg(jsonb_build_object('id', x -> 'id', 'r', 'ok')) from jsonb_array_elements((:'c')::jsonb) x));
+reset role; select t.ok((select count(*) = 0 from public.push_queue), 'done');
+-- ما مضى عليه يوم لا يُرسل
+:as_admin
+select pg_temp.pub(:'y', :'rad', 3, 1, 'coursework', :'sy', :'cw_fix');
+reset role; update public.push_queue set at = now() - interval '25 hours'; select t.ok(jsonb_array_length(public.push_claim(10) -> 'items') = 0, 'late news is not sent'); select t.ok((select count(*) = 0 from public.push_queue), 'and is dropped');
+-- المادة المحملة: من نتيجته السنوية المنشورة في سنة سابقة وحدها
+\set a0 '{"v":1,"scope":0,"sections":[{"term":1,"rows":[{"name":"فيزياء الاشعة","label":"ضعيف","note":"محملة","tone":"carry"},{"name":"حاسوب","label":"جيد","note":"ناجح","tone":"ok"}]},{"term":2,"rows":[{"name":"جرائم حزب البعث","label":"ضعيف","note":"محملة","tone":"carry"}]}],"status":"pass_carry","statusText":"ناجح بالتحميل","failed":["فيزياء الاشعة","جرائم حزب البعث"]}'
+create function t.carried(p_token text) returns jsonb language sql security definer as $$ select public.portal_me(p_token) -> 'data' -> 'carried' $$;
+create function t.flagged(p_token text, p_title text) returns text language sql security definer as $$ select coalesce(string_agg((x ->> 'name') || ' = ' || (x ->> 'carried'), '|'), '') from jsonb_path_query(t.ann(p_token, p_title), '$.schedule[*].rows[*] ? (exists (@.carried))') x $$;
+grant execute on all functions in schema t to authenticated, anon, service_role;
+select t.ok(t.carried(:'k1') = '[]', 'nothing is said before the result is published');
+:as_admin
+select pg_temp.pub(:'y0', :'rad', 2, 0, 'results', :'s0', :'a0', false), pg_temp.pub(:'y', :'rad', 3, 0, 'results', :'sy', :'a0', false);
+select t.ok(t.carried(:'k1') = '[{"name": "فيزياء الاشعة", "term": 1, "stage": 2, "year": "2025-2026"}, {"name": "جرائم حزب البعث", "term": 2, "stage": 2, "year": "2025-2026"}]', 'what he carries from an earlier year; what he carries from this one is for the next');
+select t.ok(t.carried(:'k2') = '[]', 'and nobody else');
+reset role; update public.students set department_id = :'ans' where id = :'s0'; select t.ok(t.carried(:'k1') = '[]', 'from another department: not assumed'); update public.students set department_id = :'rad' where id = :'s0';
+-- في الجدول: سطر مرحلتها الذي يذكرها باسمها، ومع مادة أخرى أو «(نظري + عملي)»؛ ولا يُخمَّن اسم قريب ولا مرحلة أخرى
+reset role; select to_char((now() at time zone 'Asia/Baghdad')::date + 3, 'YYYY-MM-DD') as d3, to_char((now() at time zone 'Asia/Baghdad')::date + 4, 'YYYY-MM-DD') as d4, to_char((now() at time zone 'Asia/Baghdad')::date + 5, 'YYYY-MM-DD') as d5 \gset
+:as_admin
+insert into public.announcements (title, audience, kind, push, schedule) values ('جدول المحملين', 'students', 'exams', true, jsonb_build_array(
+  jsonb_build_object('d', :'d3', 't', '09:00', 'rows', jsonb_build_array(jsonb_build_object('dept', :'rad', 'stage', 2, 'name', 'فيزياء الأشعة (نظري + عملي)'), jsonb_build_object('dept', :'rad', 'stage', 1, 'name', 'جرائم حزب البعث'))),
+  jsonb_build_object('d', :'d4', 't', '09:00', 'rows', jsonb_build_array(jsonb_build_object('dept', :'rad', 'stage', 2, 'name', 'اللغة العربية + جرائم حزب البعث'), jsonb_build_object('dept', :'ans', 'stage', 3, 'name', 'باطنية'))),
+  jsonb_build_object('d', :'d5', 't', '09:00', 'rows', jsonb_build_array(jsonb_build_object('dept', :'rad', 'stage', 3, 'name', 'علم الأمراض'), jsonb_build_object('dept', :'rad', 'stage', 2, 'name', 'فيزياء الأشعة المتقدمة'))))) returning id as pc \gset
+select t.ok(t.flagged(:'k1', 'جدول المحملين') = 'فيزياء الأشعة (نظري + عملي) = ["فيزياء الاشعة"]|اللغة العربية + جرائم حزب البعث = ["جرائم حزب البعث"]' and t.flagged(:'k2', 'جدول المحملين') = '', 'the exams of the carried subjects, by name and stage');
+set role service_role; select public.push_claim(10) -> 'items' as c \gset
+select t.ok((select string_agg(e ->> 'name', '|') from jsonb_array_elements((:'c')::jsonb) x, jsonb_array_elements(x -> 'a' -> 'exams') e where x ->> 'endpoint' like '%/one') = 'فيزياء الأشعة (نظري + عملي) (محملة)|اللغة العربية + جرائم حزب البعث (محملة)|علم الأمراض', 'his next exam is the carried one, and the message says so');
+select t.ok((select string_agg(e ->> 'name', '|') from jsonb_array_elements((:'c')::jsonb) x, jsonb_array_elements(x -> 'a' -> 'exams') e where x ->> 'endpoint' like '%/two') = 'باطنية', 'others as before');
+-- لا امتحان في صفه، وله امتحان مادة محملة: يصله. والمؤجلة دراسته لا يصله جدول
+reset role; delete from public.push_queue;
+:as_admin
+update public.announcements set revision = 2, schedule = jsonb_build_array(schedule -> 0) where id = :'pc';
+reset role; select public.push_enqueue(); select t.ok((select count(*) = 1 from public.push_queue), 'a carried exam alone is enough'); delete from public.push_queue;
+update public.students set status = 'postponed' where id = :'sy';
+:as_admin
+update public.announcements set revision = 3 where id = :'pc';
+reset role; select public.push_enqueue(); select t.ok((select count(*) = 0 from public.push_queue) and t.carried(:'k1') = '[]', 'no exams for a postponed student'); update public.students set status = 'active' where id = :'sy';
+-- حُجبت نتيجته السابقة، أو اجتازها ونُشر ذلك: لا تُذكر
+:as_admin
+select public.set_result_withheld(:'s0', true, 'x'); select t.ok(t.carried(:'k1') = '[]' and t.flagged(:'k1', 'جدول المحملين') = '', 'a withheld result is not revealed this way'); select public.set_result_withheld(:'s0', false);
+select t.ok(jsonb_array_length(t.carried(:'k1')) = 2, 'back');
+select pg_temp.pub(:'y0', :'rad', 2, 0, 'results', :'s0', jsonb_set(:'a0'::jsonb, '{status}', '"pass"')::text, false);
+select t.ok(t.carried(:'k1') = '[]' and t.flagged(:'k1', 'جدول المحملين') = '', 'passed: gone');
+reset role;
+delete from public.push_queue; delete from public.push_devices; update public.push_config set opened = false where id = 1; update public.portal_settings set appeals_open = false where id = 1;
+delete from public.portal_publications where (year_id, stage) in ((:'y', 3), (:'y0', 2)) and department_id = :'rad';
+drop function t.queued(), t.pub_at(text, int, text), t.carried(text), t.flagged(text, text);
 
 reset role;
 drop function t.anns(text), t.titles(text), t.ann(text, text);

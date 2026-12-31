@@ -780,5 +780,7 @@ export interface PortalPublishPayload extends ClassKey {
   term: PortalTerm
   kind: PortalKind
   exam_url?: string | null
+  /** إشعار على هواتف من ظهر لهم جديد في هذا النشر */
+  notify?: boolean
   snapshots: { student_id: string; data: PortalCourseworkSnapshot | PortalResultSnapshot }[]
 }

@@ -664,7 +664,7 @@ export class SupabaseBackend implements Backend {
   }
 
   async portalPublish(p: PortalPublishPayload) {
-    return this.rpc<{ students: number }>('portal_publish', { p })
+    return this.rpc<{ students: number; notified?: number }>('portal_publish', { p })
   }
 
   async portalUnpublish(k: ClassKey, term: PortalTerm, kind: PortalKind): Promise<void> {

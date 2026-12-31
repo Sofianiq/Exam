@@ -734,7 +734,7 @@ export class DemoBackend implements Backend {
     return { login_id: a.login_id, code: a.code }
   }
 
-  async portalPublish(p: PortalPublishPayload) {
+  async portalPublish(p: PortalPublishPayload): Promise<{ students: number; notified?: number }> {
     await wait(120)
     const me = this.me()
     if (!this.portalManage(me)) fail('النشر في بوابة الطالب من صلاحية مدير النظام أو العميد فقط')
@@ -776,7 +776,8 @@ export class DemoBackend implements Backend {
       students: p.snapshots.length,
     })
     this.persist()
-    return { students: p.snapshots.length }
+    // هاتف تجريبي واحد، كما في pushOverview
+    return { students: p.snapshots.length, ...(p.notify && { notified: this.push.ready && (this.push.opened || this.push.test_login) ? 1 : 0 }) }
   }
 
   async portalUnpublish(k: ClassKey, term: PortalTerm, kind: PortalKind): Promise<void> {
