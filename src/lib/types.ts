@@ -533,15 +533,20 @@ export interface AnnouncementReach {
   id: string
   accounts: number
   seen: number
-  /** هواتف وصلها إشعاره. فارغ: لم يُرسل */
+  /** هواتف أُرسل إليها إشعاره. فارغ: لم يُرسل */
   phones?: number | null
 }
 /** إشعارات الهاتف: هل رُبطت الوظيفة، ولمن فُتحت، وكم طالباً فعّلها */
 export interface PushOverview {
   ready: boolean
   opened: boolean
-  /** المهمة الدورية تعمل: يصل إشعار الإعلان المجدول في وقته */
+  /** المهمة الدورية في قاعدة البيانات: بها يصل إشعار الإعلان المجدول في وقته */
   scheduled: boolean
+  /** وصل طلب من قاعدة البيانات إلى الوظيفة منذ الربط. checking: رُبطت قبل ثوانٍ ولم يصل بعد */
+  reached: boolean
+  checking: boolean
+  /** رقم الشيفرة المنشورة */
+  version: number | null
   test_login: string | null
   students: number
   test_phones: number

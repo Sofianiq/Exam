@@ -1,5 +1,5 @@
 // وظيفة Supabase باسم push: ترسل إشعارات إعلانات الطلبة إلى الهواتف التي وافق أصحابها (الإصدار 22 من قاعدة البيانات).
-// النشر: Supabase ← Edge Functions ← Deploy a new function ← Via Editor ← الاسم push ← لصق هذا الملف كاملاً ← Deploy.
+// النشر: Supabase ← Edge Functions ← Deploy a new function ← Via Editor ← الاسم push ← لصق هذا الملف كاملاً ← Deploy function.
 // لا سر في هذا الملف: المفتاحان يولَّدان هنا أول مرة ويُحفظان في قاعدة البيانات وحدها، ونص الإشعار مشفّر لهاتف صاحبه (RFC 8291).
 
 type Bytes = Uint8Array<ArrayBuffer>
@@ -94,22 +94,52 @@ export async function vapid(origin: string, sub: string, keys: Keys): Promise<st
   return `vapid t=${data}.${b64(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(data)))}, k=${keys.public}`
 }
 
-// ---------- الإرسال ----------
-type Env = Record<'url' | 'anon' | 'service', string>
-async function rpc(env: Env, fn: string, args: unknown, key = env.service, bearer = key) {
-  const r = await fetch(`${env.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: key, Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' }, body: JSON.stringify(args) })
-  const text = await r.text()
+// ---------- قاعدة البيانات ----------
+/** رقم هذه الشيفرة: يخبر نظام اللجنة إن كانت المنشورة أقدم من التي معه */
+const VERSION = 1
+export interface Env {
+  url: string
+  /** مفاتيح الخدمة بالترتيب، ومفاتيح الواجهة: قد تكون الجديدة أو القديمة هي العاملة في المشروع */
+  service: string[]
+  site: string[]
+}
+/** المفاتيح الجديدة قاموس بأسمائها {"default": "sb_secret_…"}، والقديمة قيمة واحدة. الجديدة أولاً */
+export function keysFrom(named?: string, legacy?: string): string[] {
+  let all: unknown[] = []
+  try {
+    const o = JSON.parse(named || '{}') as Record<string, unknown>
+    all = [o.default, ...Object.values(o)]
+  } catch {
+    /* ليست قاموساً: تبقى القديمة */
+  }
+  return [...new Set([...all, legacy])].filter((k): k is string => typeof k === 'string' && k !== '')
+}
+/** يستدعي دالة في قاعدة البيانات بمفتاح الخدمة، أو بهوية مستخدم (as) */
+async function rpc(env: Env, fn: string, args: unknown, as?: { key: string; user: string }) {
+  let r: Response | null = null
+  let text = ''
+  for (const key of as ? [as.key] : env.service) {
+    // المفتاح الجديد ليس JWT: مكانه apikey وحده
+    const bearer = as?.user ?? (key.startsWith('eyJ') ? key : null)
+    r = await fetch(`${env.url}/rest/v1/rpc/${fn}`, { method: 'POST', headers: { apikey: key, ...(bearer && { Authorization: `Bearer ${bearer}` }), 'Content-Type': 'application/json' }, body: JSON.stringify(args) })
+    text = await r.text()
+    // مفتاح موقوف في المشروع: يُجرَّب ما بعده
+    if (r.status !== 401) break
+  }
+  if (!r) throw new Error('لا مفتاح خدمة في بيئة الوظيفة')
   if (!r.ok) throw new Error(`${fn}: ${r.status} ${text.slice(0, 200)}`)
   return text ? JSON.parse(text) : null
 }
-/** ok وصل إلى خدمة الإشعارات، gone أُلغي الاشتراك، retry عطل مؤقت، fail لا يُعاد */
+
+// ---------- الإرسال ----------
+/** ok قبلته خدمة الإشعارات، gone أُلغي الاشتراك، retry عطل مؤقت، fail لا يُعاد */
 async function send(x: Item, sign: (origin: string) => Promise<string>): Promise<'ok' | 'gone' | 'retry' | 'fail'> {
   try {
     const m = message(x.a)
     const r = await fetch(x.endpoint, {
       method: 'POST',
       redirect: 'manual',
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(8_000),
       headers: {
         Authorization: await sign(new URL(x.endpoint).origin),
         'Content-Encoding': 'aes128gcm',
@@ -129,14 +159,19 @@ async function send(x: Item, sign: (origin: string) => Promise<string>): Promise
     return 'retry'
   }
 }
-export async function run(env: Env, ms = 60_000) {
-  const total = { ok: 0, gone: 0, retry: 0, fail: 0 }
+const BATCH = 100
+/** في التشغيل الواحد: حد Supabase ثانيتان من زمن المعالج، والبقية في تشغيل يليه */
+const MOST = 200
+/** tick: الطلب من قاعدة البيانات نفسها، فتعرف أن طريقها إلى الوظيفة مفتوح */
+export async function run(env: Env, tick = false) {
+  const total = { ok: 0, gone: 0, retry: 0, fail: 0, more: false }
   const signed = new Map<string, Promise<string>>()
-  for (const until = Date.now() + ms; Date.now() < until; ) {
-    const { items, keys } = (await rpc(env, 'push_claim', { p_limit: 100 })) as { items: Item[]; keys: Keys }
+  for (let n = 0; n < MOST; n += BATCH) {
+    const { items, keys, more } = (await rpc(env, 'push_claim', { p_limit: BATCH, p_tick: tick, p_version: VERSION })) as { items: Item[]; keys: Keys; more: boolean }
+    total.more = more
     if (!items.length) break
     const sign = (o: string) => signed.get(o) ?? (signed.set(o, vapid(o, env.url, keys)), signed.get(o)!)
-    const done: { id: number; r: keyof typeof total }[] = []
+    const done: { id: number; r: 'ok' | 'gone' | 'retry' | 'fail' }[] = []
     const queue = [...items]
     await Promise.all(
       Array.from({ length: 20 }, async () => {
@@ -146,37 +181,53 @@ export async function run(env: Env, ms = 60_000) {
     done.forEach((d) => total[d.r]++)
     await rpc(env, 'push_report', { p: done })
   }
+  // ما بقي: توقظ قاعدة البيانات الوظيفة من جديد. وإن لم تستطع فالواجهة تعيد الطلب
+  if (total.more) await rpc(env, 'push_tick', {}).catch(() => undefined)
   return total
 }
 
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type', 'Access-Control-Allow-Methods': 'POST, OPTIONS' }
+// ---------- الطلبات ----------
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-region', 'Access-Control-Allow-Methods': 'POST, OPTIONS' }
+interface Runtime {
+  EdgeRuntime?: { waitUntil(p: Promise<unknown>): void }
+  Deno?: { env: { get(k: string): string | undefined }; serve(h: (r: Request) => Promise<Response>): void }
+}
+const { EdgeRuntime: edge, Deno: deno } = globalThis as Runtime
+
 export async function handle(req: Request, env: Env): Promise<Response> {
   const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } })
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS })
-  try {
-    const { action } = (await req.json().catch(() => ({}))) as { action?: string }
-    if (action === 'setup') {
-      // قاعدة البيانات تقرر: مدير النظام أو العميد وحدهما
-      const bearer = (req.headers.get('Authorization') ?? '').replace(/^Bearer /i, '')
-      if (!bearer || (await rpc(env, 'portal_can_manage', {}, env.anon, bearer).catch(() => false)) !== true) return reply({ error: 'ربط الإشعارات من صلاحية مدير النظام أو العميد فقط' }, 403)
+  const { action } = (await req.json().catch(() => ({}))) as { action?: string }
+  if (action === 'setup') {
+    try {
+      // قاعدة البيانات تقرر من المستخدم: مدير النظام أو العميد وحدهما
+      const user = (req.headers.get('Authorization') ?? '').replace(/^Bearer /i, '')
+      const key = req.headers.get('apikey') || env.site[0] || ''
+      if (!user || user === key || (await rpc(env, 'portal_can_manage', {}, { key, user })) !== true) return reply({ error: 'ربط الإشعارات من صلاحية مدير النظام أو العميد فقط' }, 403)
       const k = await newKeys()
-      await rpc(env, 'push_setup', { p_public: k.public, p_private: k.private, p_url: `${env.url}/functions/v1/push`, p_auth: env.anon })
+      await rpc(env, 'push_setup', { p_public: k.public, p_private: k.private, p_url: `${env.url}/functions/v1/push`, p_auth: key, p_version: VERSION })
       return reply({ ok: true })
+    } catch (e) {
+      console.error(e)
+      return reply({ error: `تعذر الربط: ${(e as Error).message}` }, 500)
     }
-    // ترسل ما في الطابور وحده، فلا ضرر من أي استدعاء
-    return reply(await run(env))
+  }
+  // ترسل ما في الطابور وحده، فلا ضرر من أي استدعاء
+  const work = run(env, action === 'tick')
+  // يكتمل الإرسال وإن أُغلقت الصفحة التي طلبته
+  edge?.waitUntil(work.catch(() => undefined))
+  try {
+    // قاعدة البيانات لا تنتظر الرد إلا ثواني
+    if (edge && action === 'tick') return reply({ ok: 0 }, 202)
+    return reply(await work)
   } catch (e) {
     console.error(e)
     return reply({ error: 'تعذر إرسال الإشعارات' }, 500)
   }
 }
 
-interface DenoLike {
-  env: { get(k: string): string | undefined }
-  serve(h: (r: Request) => Promise<Response>): void
-}
-const deno = (globalThis as { Deno?: DenoLike }).Deno
 if (deno) {
-  const env = (k: string) => deno.env.get(k) ?? ''
-  deno.serve((r) => handle(r, { url: env('SUPABASE_URL'), anon: env('SUPABASE_ANON_KEY'), service: env('SUPABASE_SERVICE_ROLE_KEY') }))
+  const v = (k: string) => deno.env.get(k)
+  const env: Env = { url: v('SUPABASE_URL') ?? '', service: keysFrom(v('SUPABASE_SECRET_KEYS'), v('SUPABASE_SERVICE_ROLE_KEY')), site: keysFrom(v('SUPABASE_PUBLISHABLE_KEYS'), v('SUPABASE_ANON_KEY')) }
+  deno.serve((r) => handle(r, env))
 }

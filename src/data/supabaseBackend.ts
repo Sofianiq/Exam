@@ -737,14 +737,15 @@ export class SupabaseBackend implements Backend {
   }
 
   // ---------- إشعارات الهاتف ----------
-  private async push(action: 'setup' | 'run'): Promise<{ ok: number }> {
-    const { data, error } = await this.sb.functions.invoke<{ ok: number }>('push', { body: { action } })
+  private async push(action: 'setup' | 'run'): Promise<{ ok: number; more?: boolean }> {
+    const { data, error } = await this.sb.functions.invoke<{ ok: number; more?: boolean }>('push', { body: { action } })
     if (!error) return data!
     const res = (error as { context?: unknown }).context
-    const status = res instanceof Response ? res.status : 0
-    if (status === 401) throw new AppError('الوظيفة push ترفض الطلب: أوقف خيار Verify JWT في إعداداتها في Supabase، ثم أعد المحاولة.')
-    if (status === 404 || !status) throw new AppError('لم يُعثر على الوظيفة push في Supabase. تأكد من نشرها بهذا الاسم ومن اتصال الإنترنت.')
-    const body = (await (res as Response).json().catch(() => null)) as { error?: string } | null
+    const fix = 'افتح الوظيفة push في Supabase وأوقف خيار Verify JWT في إعداداتها، ثم أعد المحاولة.'
+    if (!(res instanceof Response)) throw new AppError(`تعذر الوصول إلى الوظيفة push. تأكد من اتصال الإنترنت، ومن نشرها بهذا الاسم. فإن كانت منشورة: ${fix}`)
+    if (res.status === 404) throw new AppError('لا وظيفة باسم push في Supabase. انشرها بهذا الاسم تماماً، ثم أعد المحاولة.')
+    if (res.status === 401) throw new AppError(`رُفض الطلب قبل وصوله إلى الوظيفة. ${fix}`)
+    const body = (await res.json().catch(() => null)) as { error?: string } | null
     throw new AppError(body?.error ?? 'تعذر تشغيل الوظيفة push. تأكد أن الشيفرة لُصقت كاملة.')
   }
   async pushOverview(): Promise<PushOverview> {
@@ -761,7 +762,14 @@ export class SupabaseBackend implements Backend {
     return this.push('run')
   }
   async pushRun(): Promise<{ ok: number }> {
-    return this.push('run')
+    // كل تشغيل يرسل دفعة، ويقول إن بقي بعدها شيء
+    let ok = 0
+    for (let i = 0; i < 20; i++) {
+      const r = await this.push('run')
+      ok += r.ok
+      if (!r.more) break
+    }
+    return { ok }
   }
 
   // ---------- الدرجات ----------

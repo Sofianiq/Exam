@@ -2204,7 +2204,7 @@ export class DemoBackend implements Backend {
     const me = this.me()
     if (!canViewAll(me) && me.role !== 'head') fail('ليست لديك صلاحية لتنفيذ هذه العملية.')
     const { ready, opened, test_login } = this.push
-    return { ready, opened, scheduled: ready, test_login: this.portalManage(me) ? test_login : null, students: opened ? 1 : 0, test_phones: test_login ? 1 : 0 }
+    return { ready, opened, scheduled: ready, reached: ready, checking: false, version: null, test_login: this.portalManage(me) ? test_login : null, students: opened ? 1 : 0, test_phones: test_login ? 1 : 0 }
   }
   async pushSetup(): Promise<void> {
     await wait()

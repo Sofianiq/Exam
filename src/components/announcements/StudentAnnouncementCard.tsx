@@ -107,7 +107,7 @@ export function StudentAnnouncementCard({ a, reach, onEdit, onCopy, onRepeat, on
           )}
           {!!reach?.phones && (
             <span className="flex items-center gap-1.5" data-phones={reach.phones}>
-              <BellRing className="size-4 shrink-0" aria-hidden /> وصل إشعاره إلى {counted(reach.phones, 'هاتف واحد', 'هاتفين', 'هواتف', 'هاتفاً')}
+              <BellRing className="size-4 shrink-0" aria-hidden /> أُرسل إشعاره إلى {counted(reach.phones, 'هاتف واحد', 'هاتفين', 'هواتف', 'هاتفاً')}
             </span>
           )}
           <span>{a.created_by_name ?? '—'}</span>

@@ -104,7 +104,7 @@ export function AnnouncementEditor({ start, prev, startIssues = [], others, outd
       if (canPush && push && !later)
         void backend
           .pushRun()
-          .catch(() => undefined) // المهمة الدورية تعيد الإرسال
+          .catch((e) => toast.error(`نُشر الإعلان، ولم يُرسل إشعار الهاتف الآن. ${errorText(e)}`))
           .then(() => qc.invalidateQueries({ queryKey: ['announcement-reach'] }))
       onSaved(later)
       onClose()

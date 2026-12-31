@@ -11,10 +11,12 @@ import { Button, Callout, Card, CardHeader, Field, Input, Switch, buttonClass } 
 /** حالة إشعارات الهاتف: هل رُبطت، ولمن فُتحت. فارغة قبل تحديث قاعدة البيانات إلى الإصدار 22 */
 export function usePushOverview(enabled = true) {
   const outdated = useSchemaOutdated(enabled, 22)
-  return { outdated, ...useQuery({ queryKey: ['push-overview'], queryFn: () => backend.pushOverview(), enabled: enabled && !outdated, staleTime: 60_000, retry: false }) }
+  return { outdated, ...useQuery({ queryKey: ['push-overview'], queryFn: () => backend.pushOverview(), enabled: enabled && !outdated, staleTime: 60_000, retry: false, refetchInterval: (q) => (q.state.data?.checking ? 2000 : false) }) }
 }
 
 const project = /^https:\/\/([a-z0-9]+)\.supabase\.co/.exec((import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? '')?.[1]
+/** رقم الشيفرة التي مع هذه النسخة: المنشورة قد تكون أقدم منها */
+const CODE = Number(/const VERSION = (\d+)/.exec(code)?.[1] ?? 0)
 const FUNCTIONS = `https://supabase.com/dashboard/project/${project ?? '_'}/functions`
 
 /** إشعارات الهاتف: الربط مرة واحدة، ثم التجربة على رقم دخول واحد، ثم فتحها لكل الطلبة */
@@ -64,7 +66,7 @@ export function PushCard() {
         title="إشعارات الهاتف"
         subtitle="يصل الإعلان إلى هاتف الطالب وإن كان التطبيق مغلقاً"
         icon={<BellRing className="size-5" />}
-        actions={ov?.ready && <span className="text-meta text-muted">فعّلها {studentsText(ov.students)}</span>}
+        actions={ov?.ready && <span className="text-meta text-muted">{ov.students ? `فعّلها ${studentsText(ov.students)}` : 'لم يفعّلها أحد بعد'}</span>}
       />
       <div className="p-5">
         {outdated ? (
@@ -141,9 +143,41 @@ export function PushCard() {
                 </div>
                 <Switch checked={ov.opened} disabled={!!busy} onChange={(v) => void open(v)} label="الإشعارات مفتوحة لكل الطلبة" />
               </div>
-              {!ov.scheduled && <Callout tone="warning">الإعلان المجدول لا يصل إشعاره وحده في وقته: فعّل الإضافتين pg_cron وpg_net في Supabase (Database ← Extensions)، ثم أعد تشغيل ملف قاعدة البيانات واضغط «إعادة الربط».
-                <Button size="sm" className="mt-2" loading={busy === 'setup'} onClick={() => void act('setup', async () => (await backend.pushSetup(), 'أُعيد الربط'))}>إعادة الربط</Button>
-              </Callout>}
+              {ov.version != null && ov.version < CODE && (
+                <Callout tone="info" title="شيفرة الإرسال المنشورة أقدم من هذه النسخة">
+                  <p>
+                    انسخ الشيفرة، وافتح الوظيفة push في Supabase، وضعها مكان القديمة، ثم اضغط <bdi>Deploy updates</bdi>.
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <Button size="sm" icon={<Copy className="size-4" />} onClick={() => void copy()}>
+                      نسخ الشيفرة
+                    </Button>
+                    <a className={buttonClass('secondary', 'sm')} href={FUNCTIONS} target="_blank" rel="noreferrer">
+                      <ExternalLink className="size-4" /> فتح Supabase
+                    </a>
+                  </div>
+                </Callout>
+              )}
+              {ov.checking && <p className="text-caption text-muted">جارٍ التحقق من إرسال الإعلان المجدول…</p>}
+              {!ov.checking && !(ov.scheduled && ov.reached) && (
+                <Callout tone="warning" title="إشعار الإعلان المجدول لا يصل وحده في وقته">
+                  <p>
+                    {ov.scheduled ? (
+                      <>
+                        لا تصل قاعدة البيانات إلى الوظيفة. افتح الوظيفة push في Supabase، وأوقف خيار <bdi>Verify JWT</bdi> في إعداداتها، ثم أعد الربط.
+                      </>
+                    ) : (
+                      <>
+                        فعّل الإضافتين <bdi>pg_cron</bdi> و<bdi>pg_net</bdi> في Supabase (<bdi>Database</bdi> ثم <bdi>Extensions</bdi>)، ثم أعد الربط.
+                      </>
+                    )}{' '}
+                    الإعلان المنشور «الآن» يصل إشعاره كالمعتاد.
+                  </p>
+                  <Button size="sm" className="mt-2" loading={busy === 'setup'} onClick={() => void act('setup', async () => (await backend.pushSetup(), 'أُعيد الربط'))}>
+                    إعادة الربط
+                  </Button>
+                </Callout>
+              )}
             </div>
           </div>
         )}
