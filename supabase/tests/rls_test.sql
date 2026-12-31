@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 19, 'schema version');
+select t.ok(public.schema_version() = 20, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -1393,6 +1393,11 @@ select t.publish(:'y', :'rad', :'p1'); select public.set_year_exceptions(:'y', t
 select public.set_year_exceptions(:'y', false, false);
 select t.publish(:'y', :'rad', :'p1'); update public.settings set idle_minutes = 45; select t.ok(not t.stale(:'y'), 'not the idle time');
 update public.settings set second_round_deduction = 5; select t.ok(t.stale(:'y'), 'but the second round deduction'); update public.settings set second_round_deduction = 10, idle_minutes = 60;
+-- من حقل فارغ إلى قيمة وبالعكس: السجل لا يخزّن الحقل الفارغ، ويبقى التغيّر معروفاً
+select t.publish(:'y', :'rad', :'p1'); update public.settings set second_round_cap = 70; select t.ok(t.stale(:'y'), 'a cap set for the first time');
+select t.publish(:'y', :'rad', :'p1'); update public.settings set second_round_cap = null; select t.ok(t.stale(:'y'), 'and removed again');
+select t.publish(:'y', :'rad', :'p1'); update public.subjects set r2_deduction = 5 where id = :'pa'; select t.ok(t.stale(:'y'), 'the same for a subject');
+select t.publish(:'y', :'rad', :'p1'); update public.subjects set r2_deduction = null where id = :'pa'; select t.ok(t.stale(:'y'), 'both ways');
 reset role;
 drop function t.stale(uuid), t.publish(uuid, uuid, uuid);
 
@@ -1778,6 +1783,30 @@ drop function t.st(text, uuid), t.sj(text, uuid), t.keep(text, numeric, text, te
 delete from public.academic_years where id in (:'y27', :'y28');
 reset role;
 drop function t.promo_class(uuid, uuid, int, text, jsonb);
+
+-- ===== تخفيف سجل العمليات (الإصدار 20): تفاصيله بلا حقول فارغة، ولا تنقص منها معلومة =====
+reset role;
+select t.ok(exists (select 1 from public.audit_log where details is not null) and not exists (select 1 from public.audit_log where details is distinct from jsonb_strip_nulls(details)), 'no operation of all the above stores an empty field');
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max) values (:'y', :'rad', 1, 'evening', 2, 'مادة السجل', 2, 40, 0, 0) returning id as lg \gset
+select array_agg(x.id) as lst from (select id from public.students where year_id = :'y' and department_id = :'rad' and stage = 1 and shift = 'evening' and status = 'active' order by seq limit 3) x \gset
+:as_admin
+select public.save_grades(:'lg', (select jsonb_agg(jsonb_build_object('student_id', i, 'cw_theory', 20 + n)) from unnest(:'lst'::uuid[]) with ordinality u(i, n)));
+select public.save_grades(:'lg', jsonb_build_array(jsonb_build_object('student_id', (:'lst'::uuid[])[1], 'cw_theory', null), jsonb_build_object('student_id', (:'lst'::uuid[])[2], 'final_theory', 0)));
+select t.ok((select details = jsonb_build_object('subject_id', :'lg', 'student_id', (:'lst'::uuid[])[1], 'old', '{"cw_theory": 21}'::jsonb, 'new', '{}'::jsonb) from public.audit_log
+             where action = 'grade.update' and entity_id = :'lg' and details ->> 'student_id' = (:'lst'::uuid[])[1]::text), 'a mark that was cleared: what it was, and that nothing is left');
+select t.ok((select details -> 'old' = '{"cw_theory": 22}' and details -> 'new' = '{"cw_theory": 22, "final_theory": 0}' from public.audit_log
+             where action = 'grade.update' and entity_id = :'lg' and details ->> 'student_id' = (:'lst'::uuid[])[2]::text), 'zero is a mark, not an empty field');
+-- كل درجة تُعاد من السجل كما هي: آخر ما سُجّل لها يساوي المخزون (الاستعلام الذي يفحص به مدير النظام الدرجات)
+select t.ok((with last as (
+    select distinct on (details ->> 'subject_id', details ->> 'student_id') details ->> 'subject_id' as s, details ->> 'student_id' as t, details -> 'new' as n
+    from public.audit_log where entity = 'grade' and details ? 'student_id' order by 1, 2, id desc)
+  select count(*) = 3 and bool_and(n is not null and not exists (
+      select 1 from unnest(array['cw_theory','cw_practical','final_practical','final_theory','special','r2_final_practical','r2_final_theory','r2_special']) k
+      where nullif(to_jsonb(g) -> k, 'null') is distinct from nullif(n -> k, 'null')))
+  from public.grades g left join last on s = g.subject_id::text and last.t = g.student_id::text where g.subject_id = :'lg'), 'every mark can be read back from the log');
+-- عمليات سُجلت قبل التخفيف تبقى كما هي: لا يمسّها تشغيل المخطط
+reset role;
+delete from public.subjects where id = :'lg';
 
 -- ===== حذف السنة (تسلسلي) =====
 :as_dean

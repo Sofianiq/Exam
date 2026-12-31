@@ -862,6 +862,7 @@ export class SupabaseBackend implements Backend {
   async listAudit(f: AuditFilter): Promise<AuditEntry[]> {
     let q = this.sb.from('audit_log').select('*').order('id', { ascending: false }).limit(f.limit ?? 100)
     if (f.department_id) q = q.eq('department_id', f.department_id)
+    if (f.action) q = q.eq('action', f.action)
     if (f.action_prefix) q = q.like('action', `${f.action_prefix}%`)
     if (f.before_id) q = q.lt('id', f.before_id)
     const pattern = arabicPattern(f.search ?? '')

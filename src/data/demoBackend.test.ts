@@ -47,6 +47,22 @@ describe('DemoBackend', () => {
     expect(log[0].action).toBe('grade.create')
   })
 
+  it('سجل العمليات يبقى كاملاً وبلا حقول فارغة: ما مُسح تبقى قيمته السابقة، والصفر درجة', async () => {
+    await login('admin')
+    const [s] = (await b.listSubjects({ year_id: 'y-2026' })).filter((x) => x.status === 'draft' && x.cw_practical_max > 0 && x.department_id === 'd-ans')
+    const [st] = (await b.listStudents(s)).filter((x) => x.status === 'active')
+    await b.saveGrades(s.id, [{ student_id: st.id, cw_theory: 21, cw_practical: 0 }])
+    await b.saveGrades(s.id, [{ student_id: st.id, cw_theory: null }])
+    const [cleared, entered] = await b.listAudit({ action_prefix: 'grade.', limit: 2 })
+    expect(entered.details).toMatchObject({ student_id: st.id, new: { cw_theory: 21, cw_practical: 0 } })
+    expect([cleared.details!.old, cleared.details!.new]).toEqual([{ cw_theory: 21, cw_practical: 0 }, { cw_practical: 0 }])
+    expect(JSON.stringify((await b.listAudit({ limit: 5000 })).filter((a) => a.id > entered.id - 1).map((a) => a.details))).not.toContain('null')
+    // آخر نسخة احتياطية: عملية واحدة باسمها كاملاً
+    await b.exportSnapshot()
+    expect((await b.listAudit({ action: 'backup.export', limit: 1 })).map((a) => a.action)).toEqual(['backup.export'])
+    expect(await b.listAudit({ action: 'backup' })).toEqual([])
+  })
+
   it('enforces the entry lock for teachers but not for the assistant dean', async () => {
     const { draft, students } = await teacherSubject()
     await expect(b.setEntryOpen(false)).rejects.toThrow(/الإدارة العليا/)

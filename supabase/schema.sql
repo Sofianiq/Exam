@@ -392,7 +392,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 19 $$;
+language sql immutable set search_path = '' as $$ select 20 $$;
 
 -- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
 -- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
@@ -888,7 +888,9 @@ create trigger years_guard before insert or update on public.academic_years for 
 -- ---------------------------------------------------------------------
 
 -- تعمل بصلاحيات المستدعي: تُستدعى فقط من داخل دوال النظام الموثوقة والقوادح،
--- ولا يستطيع أي مستخدم كتابة سجل مزيف مباشرة لأنه لا يملك صلاحية الإضافة على audit_log
+-- ولا يستطيع أي مستخدم كتابة سجل مزيف مباشرة لأنه لا يملك صلاحية الإضافة على audit_log.
+-- التفاصيل بلا حقول فارغة (الإصدار 20): غياب الحقل يعني أنه فارغ، فيقل حجم السجل ولا تنقص منه معلومة.
+-- ولا يُحذف من السجل سطر، والعمليات السابقة تبقى كما كُتبت
 create or replace function public.write_audit(
   p_action text, p_entity text, p_entity_id text, p_department_id uuid, p_summary text, p_details jsonb
 ) returns void
@@ -897,7 +899,7 @@ begin
   insert into public.audit_log (user_id, user_name, action, entity, entity_id, department_id, summary, details)
   values (auth.uid(),
           coalesce((select full_name from public.profiles where id = auth.uid()), 'النظام'),
-          p_action, p_entity, p_entity_id, p_department_id, p_summary, p_details);
+          p_action, p_entity, p_entity_id, p_department_id, p_summary, jsonb_strip_nulls(p_details));
 end $$;
 
 -- عمليات يسجلها التطبيق نفسه (الدخول، الخروج، التصدير، الطباعة)
