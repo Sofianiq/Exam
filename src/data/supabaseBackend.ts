@@ -73,7 +73,7 @@ export function translateError(e: PgError | Error | unknown): AppError {
   }
   const status = (err as { status?: number }).status
   if ((err as { name?: string }).name === 'AuthRetryableFetchError' || (status != null && status >= 502 && status <= 504) || /bad gateway|service unavailable|gateway time-?out|upstream|statement timeout/i.test(msg)) {
-    return new AppError('الخادم لا يستجيب حالياً. أعد المحاولة بعد قليل.', { network: true })
+    return new AppError('الخادم لا يستجيب حالياً. أعد المحاولة بعد قليل.', { network: true, slow: true })
   }
   if (/JWT expired|invalid JWT|refresh_token/i.test(msg)) {
     return new AppError('انتهت الجلسة. يرجى تسجيل الدخول مجدداً.')

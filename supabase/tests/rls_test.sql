@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 23, 'schema version');
+select t.ok(public.schema_version() = 24, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -1649,6 +1649,16 @@ select t.expect_error(format($$delete from public.grades where subject_id = %L a
 select public.save_grades(t.sj('إعادة مادة 4', :'y27'), jsonb_build_array(jsonb_build_object('student_id', t.st('معيد أول', :'y27'), 'note', 'ملاحظة')));
 select t.ok((select (n_students, n_kept, n_cw_complete) = (6, 1, 1) from public.subject_progress where subject_id = t.sj('إعادة مادة 4', :'y27')), 'nor for the administration');
 select t.ok((select (n_students, n_kept) = (7, 0) from public.subject_progress where subject_id = t.sj('إعادة مادة 1', :'y27')), 'but he is in a subject he repeats');
+-- السرعة: دالة المواد المستوفاة مرة لكل مادة، لا مرة لكل طالب وعمود (من الإصدار 18 إلى 23 كانت تبطئ كل صفحات المتابعة عشر مرات)
+begin;
+reset role; set local track_functions = 'all';
+:as_admin
+select count(*) as n_subjects, sum(n_students + n_kept + n_cw_complete) as x from public.subject_progress \gset
+reset role;
+select t.ok(pg_stat_get_xact_function_calls('public.kept_students(uuid)'::regprocedure) = :n_subjects, 'kept_students runs once per subject, not once per student');
+commit;
+-- وما يطلبه كل طالب عند فتح تطبيقه يُخطَّط مرة لكل اتصال لا مع كل فتح: إشعار النتيجة يفتحه عند المئات في الدقيقة نفسها
+select t.ok((select count(*) = 3 from pg_proc p join pg_language l on l.oid = p.prolang where p.pronamespace = 'public'::regnamespace and p.proname in ('portal_payload', 'portal_announcements', 'portal_carried') and l.lanname = 'plpgsql'), 'the student payload is planned once per connection');
 -- لا يُنقل من صفه ولا تُنقل مادته ما دامت مثبتة
 select t.expect_error(format($$update public.students set shift = 'morning' where id = %L$$, t.st('معيد أول', :'y27')), '%مستوفاة%');
 select t.expect_error(format($$update public.subjects set stage = 4 where id = %L$$, t.sj('إعادة السادسة', :'y27')), '%صف آخر%');

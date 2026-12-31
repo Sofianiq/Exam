@@ -474,7 +474,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 23 $$;
+language sql immutable set search_path = '' as $$ select 24 $$;
 
 -- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
 -- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
@@ -2769,8 +2769,12 @@ $$;
 -- الإصدار 23: المواد المحملة كما أُعلنت للطالب: من نتيجته السنوية المنشورة «ناجح بالتحميل» في سنة سابقة، ما لم تُحجب.
 -- ما اجتازه بعدها ونُشر اجتيازه يختفي. ومحمل هذه السنة امتحانه في السنة اللاحقة (CLAUDE.md القسم 3-أ).
 -- ومن غيّر قسمه لا يُفترض أن امتحانه مع قسمه الجديد (CLAUDE.md القسم 10 البند 9)
+-- هذه الدالة وportal_announcements وportal_payload بلغة plpgsql عمداً: يُخطَّط استعلامها مرة لكل اتصال.
+-- وبلغة sql كان يُخطَّط مع كل فتح للتطبيق، وهو أكثر زمنه (5.4 مللي ثانية صارت 0.7)
 create or replace function public.portal_carried(p_account_id uuid) returns table (name text, term smallint, stage smallint, year text)
-language sql stable security definer set search_path = '' as $$
+language plpgsql stable security definer set search_path = '' as $$
+#variable_conflict use_column
+begin return query
   select r ->> 'name', (x ->> 'term')::smallint, s.stage, y.label
   from public.portal_current_students me
   join public.students cur on cur.id = me.student_id
@@ -2781,8 +2785,8 @@ language sql stable security definer set search_path = '' as $$
   cross join lateral jsonb_array_elements(case when jsonb_typeof(sn.data -> 'sections') = 'array' then sn.data -> 'sections' else '[]'::jsonb end) x
   cross join lateral jsonb_array_elements(case when jsonb_typeof(x -> 'rows') = 'array' then x -> 'rows' else '[]'::jsonb end) r
   where me.account_id = p_account_id and me.current and me.status = 'active' and r ->> 'tone' = 'carry' and r ->> 'name' <> ''
-  order by y.label, x ->> 'term', r ->> 'name'
-$$;
+  order by y.label, x ->> 'term', r ->> 'name';
+end $$;
 
 -- هل يذكر سطر في جدول الامتحانات هذه المادة باسمها؟ «اللغة العربية + جرائم حزب البعث» يذكر مادتين، و«التشريح (نظري + عملي)» مادة.
 -- ما عدا ذلك لا يُخمَّن: اسم قريب ليس الاسم نفسه
@@ -2795,7 +2799,8 @@ $$;
 -- إعلانات الطالب. من جدول الامتحانات يصله قسمه وحده، ومراحله كلها (المحمل يؤدي مادة من مرحلة سابقة).
 -- وامتحان المادة المحملة يُعلَّم له باسمها (carried). created_at: وقت وصوله إليه، وهو وقت النشر للإعلان المجدول
 create or replace function public.portal_announcements(p_account_id uuid) returns jsonb
-language sql stable security definer set search_path = '' as $$
+language plpgsql stable security definer set search_path = '' as $$
+begin return (
   with carried as materialized (select c.stage, c.name from public.portal_carried(p_account_id) c)
   select coalesce(jsonb_agg(to_jsonb(q) order by q.pinned desc, q.created_at desc), '[]'::jsonb) from (
     select a.id, a.title, a.body, a.level, a.pinned, greatest(a.created_at, a.publish_at) as created_at, a.created_by_name, d.name as department,
@@ -2812,8 +2817,8 @@ language sql stable security definer set search_path = '' as $$
     left join public.announcement_views v on v.announcement_id = a.id and v.account_id = me.account_id
     where me.account_id = p_account_id and (a.publish_at is null or a.publish_at <= now()) and (a.expires_at is null or a.expires_at > now())
     order by a.pinned desc, greatest(a.created_at, a.publish_at) desc
-    limit 20) q
-$$;
+    limit 20) q);
+end $$;
 
 -- الطالب اطّلع على إعلانات: {معرّف الإعلان: رقم النسخة التي قرأها}. لا يُسجَّل إلا ما يصله، ولا نسخة لم تُنشر
 create or replace function public.portal_announcements_seen(p_token text, p_seen jsonb) returns jsonb
@@ -2867,7 +2872,8 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 create or replace function public.portal_payload(p_account_id uuid) returns jsonb
-language sql stable security definer set search_path = '' as $$
+language plpgsql stable security definer set search_path = '' as $$
+begin return (
   select jsonb_build_object(
     'account', (select jsonb_build_object('login_id', a.login_id, 'code_changed', a.code_changed_at is not null)
                 from public.portal_accounts a where a.id = p_account_id),
@@ -2904,8 +2910,8 @@ language sql stable security definer set search_path = '' as $$
     'push_key', (select c.public_key from public.push_config c where c.id = 1
                  and (c.opened or c.test_login = (select a.login_id from public.portal_accounts a where a.id = p_account_id))),
     'server_time', now()
-  )
-$$;
+  ));
+end $$;
 
 -- ---------------------------------------------------------------------
 -- إشعارات الهاتف (الإصدار 22)
@@ -4870,7 +4876,9 @@ from public.subjects s
 cross join (select pass_mark from public.settings where id = 1) cfg
 join (select id, case when label >= '2026-2027' then public.round1_barred_in(id) else '{}'::uuid[] end as barred
       from public.academic_years) yr on yr.id = s.year_id
-cross join lateral (select public.kept_students(s.id) as ids) kept
+-- offset 0 يمنع PostgreSQL من نقل الدالة إلى حساب كل طالب: بدونه تُستدعى مرة لكل طالب وعمود بدل مرة لكل مادة،
+-- وتبطئ كل صفحات المتابعة عشر مرات (كانت كذلك من الإصدار 18 إلى 23)
+cross join lateral (select public.kept_students(s.id) as ids offset 0) kept
 left join lateral (
   select count(*) filter (where not k.kept) as n_students,
          count(*) filter (where not k.kept and (x.special is not null or x.total is not null)) as n_complete,
