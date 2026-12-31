@@ -192,13 +192,22 @@ interface PromotedEntry {
   stage?: number
 }
 
+/** مادة مستوفاة ثُبّتت (ومعها ما مُسح مما أُدخل لها) أو أُلغي تثبيتها */
+interface KeptEntry {
+  name: string
+  from?: string
+  mark: number
+  year: string
+  entered?: Record<string, unknown>
+}
+
 /** حقول تتغير تلقائياً مع كل حفظ ولا تعني القارئ */
 const NOISE = new Set(['id', 'updated_at', 'updated_by', 'created_at', 'created_by', 'verify_code', 'legacy_meta', 'legacy_import_id', 'portal_account_id', 'promoted_from', 'year_id', 'sort', 'seq'])
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 
 /** ما تغيّر فعلاً في العملية، بأي شكل سُجلت تفاصيلها */
 function changesOf(a: AuditEntry): Change[] {
-  const d = a.details as { old?: Vals; new?: Vals; changes?: { name: string; old?: Vals; new?: Vals }[]; from?: string; to?: string; items?: { student: string; subject: string; before: number; after: number }[]; students?: PromotedEntry[]; stage?: number } | null
+  const d = a.details as { old?: Vals; new?: Vals; changes?: { name: string; old?: Vals; new?: Vals }[]; from?: string; to?: string; items?: { student: string; subject: string; before: number; after: number }[]; students?: PromotedEntry[]; stage?: number; subjects?: KeptEntry[] } | null
   if (!d) return []
   const diff = (old: Vals, next: Vals, who?: string): Change[] => {
     const order = isGrade(a) ? Object.keys(GRADE_FIELD_LABEL) : [...new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])]
@@ -216,6 +225,12 @@ function changesOf(a: AuditEntry): Change[] {
         : { who: x.name, field: 'stage', old: x.stage, next: null },
     )
   }
+  if (Array.isArray(d.subjects))
+    return d.subjects.map((x) => {
+      const who = [x.name, x.from && `باسم «${x.from}»`, `مستوفاة من ${withYears(x.year)}`].filter(Boolean).join('، ')
+      const cleared = Object.keys(GRADE_FIELD_LABEL).flatMap((k) => (x.entered?.[k] == null ? [] : [`${GRADE_FIELD_LABEL[k]} ${fmtVal(k, x.entered[k])}`])).join('، ')
+      return a.action === 'student.release' ? { who, field: 'total', old: x.mark, next: null } : { who, field: 'total', old: cleared || null, next: x.mark }
+    })
   if (d.old || d.new) return diff(d.old, d.new)
   if (d.from && d.to) return [{ field: 'status', old: d.from, next: d.to }]
   return []

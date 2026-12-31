@@ -28,9 +28,12 @@ import type { AppealStatus, GradeAppeal,
   GradeRowInput,
   GrantInput,
   GrantKey,
+  KeptKey,
+  KeptRow,
   MarkDecision,
   Profile,
   PromotionRow,
+  RepeaterAlert,
   Round,
   Settings,
   Student,
@@ -126,6 +129,8 @@ const GRADE_CHUNK = 5
 const CARRIED_CHUNK = 60
 const GRADE_COLUMNS =
   'subject_id,student_id,cw_theory,cw_practical,final_practical,final_theory,special,note,r2_final_practical,r2_final_theory,r2_special,decision,r2_decision,final_override,updated_at,updated_by'
+// المواد المستوفاة للمعيدين (من الإصدار 18)
+const KEPT_COLUMNS = ',kept_year,kept_subject_id,kept_student_id'
 
 /** يجلب كل الصفوف على دفعات لتجاوز حد 1000 صف في Supabase */
 async function fetchAll<T>(make: (from: number, to: number) => PromiseLike<Res<T[]>>): Promise<T[]> {
@@ -173,6 +178,8 @@ export class SupabaseBackend implements Backend {
   private noClassStudents = false
   /** قاعدة بيانات أقدم من الإصدار 13 لا جدول فيها لامتحانات التحميل: لا يُعاد طلبه مع كل قراءة درجات */
   private noCarried = false
+  /** قاعدة بيانات أقدم من الإصدار 18 لا أعمدة فيها للمواد المستوفاة: تُقرأ الدرجات بدونها */
+  private noKept = false
 
   private async rpc<T>(fn: string, args: Record<string, unknown>): Promise<T> {
     try {
@@ -468,6 +475,23 @@ export class SupabaseBackend implements Backend {
     return this.rpc<number>('undo_promotion', { p_from_year_id: k.year_id, p_department_id: k.department_id, p_stage: k.stage, p_shift: k.shift })
   }
 
+  async keepPassed(rows: KeptRow[]): Promise<number> {
+    return this.rpc<number>('keep_passed_subjects', { p_rows: rows })
+  }
+
+  async releaseKept(keys: KeptKey[], reason: string): Promise<number> {
+    return this.rpc<number>('release_kept_subjects', { p_rows: keys, p_reason: reason })
+  }
+
+  async repeaterAlerts(yearId: string): Promise<RepeaterAlert[]> {
+    try {
+      return await this.rpc<RepeaterAlert[]>('repeater_alerts', { p_year_id: yearId })
+    } catch (e) {
+      if (e instanceof AppError && e.outdated) return []
+      throw e
+    }
+  }
+
   // ---------- المواد ----------
   async listSubjects(f: SubjectFilter): Promise<Subject[]> {
     return fetchAll<Subject>((a, b) => {
@@ -700,6 +724,19 @@ export class SupabaseBackend implements Backend {
   }
 
   // ---------- الدرجات ----------
+  private async gradeRows(subjectIds: string[]): Promise<Grade[]> {
+    const read = (columns: string) =>
+      fetchAll<Grade>((a, b) => this.sb.from('grades').select(columns).in('subject_id', subjectIds).order('subject_id').order('student_id').range(a, b) as unknown as PromiseLike<Res<Grade[]>>)
+    if (this.noKept) return read(GRADE_COLUMNS)
+    try {
+      return await read(GRADE_COLUMNS + KEPT_COLUMNS)
+    } catch (e) {
+      if (!(e instanceof AppError) || !e.outdated) throw e
+      this.noKept = true
+      return read(GRADE_COLUMNS)
+    }
+  }
+
   async getGrades(subjectIds: string[]): Promise<Grade[]> {
     // دفعات صغيرة تُجلب بالتوازي (بدل صفحات متتالية) وبالأعمدة المطلوبة فقط دون السجل الأصلي للنظام السابق
     const chunks: string[][] = []
@@ -716,15 +753,11 @@ export class SupabaseBackend implements Backend {
         // قاعدة بيانات لم تُحدَّث بعد إلى الإصدار 11: يُقرأ الجدول ويُحذف منه كل ما عدا السعي
         if (!(e instanceof AppError) || !/تحديث قاعدة البيانات|schema/.test(e.message)) throw e
       }
-      const parts = await parallel(chunks, 6, (chunk) =>
-        fetchAll<Grade>((a, b) => this.sb.from('grades').select(GRADE_COLUMNS).in('subject_id', chunk).order('subject_id').order('student_id').range(a, b)),
-      )
+      const parts = await parallel(chunks, 6, (chunk) => this.gradeRows(chunk))
       return parts.flat().map((g) => courseworkGrade(normalizeGrade(g)))
     }
     const [parts, carried] = await Promise.all([
-      parallel(chunks, 6, (chunk) =>
-        fetchAll<Grade>((a, b) => this.sb.from('grades').select(GRADE_COLUMNS).in('subject_id', chunk).order('subject_id').order('student_id').range(a, b)),
-      ),
+      parallel(chunks, 6, (chunk) => this.gradeRows(chunk)),
       this.carriedRows(subjectIds, true).catch((e) => {
         if (e instanceof AppError && e.outdated) return []
         throw e
@@ -925,6 +958,7 @@ interface CourseworkRow {
   special?: Grade['special']
   note?: string | null
   updated_at: string
+  kept_year?: string | null
 }
 
 /** ما يصل إلى التدريسي: السعي والحالة الخاصة والملاحظة، وكل ما سواها (الامتحان النهائي) فارغ */
@@ -944,6 +978,7 @@ function courseworkGrade(g: CourseworkRow | Grade): Grade {
     decision: null,
     r2_decision: null,
     final_override: null,
+    kept_year: g.kept_year ?? null,
     updated_at: g.updated_at,
     updated_by: null,
   }

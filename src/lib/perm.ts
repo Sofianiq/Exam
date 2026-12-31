@@ -69,6 +69,10 @@ export function subjectLocks(p: Who | null | undefined, s: Pick<Subject, 'status
   return { result, scheme: result || (!!s && !isSuper(p) && sent(s.cw_status)) }
 }
 
+/** تثبيت مادة مستوفاة لمعيد وإلغاؤه: للجنة والإدارة، ولمقرر القسم ما لم تُرسل قائمتها أو سعيها (مطابق لـ keep_passed_subjects) */
+export const canKeepIn = (p: Who | null | undefined, s: Pick<Subject, 'department_id' | 'status' | 'cw_status'>) =>
+  canViewAll(p) || (canManageDepartment(p, s.department_id) && ![s.status, s.cw_status].some((x) => x === 'submitted' || x === 'approved'))
+
 export const entryOpenFor = (settings: Pick<Settings, 'entry_open'> | null | undefined, dept: Pick<Department, 'entry_open'> | null | undefined) =>
   (settings?.entry_open ?? true) && (dept?.entry_open ?? true)
 

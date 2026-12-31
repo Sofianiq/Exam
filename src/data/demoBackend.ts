@@ -65,9 +65,12 @@ import type {
   GradeRowInput,
   GrantInput,
   GrantKey,
+  KeptKey,
+  KeptRow,
   MarkDecision,
   Profile,
   PromotionRow,
+  RepeaterAlert,
   Round,
   Settings,
   Student,
@@ -80,6 +83,7 @@ import type {
 } from '../lib/types'
 import { attachCarried, carriedAtYearEnd, carriedKey, carriedResult, carriedValues, approvedCarried, latestApproved, nextCarried, officialGrade, sameCarried } from '../lib/carried'
 import { chainOf, grantError } from '../lib/decisions'
+import { KEPT_WORD, keptError, matchSubjects, passedOrigin, sameStudent } from '../lib/kept'
 import { teacherStudent } from '../lib/students'
 import { withoutMarks, type MarkedSubject } from '../lib/verified'
 import { AppError, SCHEMA_VERSION, type Backend, type StudentDetails, type StudentPatch, type SubjectFilter } from './backend'
@@ -822,6 +826,7 @@ export class DemoBackend implements Backend {
           r2_total: ok2 ? r.r2Total : null,
           r2_passed: ok2 ? r2Passed : null,
           override: ok ? (g?.final_override ?? null) : null,
+          kept: ok ? (g?.kept_year ?? null) : null,
           by_decision: ok && (g?.decision ?? 0) > 0,
           r2_by_decision: ok2 && (g?.r2_decision ?? 0) > 0,
           carried: ok2 && r.finalPassed === false ? this.verifiedCarried(s, st.id) : null,
@@ -1098,6 +1103,7 @@ export class DemoBackend implements Backend {
     const added = this.db.students.filter((x) => x.promoted_from && source.has(x.promoted_from)).sort((a, b) => a.stage - b.stage || a.seq - b.seq)
     if (!added.length) return fail('لم يُرحَّل أحد من هذا الصف')
     const to = this.yearLabelOf(added[0].year_id)
+    // المستوفاة من سنة سابقة ليست درجة أُدخلت (hasValues لا تشملها)
     const graded = added.filter((x) => this.db.grades.some((g) => g.student_id === x.id && hasValues(g)))
     if (graded.length) fail(`لا يمكن التراجع بعد إدخال درجات في السنة ${to} لـ: ${graded.map((x) => x.full_name).join('، ')}`)
     const ids = new Set(added.map((x) => x.id))
@@ -1368,6 +1374,140 @@ export class DemoBackend implements Backend {
   }
 
   // ---------- الدرجات ----------
+  // ---------- المواد المستوفاة للراسب المعيد (CLAUDE.md القسم 3-هـ) ----------
+  private checkKeeper(ids: string[]) {
+    const me = this.me()
+    const list = ids.map((id) => this.db.students.find((x) => x.id === id))
+    if (!list.length || list.some((st) => !st || !(canViewAll(me) || canManageDepartment(me, st.department_id)))) fail('ليست لديك صلاحية تثبيت المواد المستوفاة لطلبة هذا القسم')
+  }
+
+  /** القائمة المرسلة أو المعتمدة يثبّت فيها أعضاء اللجنة والإدارة وحدهم */
+  private keptLocked(s: Subject | undefined) {
+    const sent = (x: SubjectStatus) => x === 'submitted' || x === 'approved'
+    return !!s && (sent(s.status) || sent(s.cw_status)) && !canViewAll(this.me())
+  }
+
+  private gradeOf(subjectId: string, studentId: string) {
+    return this.db.grades.find((g) => g.subject_id === subjectId && g.student_id === studentId)
+  }
+
+  async keepPassed(rows: KeptRow[]): Promise<number> {
+    await wait(120)
+    if (!rows.length) fail('لا مواد لتثبيتها')
+    this.checkKeeper(rows.map((r) => r.student_id))
+    const find = <T extends { id: string }>(list: T[], id: string) => list.find((x) => x.id === id)
+    const checked = rows.map((r, i) => {
+      const student = find(this.db.students, r.student_id)
+      const old = find(this.db.students, r.from_id)
+      const subject = find(this.db.subjects, r.subject_id)
+      const from = find(this.db.subjects, r.from_subject_id)
+      const grade = this.gradeOf(r.from_subject_id, r.from_id)
+      const oldYear = old ? this.yearLabelOf(old.year_id) : ''
+      const origin = from ? passedOrigin(from, grade, oldYear, this.db.settings) : null
+      const error = keptError(
+        {
+          student, old, subject, from, grade, mark: r.mark, oldYear,
+          earlier: !!old && !!student && oldYear.slice(0, 4) < this.yearLabelOf(student.year_id).slice(0, 4),
+          outcome: old && this.outcomeNow(old),
+          again: rows.slice(0, i).some((x) => x.student_id === r.student_id && x.subject_id === r.subject_id),
+          decided: this.db.grants.some((g) => g.approved_at && g.subject_id === r.subject_id && g.student_id === r.student_id),
+          taken:
+            rows.some((x, j) => j !== i && x.student_id === r.student_id && x.subject_id !== r.subject_id && x.from_subject_id === r.from_subject_id) ||
+            this.db.grades.some((g) => g.student_id === r.student_id && g.subject_id !== r.subject_id && !!g.kept_year && !!g.kept_subject_id && g.kept_subject_id === origin?.kept_subject_id),
+          locked: this.keptLocked(subject),
+        },
+        this.db.settings,
+      )
+      return { r, student, subject, from, origin, error }
+    })
+    const bad = [...new Set(checked.flatMap((x) => (x.error ? [`${x.student?.full_name ?? ''} (${x.error})`.trim()] : [])))].sort()
+    if (bad.length) fail(`لم تُثبَّت أي مادة: ${bad.slice(0, 5).join('، ')}. راجع القائمة بعد تحديثها`)
+    const logs = new Map<string, { st: Student; subjects: Record<string, unknown>[] }>()
+    for (const { r, student, subject, from, origin } of checked) {
+      const { mark, ...source } = origin!
+      const entered = this.writeKept(subject!, student!, { final_override: mark, ...source }, `مادة ${KEPT_WORD} من سنة سابقة`)
+      const log = logs.get(r.student_id) ?? { st: student!, subjects: [] }
+      log.subjects.push({ name: subject!.name, ...(from!.name === subject!.name ? {} : { from: from!.name }), mark, year: source.kept_year, ...(entered ? { entered } : {}) })
+      logs.set(r.student_id, log)
+    }
+    for (const { st, subjects } of logs.values()) this.audit('student.keep', 'student', st.id, st.department_id, `${st.full_name} — عدد المواد: ${subjects.length}`, { subjects })
+    this.persist()
+    return rows.length
+  }
+
+  /** يكتب الدرجة المستوفاة أو يفرغها، ويعيد ما كان مُدخلاً في المادة هذه السنة */
+  private writeKept(s: Subject, st: Student, v: Pick<Grade, 'final_override' | 'kept_year' | 'kept_subject_id' | 'kept_student_id'>, reason: string) {
+    const entry = ['cw_theory', 'cw_practical', 'final_practical', 'final_theory', 'special', 'r2_final_practical', 'r2_final_theory', 'r2_special'] as const
+    const now = new Date().toISOString()
+    let g = this.gradeOf(s.id, st.id)
+    const old = g ? Object.fromEntries([...entry, 'final_override' as const, 'kept_year' as const].map((k) => [k, g![k] ?? null])) : null
+    const entered = g && !g.kept_year ? Object.fromEntries(entry.flatMap((k) => (g![k] == null ? [] : [[k, g![k]]]))) : {}
+    if (old && old.final_override === v.final_override && old.kept_year === v.kept_year && g!.kept_subject_id === v.kept_subject_id) return null
+    if (!g) this.db.grades.push((g = { subject_id: s.id, student_id: st.id, note: null } as unknown as Grade))
+    Object.assign(g, Object.fromEntries(entry.map((k) => [k, null])), { decision: null, r2_decision: null, ...v, updated_at: now, cw_updated_at: now, updated_by: this.me().id })
+    this.audit(old ? 'grade.update' : 'grade.create', 'grade', s.id, s.department_id, `${s.name} — ${st.full_name}`, {
+      subject_id: s.id, student_id: st.id, old, new: { ...Object.fromEntries(entry.map((k) => [k, null])), final_override: v.final_override, kept_year: v.kept_year }, reason,
+    })
+    return Object.keys(entered).length ? entered : null
+  }
+
+  async releaseKept(keys: KeptKey[], reason: string): Promise<number> {
+    await wait(80)
+    const why = reason.trim()
+    if (!why) fail('اكتب سبب إلغاء التثبيت')
+    this.checkKeeper(keys.map((k) => k.student_id))
+    const list = keys.map((k) => ({ st: this.db.students.find((x) => x.id === k.student_id)!, s: this.db.subjects.find((x) => x.id === k.subject_id), g: this.gradeOf(k.subject_id, k.student_id) }))
+    const bad = list.flatMap(({ s, g }) => (!g?.kept_year ? [`${s?.name ?? '—'} (ليست مثبتة)`] : this.keptLocked(s) ? [`${s!.name} (قائمتها مرسلة أو معتمدة، فيلغي تثبيتها أعضاء اللجنة الامتحانية أو الإدارة)`] : []))
+    if (bad.length) fail(`لم يُلغَ أي تثبيت: ${[...new Set(bad)].sort().join('، ')}`)
+    const logs = new Map<string, { st: Student; subjects: Record<string, unknown>[] }>()
+    for (const { st, s, g } of list) {
+      const log = logs.get(st.id) ?? { st, subjects: [] }
+      log.subjects.push({ name: s!.name, mark: g!.final_override, year: g!.kept_year })
+      logs.set(st.id, log)
+      // يبقى أصلها دليلاً على أنها أُلغيت قصداً
+      this.writeKept(s!, st, { final_override: null, kept_year: null, kept_subject_id: g!.kept_subject_id ?? s!.id, kept_student_id: g!.kept_student_id }, `إلغاء تثبيت مادة مستوفاة: ${why}`)
+    }
+    for (const { st, subjects } of logs.values()) this.audit('student.release', 'student', st.id, st.department_id, `${st.full_name} — عدد المواد: ${subjects.length}`, { subjects, reason: why })
+    this.persist()
+    return list.length
+  }
+
+  /** اجتاز مادة لها مقابل في صفه الجديد ولم تُثبَّت ولم يُلغَ تثبيتها، أو لم يُثبَّت له شيء وبقيت مادتان بلا مقابل بالاسم (كما في repeater_alerts) */
+  private keptWaiting(st: Student, old: Student): boolean {
+    const mine = new Map(this.db.grades.filter((g) => g.student_id === st.id && (g.kept_year || g.kept_subject_id)).map((g) => [g.subject_id, g]))
+    const used = new Set([...mine.values()].flatMap((g) => (g.kept_year && g.kept_subject_id ? [g.kept_subject_id] : [])))
+    const [now, before] = [st, old].map((x) => this.db.subjects.filter((s) => sameClass(s, x)))
+    const pairs = matchSubjects(now, before)
+    const matched = new Set([...pairs.values()].map((x) => x.id))
+    const free = (p: Subject) => {
+      const origin = passedOrigin(p, this.gradeOf(p.id, old.id), this.yearLabelOf(old.year_id), this.db.settings)
+      return !!origin && !used.has(origin.kept_subject_id)
+    }
+    const todo = now.filter((s) => !mine.has(s.id))
+    return todo.some((s) => pairs.has(s.id) && free(pairs.get(s.id)!)) || (mine.size === 0 && todo.some((s) => !pairs.has(s.id)) && before.some((p) => !matched.has(p.id) && free(p)))
+  }
+
+  async repeaterAlerts(yearId: string): Promise<RepeaterAlert[]> {
+    await wait(20)
+    const me = this.me()
+    const start = Number(this.yearLabelOf(yearId).slice(0, 4))
+    const before = this.db.years.find((y) => Number(y.label.slice(0, 4)) === start - 1)
+    const subjectById = new Map(this.db.subjects.map((x) => [x.id, x]))
+    const markOf = (subjectId: string | null | undefined, studentId: string | null | undefined) => {
+      const s = subjectId ? subjectById.get(subjectId) : undefined
+      return s && studentId ? (passedOrigin(s, this.gradeOf(s.id, studentId), this.yearLabelOf(s.year_id), this.db.settings)?.mark ?? null) : null
+    }
+    return this.db.students
+      .filter((st) => st.year_id === yearId && st.status === 'active' && (canViewAll(me) || (me.role === 'head' && me.department_id === st.department_id)))
+      .flatMap((st): RepeaterAlert[] => {
+        const kept = this.db.grades.filter((g) => g.student_id === st.id && g.kept_year)
+        const stale = kept.filter((g) => subjectById.has(g.kept_subject_id ?? '') && markOf(g.kept_subject_id, g.kept_student_id) !== g.final_override).length
+        const old = this.db.students.find((o) => o.year_id === before?.id && o.status === 'active' && o.department_id === st.department_id && o.stage === st.stage && sameStudent(st, o))
+        const waiting = !!old && this.keptWaiting(st, old) && this.outcomeNow(old) === 'fail'
+        return waiting || stale ? [{ student_id: st.id, full_name: st.full_name, department_id: st.department_id, stage: st.stage, shift: st.shift, waiting, stale }] : []
+      })
+  }
+
   async getGrades(subjectIds: string[]): Promise<Grade[]> {
     await wait(20)
     const me = this.me()
@@ -1387,6 +1527,8 @@ export class DemoBackend implements Backend {
         decision: null,
         r2_decision: null,
         final_override: null,
+        kept_subject_id: null,
+        kept_student_id: null,
         legacy: null,
         updated_at: g.cw_updated_at ?? g.updated_at,
         updated_by: null,
@@ -1717,6 +1859,8 @@ export class DemoBackend implements Backend {
       const st = this.db.students.find((x) => x.id === r.student_id)
       if (!st || !sameClass(st, s)) fail('الطالب لا ينتمي إلى صف هذه المادة')
       const cur = this.db.grades.find((g) => g.subject_id === subjectId && g.student_id === st!.id)
+      if (cur?.kept_year && (Object.keys(r) as GradeInputKey[]).some((k) => allowed.includes(k) && k !== 'note' && r[k] != null))
+        fail(`${st!.full_name} مستوفٍ لهذه المادة من ${cur.kept_year}، فلا تُدخل له فيها درجة. إن كان عليه أن يعيدها فألغِ التثبيت من صفحة «ترحيل الطلبة»`)
       const has = (k: GradeInputKey) => allowed.includes(k) && Object.prototype.hasOwnProperty.call(r, k)
       const pick = <K extends GradeInputKey>(k: K) => (has(k) ? (r[k] ?? null) : (cur?.[k] ?? null))
       const v = {
@@ -1819,7 +1963,9 @@ export class DemoBackend implements Backend {
     }
     return subjects
       .map((s) => {
-        const cls = byClass.get(classKey(s)) ?? []
+        // المستوفي للمادة من سنة سابقة من طلبة الصف لا من طلبة المادة (كما في subject_progress، وللتدريسي أيضاً)
+        const roster = byClass.get(classKey(s)) ?? []
+        const cls = roster.filter((x) => !bySubject.get(s.id)?.get(x.id)?.kept_year)
         // كما في قاعدة البيانات: الدرجات المحجوبة لا تدخل في إحصاءات التدريسي
         // والتدريسي لا يقرأ جدول الدرجات أصلاً فلا تُحسب له (يحسب سعيه من سعي مواده)
         const gmap = this.gradesHidden(me, s) || isTeacherOnly(me) ? new Map<string, Grade>() : (bySubject.get(s.id) ?? new Map<string, Grade>())
@@ -1845,6 +1991,7 @@ export class DemoBackend implements Backend {
           n_r2_done: second.filter((r) => r.r2Complete).length,
           cw_status: s.cw_status,
           n_cw_complete: cls.filter((x) => courseworkComplete(s, gmap.get(x.id))).length,
+          n_kept: roster.length - cls.length,
         }
       })
   }

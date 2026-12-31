@@ -67,7 +67,7 @@ export interface DemoDB {
   sessionUserId: string | null
 }
 
-export const DEMO_VERSION = 14
+export const DEMO_VERSION = 15
 export const DEMO_PASSWORD = '123456'
 
 function mulberry32(seed: number) {
@@ -479,6 +479,7 @@ export function createDemoDB(): DemoDB {
 
   const carried = addPreviousYear({ students, subjects, grades, iso })
   addCriticalClass({ students, subjects, grades, iso })
+  addRepeaters({ students, subjects, grades, iso })
 
   // قرار سابق استُخدمت منه درجات واعتُمدت: كل درجة قرار في البيانات لها كتابها
   const decisions: MarkDecision[] = [
@@ -656,6 +657,78 @@ function addCriticalClass({ students, subjects, grades, iso }: Pick<DemoDB, 'stu
       })
     })
   })
+}
+
+/**
+ * راسبان من التخدير المسائي (المرحلة الأولى، 2025-2026) يعيدان السنة في صفهما الجديد، لبطاقة «المعيدون» في صفحة «ترحيل الطلبة»:
+ * الأول ينتظر تثبيت مواده المستوفاة وأُدخل له سعي في إحداها، والثاني ثُبّتت مواده. ومادة تغيّر اسمها بين السنتين يحدد المستخدم مقابلها.
+ * لها مولّد أرقام مستقل فلا تتغير بقية البيانات.
+ */
+function addRepeaters({ students, subjects, grades, iso }: Pick<DemoDB, 'students' | 'subjects' | 'grades'> & { iso: (minutesAgo: number) => string }) {
+  const rand = mulberry32(20261231)
+  const old = iso(60 * 24 * 150)
+  const now = iso(60 * 7)
+  const at = (year_id: string, stage: number) => ({ year_id, department_id: 'd-ans', stage, shift: 'evening' as const })
+  const classOf = (k: ClassKey, prefix: string, names: string[]) => {
+    const list = names.map<Student>((full_name, i) => ({ ...k, id: `${prefix}-${i + 1}`, seq: i + 1, full_name, status: 'active', gender: FEMALE.includes(full_name.split(' ')[0]) ? 'female' : 'male', notes: null, verify_code: demoVerifyCode(rand) }))
+    students.push(...list)
+    return list
+  }
+  const subjectsOf = (k: ClassKey, prefix: string, done: boolean) => {
+    const list = PLANS.ANS.filter(([stage]) => stage === k.stage).map<Subject>(([, term, name, , , , , pr, units], i) => {
+      const practical_max = pr > 0 ? 25 : 0
+      const coursework_max = pr > 0 ? 40 : 30
+      const reviewed = done ? { reviewed_at: old, reviewed_by: 'u-cmt' } : { reviewed_at: null, reviewed_by: null }
+      return {
+        ...k, id: `${prefix}-${i + 1}`, term, name, code: null, units, teacher_ids: done ? [] : [i % 2 ? 'u-ans2' : 'u-ans1'], sort: i + 1, ministerial: false, final_min: null,
+        coursework_max, cw_practical_max: pr > 0 ? 15 : 0, practical_max, final_max: finalMaxOf(coursework_max, practical_max),
+        status: done ? 'approved' : 'draft', status_note: null, submitted_at: done ? old : null, submitted_by: null, ...reviewed,
+        r2_status: done ? 'approved' : 'draft', r2_note: null, r2_submitted_at: done ? old : null, r2_reviewed_at: done ? old : null, r2_reviewed_by: done ? 'u-cmt' : null,
+        cw_status: done ? 'approved' : 'draft', cw_note: null, cw_submitted_at: done ? old : null, cw_submitted_by: null, cw_reviewed_at: done ? old : null, cw_reviewed_by: done ? 'u-cmt' : null,
+      }
+    })
+    subjects.push(...list)
+    return list
+  }
+  const before = classOf(at('y-2025', 1), 'st-ans-old', makeNames(rand, 8))
+  const past = subjectsOf(at('y-2025', 1), 'sb-ans-old', true)
+  // ترتيب الطالب ← المواد التي رسب فيها؛ وأول مادة للأول اجتازها في الدور الثاني
+  const failed: Record<number, number[]> = { 2: [1, 3, 11, 12], 5: [2, 9, 13] }
+  before.forEach((st, i) => {
+    const ability = 0.62 + rand() * 0.28
+    past.forEach((s, j) => {
+      const lost = failed[i]?.includes(j)
+      const second = i === 2 && j === 0
+      const v = (max: number, ratio: number) => (max > 0 ? Math.round(max * ratio) : null)
+      const ratio = lost ? 0.34 + (j % 3) * 0.03 : second ? 0.44 : ability + (rand() - 0.5) * 0.12
+      const again = lost ? ratio + 0.04 : 0.72
+      grades.push({
+        subject_id: s.id, student_id: st.id, cw_theory: v(cwTheoryMax(s), ratio), cw_practical: v(s.cw_practical_max, ratio), final_practical: v(s.practical_max, ratio), final_theory: v(s.final_max, ratio),
+        special: null, note: null, r2_final_practical: lost || second ? v(s.practical_max, again) : null, r2_final_theory: lost || second ? v(s.final_max, again) : null, r2_special: null,
+        updated_at: old, updated_by: null, cw_updated_at: old,
+      })
+    })
+  })
+  const [first, other] = [before[2], before[5]]
+  classOf(at('y-2026', 2), 'st-ans2', before.filter((x) => x !== first && x !== other).map((x) => x.full_name))
+  subjectsOf(at('y-2026', 2), 'sb-ans2', false)
+  const today = classOf(at('y-2026', 1), 'st-ans1', [first.full_name, other.full_name, ...makeNames(rand, 9)].sort((a, b) => a.localeCompare(b, 'ar')))
+  const subs = subjectsOf(at('y-2026', 1), 'sb-ans1', false)
+  subs[5].name = 'أساسيات الحاسوب'
+  const mark = (s: Subject, st: Student, v: Partial<Grade>) =>
+    grades.push({
+      subject_id: s.id, student_id: st.id, cw_theory: null, cw_practical: null, final_practical: null, final_theory: null, special: null, note: null,
+      r2_final_practical: null, r2_final_theory: null, r2_special: null, updated_at: now, updated_by: 'u-ans1', cw_updated_at: now, ...v,
+    })
+  const settled = today.find((x) => x.full_name === other.full_name)!
+  past.forEach((p, j) => {
+    if (j === 5 || failed[5].includes(j)) return
+    const g = grades.find((x) => x.subject_id === p.id && x.student_id === other.id)!
+    mark(subs[j], settled, { final_override: g.cw_theory! + (g.cw_practical ?? 0) + (g.final_practical ?? 0) + g.final_theory!, kept_year: '2025-2026', kept_subject_id: p.id, kept_student_id: other.id })
+  })
+  // سعي مادة واحدة بدأ إدخاله قبل التثبيت، ومعه المعيد الأول وهو مستوفٍ لها
+  today.filter((x) => x !== settled).slice(0, 6).concat(today.filter((x) => x.full_name === first.full_name)).filter((x, i, all) => all.indexOf(x) === i)
+    .forEach((st) => mark(subs[4], st, { cw_theory: 14 + Math.floor(rand() * 11), cw_practical: 8 + Math.floor(rand() * 7) }))
 }
 
 export const DEMO_ACCOUNTS: { username: string; role: Role; hint: string }[] = [

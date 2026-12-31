@@ -1,7 +1,6 @@
 // لصق الدرجات من Excel: بالترتيب (عمود الدرجات وحده)، أو بالأسماء إذا لُصق عمود الاسم معها.
 // اللصق بالترتيب يضع الدرجات لغير أصحابها إن اختلف ترتيب الملف عن القائمة، لذلك تُطابَق الأسماء كلما وُجدت.
-import { nameKey } from '../../app/health'
-import { parseClipboardGrid, parseGradeInput } from '../../lib/parse'
+import { nameKey, parseClipboardGrid, parseGradeInput } from '../../lib/parse'
 import type { Student } from '../../lib/types'
 import type { DraftRow } from './useGradeEditor'
 import { ofStudents } from '../../lib/format'

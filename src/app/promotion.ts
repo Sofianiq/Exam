@@ -4,8 +4,8 @@
 import type { AnnualOutcome } from '../lib/calc'
 import { officialGrade } from '../lib/carried'
 import { OUTCOME_LABEL, SHIFT_LABEL, SHIFT_LONG, stageLabel, stageShort, STUDENT_STATUS_LABEL } from '../lib/labels'
+import { nameKey } from '../lib/parse'
 import type { AcademicYear, Department, Grade, PromotionRow, Settings, Shift, Student, Subject } from '../lib/types'
-import { nameKey } from './health'
 import { absentTerms, buildOfficialGroups, LIST_KINDS, officialKey, toPrinted } from './official'
 import { verifyOfficial } from './officialVerify'
 import { buildClassResults } from './results'
@@ -269,7 +269,8 @@ const OPEN_TEXT: Partial<Record<string, string>> = { none: 'لا درجات مع
 
 /** درجة مثبتة ناجحة لمادة وزارية لم يبلغ امتحانها الحد: قرار معلّق في القواعد (القسم 10)، فلا تُعدّ النتيجة محسومة */
 function pendingFixed(subject: Subject, g: Grade, settings: Settings): boolean {
-  if (g.final_override == null || g.final_override < settings.pass_mark || subject.final_min == null) return false
+  // المستوفاة من سنة سابقة استُوفي شرطها في سنتها
+  if (g.final_override == null || g.final_override < settings.pass_mark || subject.final_min == null || g.kept_year) return false
   const second = g.r2_final_practical != null || g.r2_final_theory != null
   return (second ? (g.r2_final_practical ?? 0) + (g.r2_final_theory ?? 0) : (g.final_practical ?? 0) + (g.final_theory ?? 0)) < subject.final_min
 }

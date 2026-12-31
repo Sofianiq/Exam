@@ -148,13 +148,14 @@ function GradeSheet({ subjectId }: { subjectId: string }) {
       if (t && !normalizeArabic(st.full_name).includes(t)) return false
       if (onlyMissing) {
         const p = editor.parsed[st.id]
-        return st.status === 'active' && !(teacherView && subject ? courseworkComplete(subject, p?.values) : p?.result.complete)
+        return st.status === 'active' && !p?.result.kept && !(teacherView && subject ? courseworkComplete(subject, p?.values) : p?.result.complete)
       }
       return true
     })
   }, [students, search, onlyMissing, editor.parsed, teacherView, subject])
 
-  const active = students.filter((st) => st.status === 'active')
+  // المستوفي للمادة من سنة سابقة لا يؤديها: لا يُعدّ من طلبتها ولا من الناقص (CLAUDE.md القسم 3-هـ)
+  const active = students.filter((st) => st.status === 'active' && !editor.parsed[st.id]?.result.kept)
   const results = active.map((st) => editor.parsed[st.id]?.result).filter((r): r is NonNullable<typeof r> => !!r)
   const stats = sheetStats(results)
   const bands = bandCounts(results.map((r) => r.total), s.settings.grade_scale)

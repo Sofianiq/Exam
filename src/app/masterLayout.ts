@@ -1,6 +1,7 @@
 import { fmtNum, unitsLabel } from '../lib/format'
 import { round2, type RowResult, type StudentSummary } from '../lib/calc'
 import { CARRIED_MARK, carriedNote } from '../lib/carried'
+import { KEPT_MARK, KEPT_WORD, keptNote } from '../lib/kept'
 import type { Grade, SpecialCode, Subject } from '../lib/types'
 
 /**
@@ -36,7 +37,7 @@ export interface MsGroup {
   cols: MsCol[]
 }
 
-export type MsTone = 'r2' | 'carried' | 'updated' | 'fail' | 'special'
+export type MsTone = 'r2' | 'carried' | 'updated' | 'kept' | 'fail' | 'special'
 
 export interface MsCell {
   text: string
@@ -45,8 +46,8 @@ export interface MsCell {
   tone?: MsTone
   /** الدرجة السابقة إن غيّرها قرار: تُرسم بجانب الجديدة في مربع مشطوب بخط أحمر مائل، وتحتهما خط أحمر خفيف */
   before?: number
-  /** علامة صغيرة بجانب الدرجة على الشاشة: ت = حُدّثت بامتحان التحميل، د2 = حُسمت في الدور الثاني (في النتيجة السنوية) */
-  mark?: 'ت' | 'د2'
+  /** علامة صغيرة بجانب الدرجة على الشاشة: ت = حُدّثت بامتحان التحميل، س = مستوفاة من سنة سابقة، د2 = حُسمت في الدور الثاني (في النتيجة السنوية) */
+  mark?: 'ت' | 'س' | 'د2'
   /** تفصيل العلامة (تلميح على الشاشة) */
   hint?: string
   /** سطر صغير تحت الدرجة في الورقة المطبوعة يفسّر اختلافها عن مجموع أجزائها عند التدقيق اليدوي */
@@ -112,6 +113,8 @@ export function masterCell(group: MsGroup, col: MsCol, row: MasterRow, compact: 
       if (r.finalSpecial) return r.carried ? { ...special(r.finalSpecial), mark: CARRIED_MARK, hint: carriedNote(r), note: was } : special(r.finalSpecial)
       if (r.finalTotal == null) return { text: '', value: null }
       const cell: MsCell = num(r.finalTotal)
+      // المعيد لا يؤدي ما اجتازه: درجة من سنة سابقة، فلا سعي بجانبها ولا امتحان
+      if (r.kept) return { ...cell, tone: 'kept', mark: KEPT_MARK, note: KEPT_WORD, hint: keptNote(r) }
       if (r.beforeDecision != null) {
         cell.before = r.beforeDecision
         cell.hint = `الدرجة قبل القرار ${fmtNum(r.beforeDecision)}، وبعده ${fmtNum(r.finalTotal)}`

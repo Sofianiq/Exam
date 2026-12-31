@@ -7,7 +7,8 @@ import type { AcademicYear, GradeValues, SpecialCode } from './types'
  * حالات الاختبار الإلزامية في CLAUDE.md (القسم 8) الخاصة باحتساب النجاح والرسوب والتحميل.
  * المادة: سعي من 40 + امتحان نهائي من 60. المادة الوزارية (التقويمية): يُشترط الامتحان ≥ 30 مع المجموع ≥ 50.
  * لا تُختبر هنا البنود التي تخص مصدر البيانات (T9–T10 إشارة moh غير موجودة في النظام، وT13–T15 وT20 وT27 وT31
- * وT33–T36: تُختبر في src/app/official.test.ts وhealth.test.ts وcarriedExams.test.ts وsrc/lib/parse.test.ts).
+ * وT33–T36: تُختبر في src/app/official.test.ts وhealth.test.ts وcarriedExams.test.ts وsrc/lib/parse.test.ts؛
+ * وتثبيت المواد المستوفاة وإلغاؤه T74–T78 في src/app/kept.test.ts وsrc/data/demoBackend.test.ts وrls_test.sql).
  */
 
 const settings: CalcSettings & { max_failed_subjects: number } = {
@@ -304,6 +305,53 @@ describe('الراسب في الدور الأول (من 2026-2027)', () => {
   it('الدرجة المثبتة بقرار تُخرج المادة من الحكم', () => {
     const fixed = computeRow(NORMAL, { special: 'absent', final_override: 50 }, settings)
     expect(round1Bar([fixed, row(pass(2))], { half: true, absence: true })).toBeNull()
+  })
+})
+
+/** CLAUDE.md القسم 3-هـ: المعيد مستوفٍ لما اجتازه بدرجته السابقة، ويعيد ما رسب فيه وحده بكل درجاته */
+describe('الراسب الذي يعيد السنة: المواد المستوفاة', () => {
+  const YEAR: AcademicYear = { id: 'y26', label: '2026-2027' }
+  /** 12 مادة مستوفاة بدرجة 60، وأربع معادة (اثنتان في كل فصل) */
+  const repeat = (again: Partial<GradeValues>[], stage = 1, mark = 60, year = YEAR) => {
+    const term = (i: number): 1 | 2 => (i % 2 ? 2 : 1)
+    const list = [...Array.from({ length: 16 - again.length }, (): Partial<GradeValues> => ({ kept_year: '2025-2026', final_override: mark })), ...again]
+    const meta = list.map((_, i) => ({ name: `مادة ${i + 1}`, units: 2, term: term(i), year_id: year.id }))
+    const cut = { ...settings, second_round_deduction: 10, round1_rules: { [year.id]: round1Rules(year)! } }
+    return summarizeStudent(meta, list.map((v) => computeRow(NORMAL, v, cut)), cut, 'annual', stage)
+  }
+  const good: Partial<GradeValues> = { cw_theory: 30, final_theory: 50 } // 80
+  const lost = (r2: number | null = 10): Partial<GradeValues> => ({ cw_theory: 20, final_theory: 20, r2_final_theory: r2 }) // 40 ثم 20 + r2
+
+  it('T69: المستوفاة مجتازة بدرجتها السابقة، كاملة بلا سعي ولا امتحان، ولا يؤثر فيها شيء من هذه السنة', () => {
+    const r = computeRow(MINISTERIAL, { kept_year: '2025-2026', final_override: 67 }, settings)
+    expect(r).toMatchObject({ kept: '2025-2026', finalTotal: 67, finalPassed: true, finalLabel: 'متوسط', complete: true, missing: [], needsR2: false, coursework: null, finalSum: null, finalRound: 1, byDecision: false })
+    expect(computeRow(NORMAL, { kept_year: '2025-2026', final_override: 67, special: 'absent', cw_theory: 5, r2_final_theory: 3 }, settings)).toEqual(computeRow(NORMAL, { kept_year: '2025-2026', final_override: 67 }, settings))
+    // التدريسي لا تصله الدرجة: يعرف أن الطالب مستوفٍ وحسب
+    expect(computeRow(NORMAL, { kept_year: '2025-2026' }, settings)).toMatchObject({ kept: '2025-2026', complete: true, missing: [], finalTotal: null })
+    // والمعادة تبدأ بلا أي درجة سابقة
+    expect(repeat([{}, {}, {}, {}])).toMatchObject({ status: 'incomplete', missing: 4 })
+  })
+
+  it('T70: اجتاز المعادة كلها في الدور الأول ← ناجح من الدور الأول، والمعدل من المواد كلها', () => {
+    const s = repeat([good, good, good, good])
+    expect(s).toMatchObject({ status: 'pass', statusText: 'ناجح', r1Failed: [], units: 32, average: 65 }) // (12 × 60 + 4 × 80) ÷ 16
+    // ومن دخل الدور الثاني في معادة: دور نجاحه الثاني
+    expect(repeat([lost(45), good, good, good]).status).toBe('pass_r2')
+  })
+
+  it('T71: لم يجتز مادتين من المعادة ← ناجح بالتحميل، وفي المرحلة الرابعة راسب', () => {
+    expect(repeat([lost(), lost(), good, good])).toMatchObject({ status: 'pass_carry', finalFailed: ['مادة 13', 'مادة 14'] })
+    expect(repeat([lost(), lost(), good, good], 4).status).toBe('fail')
+  })
+
+  it('T72: لم يجتز ثلاثاً من المعادة ← راسب بثلاث', () => {
+    expect(repeat([lost(), lost(), lost(), good])).toMatchObject({ status: 'fail', finalFailed: ['مادة 13', 'مادة 14', 'مادة 15'], passedCount: 13 })
+  })
+
+  it('نصف المواد (القسم 3-ب) من كل مواد الصف حتى يُحسم (القسم 10 البند 13): 3 من 16 لا تمنع الدور الثاني', () => {
+    expect(repeat([lost(null), lost(null), lost(null), good])).toMatchObject({ status: 'carry', bar: null })
+    // والغياب بلا عذر عن معادة رسوب كغيره
+    expect(repeat([{ cw_theory: 30, special: 'absent' }, good, good, good])).toMatchObject({ status: 'fail', bar: 'absence', finalFailed: ['مادة 13'] })
   })
 })
 

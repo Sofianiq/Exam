@@ -21,6 +21,20 @@ export function normalizeArabic(s: string): string {
   )
 }
 
+/** تطبيع الاسم للمقارنة: «عبد الله» = «عبدالله»، والهمزات والتاء المربوطة والألف المقصورة موحّدة */
+export function nameKey(s: string): string {
+  return String(s ?? '')
+    .replace(/[ً-ٰٟـ]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/(^| )(عبد|ابو) /g, '$1$2')
+}
+
 /** الاسم كما يُحفظ: ترميز موحّد (NFC) ومسافة واحدة بين الكلمات */
 export const cleanName = (s: string) => collapseSpaces(s.normalize('NFC'))
 

@@ -2,7 +2,7 @@ import { AlertOctagon, AlertTriangle, ArrowLeft, CheckCircle2, Info, RefreshCw, 
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { LEVEL_ORDER, runHealthCheck, type HealthLevel } from '../app/health'
-import { useDecisions, useGrades, useSubjects, useYearStudents } from '../app/queries'
+import { useDecisions, useGrades, useRepeaterAlerts, useSubjects, useYearStudents } from '../app/queries'
 import { useSession } from '../app/session'
 import { errorText } from '../components/feedback'
 import { Button, Callout, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Segmented, Select, StatCard, cx, buttonClass, StatusMark } from '../components/ui'
@@ -32,12 +32,14 @@ export function HealthPage() {
   const gradesQ = useGrades(subjects.map((x) => x.id))
   const students = useMemo(() => (studentsQ.data ?? []).filter((x) => !dept || x.department_id === dept), [studentsQ.data, dept])
   const decisionsQ = useDecisions(s.yearId)
-  const loading = subjectsQ.isLoading || studentsQ.isLoading || decisionsQ.isLoading || (subjects.length > 0 && gradesQ.isLoading)
-  const error = subjectsQ.error ?? studentsQ.error ?? gradesQ.error
+  const repeatersQ = useRepeaterAlerts(s.yearId, canViewAll(s.profile) || isHead)
+  const repeaters = useMemo(() => (repeatersQ.data ?? []).filter((x) => !dept || x.department_id === dept), [repeatersQ.data, dept])
+  const loading = subjectsQ.isLoading || studentsQ.isLoading || decisionsQ.isLoading || repeatersQ.isLoading || (subjects.length > 0 && gradesQ.isLoading)
+  const error = subjectsQ.error ?? studentsQ.error ?? gradesQ.error ?? repeatersQ.error
 
   const report = useMemo(
-    () => (loading ? null : runHealthCheck({ subjects, students, grades: gradesQ.data ?? [], settings: s.settings, decisions: decisionsQ.data })),
-    [loading, subjects, students, gradesQ.data, decisionsQ.data, s.settings],
+    () => (loading ? null : runHealthCheck({ subjects, students, grades: gradesQ.data ?? [], settings: s.settings, decisions: decisionsQ.data, repeaters })),
+    [loading, subjects, students, gradesQ.data, decisionsQ.data, repeaters, s.settings],
   )
 
   if (!canViewAll(s.profile) && !isHead) return <NotFoundPage />
@@ -46,6 +48,7 @@ export function HealthPage() {
     void subjectsQ.refetch()
     void studentsQ.refetch()
     void gradesQ.refetch()
+    void repeatersQ.refetch()
   }
   const busy = subjectsQ.isFetching || studentsQ.isFetching || gradesQ.isFetching
   const shown = (report?.issues ?? []).filter((i) => level === 'all' || i.level === level)

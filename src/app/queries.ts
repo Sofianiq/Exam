@@ -122,10 +122,10 @@ export function patchSavedGrades(qc: QueryClient, subjectId: string, rows: Grade
   }
 }
 
-/** إصدار قاعدة البيانات أقدم مما تحتاجه الواجهة: لم يُشغَّل ملف schema.sql الأحدث بعد (لمن يدير النظام) */
-export function useSchemaOutdated(enabled: boolean): boolean {
+/** إصدار قاعدة البيانات أقدم مما تحتاجه الواجهة، أو ميزة منها (needs): لم يُشغَّل ملف schema.sql الأحدث بعد (لمن يدير النظام) */
+export function useSchemaOutdated(enabled: boolean, needs = SCHEMA_VERSION): boolean {
   const q = useQuery({ queryKey: ['schema-version'], queryFn: () => backend.schemaVersion(), enabled, staleTime: 30 * 60_000 })
-  return q.data !== undefined && q.data < SCHEMA_VERSION
+  return q.data !== undefined && q.data < needs
 }
 
 /** كل طلبة السنة الدراسية (للإحصاءات والفحص والقوائم): مفتاح واحد لكل الصفحات، ويتحدّث مع أي تعديل على الطلبة */
@@ -147,7 +147,7 @@ export function useCourseworkDone(subjects: Subject[], enabled = true) {
     const byId = new Map(subjects.map((x) => [x.id, x]))
     for (const g of gradesQ.data) {
       const sub = byId.get(g.subject_id)
-      if (sub && active.has(g.student_id) && courseworkComplete(sub, g)) done.set(g.subject_id, (done.get(g.subject_id) ?? 0) + 1)
+      if (sub && active.has(g.student_id) && !g.kept_year && courseworkComplete(sub, g)) done.set(g.subject_id, (done.get(g.subject_id) ?? 0) + 1)
     }
     return done
   }, [gradesQ.data, studentsQ.data, subjects])
@@ -158,6 +158,10 @@ export const useCurriculum = (departmentId: string | undefined) =>
 
 export const useProgress = (yearId: string) =>
   useQuery({ queryKey: ['progress', yearId], queryFn: () => backend.listProgress(yearId), enabled: !!yearId })
+
+/** المعيدون الذين تنتظر موادهم المستوفاة تثبيتاً أو مراجعة (CLAUDE.md القسم 3-هـ)؛ يتحدّث مع تقرير الإنجاز */
+export const useRepeaterAlerts = (yearId: string, enabled = true) =>
+  useQuery({ queryKey: ['progress', 'repeaters', yearId], queryFn: () => backend.repeaterAlerts(yearId), enabled: enabled && !!yearId })
 
 /** يحدّث كل البيانات المرتبطة بالدرجات والمواد بعد أي تعديل */
 export function useInvalidate() {
@@ -188,7 +192,8 @@ export function studentCount(rows: SubjectProgress[]): number {
   const byClass = new Map<string, number>()
   for (const r of rows) {
     const k = `${r.department_id}|${r.stage}|${r.shift}`
-    byClass.set(k, Math.max(byClass.get(k) ?? 0, r.n_students))
+    // ومعهم من هو مستوفٍ للمادة: لا يُعدّ من طلبتها وهو من طلبة الصف
+    byClass.set(k, Math.max(byClass.get(k) ?? 0, r.n_students + (r.n_kept ?? 0)))
   }
   return [...byClass.values()].reduce((a, b) => a + b, 0)
 }

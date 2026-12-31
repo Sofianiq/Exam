@@ -265,6 +265,22 @@ create index if not exists students_portal_account_idx on public.students (porta
 alter table public.students add column if not exists promoted_from uuid references public.students (id) on delete set null;
 create unique index if not exists students_promoted_from_idx on public.students (promoted_from) where promoted_from is not null;
 
+-- الإصدار 18: المواد المستوفاة للراسب الذي يعيد السنة (CLAUDE.md القسم 3-هـ): ما اجتازه تبقى درجته في سجله الجديد (final_override)
+-- ومعها سنة اجتيازه (kept_year) وأصلها: المادة وسجل الطالب فيها. ولا يبقى معها شيء من سعي هذه السنة وامتحانها،
+-- فتُقرأ في كل موضع درجةً نهائية محسومة. تُثبَّت وتُلغى بالدالتين keep_passed_subjects وrelease_kept_subjects وحدهما.
+-- kept_subject_id بلا kept_year: أُلغي تثبيتها ليعيدها الطالب، فهي مادة كغيرها ولا تعود إلى ما ينتظر التثبيت
+alter table public.grades add column if not exists kept_year text;
+alter table public.grades add column if not exists kept_subject_id uuid references public.subjects (id) on delete set null;
+alter table public.grades add column if not exists kept_student_id uuid references public.students (id) on delete set null;
+do $$ begin
+  alter table public.grades add constraint grades_kept_check check (kept_year is null or (final_override is not null
+    and num_nonnulls(cw_theory, cw_practical, final_practical, final_theory, special, decision, r2_final_practical, r2_final_theory, r2_special, r2_decision, legacy) = 0));
+exception when duplicate_object then null; end $$;
+create index if not exists grades_kept_idx on public.grades (subject_id) where kept_year is not null;
+create index if not exists grades_kept_student_idx on public.grades (kept_student_id) where kept_student_id is not null;
+-- ومادة سابقة واحدة لا تكفي لمادتين
+create unique index if not exists grades_kept_once_idx on public.grades (kept_subject_id, student_id) where kept_year is not null and kept_subject_id is not null;
+
 -- الإصدار 7: حجب نتيجة طالب مؤقتاً عن بوابة الطالب وصفحة التحقق (تبقى الدرجات كما هي داخل النظام)
 alter table public.students add column if not exists result_withheld  boolean not null default false;
 alter table public.students add column if not exists withheld_reason  text;
@@ -376,7 +392,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 17 $$;
+language sql immutable set search_path = '' as $$ select 18 $$;
 
 -- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
 -- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
@@ -675,18 +691,29 @@ language sql stable security definer set search_path = '' as $$
 $$;
 
 -- سعي طلبة المواد التي يدرّسها المستخدم: درجات السعي والحالة الخاصة والملاحظة فقط، فلا يطّلع التدريسي
--- على الامتحان النهائي (ولا على أي شيء عند حجب الدرجات بعد غلق الإدخال)
+-- على الامتحان النهائي (ولا على أي شيء عند حجب الدرجات بعد غلق الإدخال). ومن هو مستوفٍ للمادة يعرفه بسنة اجتيازها دون درجته
 drop function if exists public.my_coursework_grades(uuid[]);
 create or replace function public.my_coursework_grades(p_subject_ids uuid[])
-returns table (subject_id uuid, student_id uuid, cw_theory numeric, cw_practical numeric, special text, note text, updated_at timestamptz)
+returns table (subject_id uuid, student_id uuid, cw_theory numeric, cw_practical numeric, special text, note text, updated_at timestamptz, kept_year text)
 language sql stable security definer set search_path = '' as $$
-  select g.subject_id, g.student_id, g.cw_theory, g.cw_practical, g.special, g.note, coalesce(g.cw_updated_at, g.updated_at)
+  select g.subject_id, g.student_id, g.cw_theory, g.cw_practical, g.special, g.note, coalesce(g.cw_updated_at, g.updated_at), g.kept_year
   from public.grades g
   join public.subjects s on s.id = g.subject_id
   where g.subject_id = any (p_subject_ids)
     and auth.uid() = any (s.teacher_ids)
     and public.my_role() is not null
     and not public.grades_hidden_for_me(s.id)
+$$;
+
+-- المستوفون للمادة من سنة سابقة: لا يُعدّون من طلبتها في متابعة الإنجاز (يحتاجها التدريسي أيضاً، وهو لا يقرأ جدول الدرجات)
+create or replace function public.kept_students(p_subject_id uuid) returns uuid[]
+language sql stable security definer set search_path = '' as $$
+  select array_agg(g.student_id) from public.grades g join public.subjects s on s.id = g.subject_id
+  where g.subject_id = p_subject_id and g.kept_year is not null
+    -- بلا مستخدم = محرر SQL
+    and ((select auth.uid()) is null or (select public.can_view_all())
+         or ((select public.my_role()) = 'head' and s.department_id = (select public.my_department()))
+         or ((select public.my_role()) is not null and (select auth.uid()) = any (s.teacher_ids)))
 $$;
 
 -- من يقرأ الإعلان: الإدارة واللجنة كل الإعلانات، وغيرهم إعلانات الكلية العامة وإعلانات أقسامهم غير المنتهية
@@ -907,6 +934,7 @@ declare
   v_has_reason boolean := coalesce(trim(current_setting('app.change_reason', true)), '') <> '';
   v_legacy boolean := public.legacy_mode();
   v_decision boolean := coalesce(current_setting('app.decision_rpc', true), '') = 'on'; -- من دوال درجات القرار (القسم 6.6)
+  v_kept boolean := coalesce(current_setting('app.kept_rpc', true), '') = 'on'; -- من دالتي المواد المستوفاة (القسم 6.8)
 begin
   -- الحذف المتسلسل (عند حذف مادة أو طالب أو سنة) تم التحقق من صلاحيته على الجدول الأصل
   if tg_op = 'DELETE' and pg_trigger_depth() > 1 then return old; end if;
@@ -926,6 +954,32 @@ begin
     new.updated_at := now();
     new.updated_by := auth.uid();
     return new;
+  end if;
+
+  -- المواد المستوفاة: تُثبَّت وتُلغى بدالتيها وحدهما (وفيهما فحص الصلاحية)، ولا تُدخل فيها درجة قبل إلغاء التثبيت
+  if v_kept and tg_op <> 'DELETE' then
+    if not exists (select 1 from public.students x join public.subjects y on (x.year_id, x.department_id, x.stage, x.shift) = (y.year_id, y.department_id, y.stage, y.shift)
+                   where x.id = new.student_id and y.id = new.subject_id) then
+      raise exception 'الطالب لا ينتمي إلى صف هذه المادة' using errcode = '22023';
+    end if;
+    new.cw_updated_at := now(); -- مادة خرجت من سعي الطالب أو عادت إليه
+    new.updated_at := now();
+    new.updated_by := auth.uid();
+    return new;
+  end if;
+  if tg_op = 'UPDATE' and pg_trigger_depth() > 1
+     and to_jsonb(new) - 'kept_subject_id' - 'kept_student_id' = to_jsonb(old) - 'kept_subject_id' - 'kept_student_id' then
+    return new; -- حُذفت المادة أو السنة التي اجتازها فيها: تبقى الدرجة وسنتها، ويفرغ المرجع وحده
+  end if;
+  if (tg_op = 'INSERT' and new.kept_year is not null)
+     or (tg_op = 'UPDATE' and (new.kept_year, new.kept_subject_id, new.kept_student_id) is distinct from (old.kept_year, old.kept_subject_id, old.kept_student_id)) then
+    raise exception 'المواد المستوفاة تُثبَّت ويُلغى تثبيتها من صفحة «ترحيل الطلبة» فقط' using errcode = '42501';
+  end if;
+  if tg_op <> 'INSERT' and old.kept_year is not null and (tg_op = 'DELETE'
+       or num_nonnulls(new.cw_theory, new.cw_practical, new.final_practical, new.final_theory, new.special, new.r2_final_practical, new.r2_final_theory, new.r2_special) > 0
+       or new.final_override is distinct from old.final_override) then
+    raise exception '% مستوفٍ لهذه المادة من %، فلا تُدخل له فيها درجة. إن كان عليه أن يعيدها فألغِ التثبيت من صفحة «ترحيل الطلبة»',
+      (select full_name from public.students where id = old.student_id), old.kept_year using errcode = '42501';
   end if;
 
   -- سجل الدرجة لطالب ومادة بعينهما: لا يُنقل إلى غيرهما (تُعدَّل الدرجة نفسها فتُفحص وتُسجَّل)
@@ -1125,9 +1179,9 @@ begin
   -- كان الترحيل يُسجَّل مرة واحدة للصف كاملاً
   if public.legacy_mode() then return null; end if;
   if tg_op = 'UPDATE' and (old.cw_theory, old.cw_practical, old.final_practical, old.final_theory, old.special, old.note,
-                           old.r2_final_practical, old.r2_final_theory, old.r2_special, old.decision, old.r2_decision, old.final_override)
+                           old.r2_final_practical, old.r2_final_theory, old.r2_special, old.decision, old.r2_decision, old.final_override, old.kept_year)
        is not distinct from (new.cw_theory, new.cw_practical, new.final_practical, new.final_theory, new.special, new.note,
-                             new.r2_final_practical, new.r2_final_theory, new.r2_special, new.decision, new.r2_decision, new.final_override) then
+                             new.r2_final_practical, new.r2_final_theory, new.r2_special, new.decision, new.r2_decision, new.final_override, new.kept_year) then
     return null;
   end if;
   select * into s from public.subjects where id = coalesce(new.subject_id, old.subject_id);
@@ -1136,13 +1190,15 @@ begin
     v_old := jsonb_build_object('cw_theory', old.cw_theory, 'cw_practical', old.cw_practical,
       'final_practical', old.final_practical, 'final_theory', old.final_theory, 'special', old.special, 'note', old.note,
       'r2_final_practical', old.r2_final_practical, 'r2_final_theory', old.r2_final_theory, 'r2_special', old.r2_special,
-      'decision', old.decision, 'r2_decision', old.r2_decision, 'final_override', old.final_override);
+      'decision', old.decision, 'r2_decision', old.r2_decision, 'final_override', old.final_override)
+      || case when old.kept_year is null then '{}'::jsonb else jsonb_build_object('kept_year', old.kept_year) end;
   end if;
   if tg_op <> 'DELETE' then
     v_new := jsonb_build_object('cw_theory', new.cw_theory, 'cw_practical', new.cw_practical,
       'final_practical', new.final_practical, 'final_theory', new.final_theory, 'special', new.special, 'note', new.note,
       'r2_final_practical', new.r2_final_practical, 'r2_final_theory', new.r2_final_theory, 'r2_special', new.r2_special,
-      'decision', new.decision, 'r2_decision', new.r2_decision, 'final_override', new.final_override);
+      'decision', new.decision, 'r2_decision', new.r2_decision, 'final_override', new.final_override)
+      || case when new.kept_year is null then '{}'::jsonb else jsonb_build_object('kept_year', new.kept_year) end;
   end if;
   perform public.write_audit(
     case tg_op when 'INSERT' then 'grade.create' when 'UPDATE' then 'grade.update' else 'grade.delete' end,
@@ -1209,7 +1265,7 @@ begin
   end if;
 
   if (new.year_id, new.department_id, new.stage, new.shift) is distinct from (old.year_id, old.department_id, old.stage, old.shift)
-     and v_has_grades then
+     and (v_has_grades or exists (select 1 from public.grades g where g.subject_id = old.id and g.kept_year is not null)) then
     raise exception 'لا يمكن نقل مادة تحتوي على درجات إلى صف آخر' using errcode = '42501';
   end if;
 
@@ -1313,6 +1369,10 @@ begin
     end if;
   end if;
   if tg_op = 'DELETE' then return old; end if;
+  if (new.year_id, new.department_id, new.stage, new.shift) is distinct from (old.year_id, old.department_id, old.stage, old.shift)
+     and exists (select 1 from public.grades g where g.student_id = old.id and g.kept_year is not null) then
+    raise exception 'للطالب مواد مستوفاة مثبتة في صفه. ألغِ تثبيتها من صفحة «ترحيل الطلبة» قبل نقله' using errcode = '42501';
+  end if;
   new.full_name := regexp_replace(trim(normalize(new.full_name, NFC)), '\s+', ' ', 'g');
   new.verify_code := old.verify_code; -- رمز التحقق من النتيجة ثابت لا يُعدَّل
   if not public.legacy_mode() then new.legacy_import_id := old.legacy_import_id; end if;
@@ -3535,7 +3595,7 @@ begin
     -- كل درجة تُحسب مرة واحدة هنا بدوال الاحتساب نفسها، ثم لا يخرج منها إلا تقديرها
     with x as materialized (
       select s.name, s.term, s.units, s.sort, s.ministerial, s.status = 'approved' as ok, s.status = 'approved' and s.r2_status = 'approved' as ok2,
-             g.special, g.r2_special, round(g.final_override) as fixed, coalesce(g.decision, 0) > 0 as dec, coalesce(g.r2_decision, 0) > 0 as r2_dec,
+             g.special, g.r2_special, round(g.final_override) as fixed, g.kept_year, coalesce(g.decision, 0) > 0 as dec, coalesce(g.r2_decision, 0) > 0 as r2_dec,
              case when s.status = 'approved' then public.grade_total(s, g) end as t1,
              case when s.status = 'approved' then public.grade_passed(s, g) end as p1,
              case when s.status = 'approved' and s.r2_status = 'approved' then public.grade_r2_total(s, g) end as t2,
@@ -3592,6 +3652,7 @@ begin
                  'r2_special', case when x.ok2 then x.r2_special end, 'r2_label', public.grade_label(x.t2, x.p2), 'r2_passed', x.p2,
                  -- الدرجة المثبتة (بيانات النظام السابق): تقديرها وهل بلغت النجاح
                  'fixed', case when x.ok and x.fixed is not null then jsonb_build_object('label', public.grade_label(x.fixed), 'passed', x.fixed_passed) end,
+                 'kept', case when x.ok then x.kept_year end, -- مستوفاة: سنة اجتيازها
                  'by_decision', x.ok and x.dec, 'r2_by_decision', x.ok2 and x.r2_dec,
                  'carried', case when x.exam_year is not null then jsonb_build_object(
                    'year', x.exam_year, 'special', x.c_special, 'label', public.grade_label(x.ct1, x.cp1), 'passed', x.cp1,
@@ -3893,7 +3954,7 @@ begin
   end if;
   select array_agg(t.id), min(y.label), jsonb_agg(jsonb_build_object('name', t.full_name, 'stage', t.stage, 'shift', t.shift) order by t.stage, t.seq),
          string_agg(t.full_name, '، ') filter (where exists (
-           select 1 from public.grades g where g.student_id = t.id
+           select 1 from public.grades g where g.student_id = t.id and g.kept_year is null -- المستوفاة من سنة سابقة ليست درجة أُدخلت
            and num_nonnulls(g.cw_theory, g.cw_practical, g.final_practical, g.final_theory, g.special, g.r2_final_practical, g.r2_final_theory, g.r2_special, g.final_override) > 0))
     into v_ids, v_to, v_students, v_graded
   from public.students o join public.students t on t.promoted_from = o.id join public.academic_years y on y.id = t.year_id
@@ -3910,6 +3971,256 @@ begin
     jsonb_build_object('from_year_id', p_from_year_id, 'stage', p_stage, 'shift', p_shift, 'students', v_students));
   return cardinality(v_ids);
 end $$;
+
+-- 6.8 المواد المستوفاة للراسب الذي يعيد السنة (CLAUDE.md القسم 3-هـ) ------------------------------------
+-- القائمة يراجعها المستخدم في صفحة «ترحيل الطلبة» (src/app/kept.ts)، وهنا يُتحقق من كل درجة من أصلها المعتمد قبل تثبيتها.
+
+-- الدرجة النهائية المعتمدة لمادة اجتازها الطالب (null = لم يجتزها أو لم تُحسم)
+create or replace function public.grade_final_mark(s public.subjects, g public.grades) returns numeric
+language sql stable set search_path = '' as $$
+  select case when public.grade_final_passed(s, g) is not true then null
+              when g.final_override is not null then round(g.final_override)
+              when g.special is null and public.grade_passed(s, g) then public.grade_total(s, g)
+              else public.grade_r2_total(s, g) end
+$$;
+
+-- سجلان للطالب نفسه في سنتين: بالترحيل، أو بحساب البوابة، أو بالرقم الجامعي، أو بالاسم نفسه إن لم يختلف رقماهما
+create or replace function public.same_student(a public.students, b public.students) returns boolean
+language sql immutable set search_path = '' as $$
+  select coalesce(a.promoted_from = b.id or b.promoted_from = a.id or a.portal_account_id = b.portal_account_id
+                  or trim(a.student_no) = trim(b.student_no) and trim(a.student_no) <> '', false)
+      or (public.name_words(a.full_name) = public.name_words(b.full_name)
+          and coalesce(nullif(trim(a.student_no), '') = nullif(trim(b.student_no), ''), true))
+$$;
+
+-- أسطر التثبيت كما راجعها المستخدم، ومع كل سطر سبب رفضه (null = مقبول). مطابقة لـ keptError في src/lib/kept.ts
+create or replace function public.kept_rows(p_rows jsonb)
+returns table (student_id uuid, subject_id uuid, full_name text, department_id uuid, name text, from_name text, mark numeric,
+               kept_year text, kept_subject_id uuid, kept_student_id uuid, entered jsonb, problem text)
+language sql stable security definer set search_path = '' as $$
+  with r as materialized (
+    select x.*, row_number() over (partition by x.student_id, x.subject_id) as again
+    from jsonb_to_recordset(p_rows) as x(student_id uuid, from_id uuid, subject_id uuid, from_subject_id uuid, mark numeric)
+  ), old_class as materialized (
+    select distinct o.year_id, o.department_id, o.stage, o.shift from r join public.students o on o.id = r.from_id
+  ), outcome as materialized (
+    select a.student_id, a.outcome from old_class c cross join lateral public.annual_outcomes(c.year_id, c.department_id, c.stage, c.shift) a
+  ), j as (
+    select r.student_id, r.subject_id, r.from_id, r.mark, r.again, st, o, s, p, g, e, oy.label as old_year,
+           left(oy.label, 4)::int < left(ny.label, 4)::int as earlier, u.outcome, public.grade_final_mark(p, g) as now_mark
+    from r
+    left join public.students st on st.id = r.student_id
+    left join public.students o on o.id = r.from_id
+    left join public.subjects s on s.id = r.subject_id
+    left join public.subjects p on p.id = r.from_subject_id
+    left join public.grades g on g.subject_id = r.from_subject_id and g.student_id = r.from_id
+    left join public.grades e on e.subject_id = r.subject_id and e.student_id = r.student_id
+    left join public.academic_years ny on ny.id = st.year_id
+    left join public.academic_years oy on oy.id = o.year_id
+    left join outcome u on u.student_id = r.from_id
+  )
+  select j.student_id, j.subject_id, (j.st).full_name, (j.st).department_id, (j.s).name, (j.p).name, j.now_mark,
+         coalesce((j.g).kept_year, j.old_year),
+         case when (j.g).kept_year is null then (j.p).id else coalesce((j.g).kept_subject_id, (j.p).id) end, -- حُذفت سنة اجتيازها الأولى: أصلها سجله السابق
+         case when (j.g).kept_year is null then (j.o).id else coalesce((j.g).kept_student_id, (j.o).id) end,
+         case when (j.e).kept_year is null and num_nonnulls((j.e).cw_theory, (j.e).cw_practical, (j.e).final_practical, (j.e).final_theory, (j.e).special,
+                                                            (j.e).r2_final_practical, (j.e).r2_final_theory, (j.e).r2_special) > 0
+              then jsonb_strip_nulls(jsonb_build_object('cw_theory', (j.e).cw_theory, 'cw_practical', (j.e).cw_practical, 'final_practical', (j.e).final_practical,
+                'final_theory', (j.e).final_theory, 'special', (j.e).special, 'r2_final_practical', (j.e).r2_final_practical,
+                'r2_final_theory', (j.e).r2_final_theory, 'r2_special', (j.e).r2_special)) end,
+         case
+           when (j.st).id is null or (j.s).id is null
+             or ((j.st).year_id, (j.st).department_id, (j.st).stage, (j.st).shift) is distinct from ((j.s).year_id, (j.s).department_id, (j.s).stage, (j.s).shift)
+             then 'المادة ليست من مواد صفه الجديد'
+           when j.again > 1 then format('«%s» مكررة في القائمة', (j.s).name)
+           when (j.st).status <> 'active' then 'غير مستمر في السنة الجديدة'
+           when j.earlier is not true or ((j.o).department_id, (j.o).stage) is distinct from ((j.st).department_id, (j.st).stage)
+             then 'سجله السابق ليس في المرحلة نفسها من القسم نفسه'
+           when not public.same_student(j.st, j.o) then 'السجلان ليسا للطالب نفسه'
+           when j.outcome is distinct from 'fail' then format('ليس راسباً في %s', j.old_year)
+           when (j.p).id is null or ((j.o).year_id, (j.o).department_id, (j.o).stage, (j.o).shift) is distinct from ((j.p).year_id, (j.p).department_id, (j.p).stage, (j.p).shift)
+             then format('المادة المقابلة لـ «%s» ليست من مواد صفه في %s', (j.s).name, j.old_year)
+           when j.now_mark is null then format('لم يجتز «%s» في %s', (j.p).name, j.old_year)
+           when j.now_mark is distinct from j.mark then format('درجته في «%s» الآن %s، وكانت %s عند المراجعة', (j.p).name, trim_scale(j.now_mark), trim_scale(j.mark))
+           when exists (select 1 from public.decision_grants dg where dg.subject_id = j.subject_id and dg.student_id = j.student_id and dg.approved_at is not null)
+             then format('له درجة قرار معتمدة في «%s» هذه السنة', (j.s).name)
+           when exists (select 1 from public.grades q where q.student_id = j.student_id and q.subject_id <> j.subject_id and q.kept_year is not null
+                          and q.kept_subject_id = case when (j.g).kept_year is null then (j.p).id else coalesce((j.g).kept_subject_id, (j.p).id) end)
+             or exists (select 1 from j k where k.student_id = j.student_id and k.subject_id <> j.subject_id and (k.p).id = (j.p).id)
+             then format('«%s» مقابلة لمادة أخرى في صفه الجديد', (j.p).name)
+           when ((j.s).status in ('submitted', 'approved') or (j.s).cw_status in ('submitted', 'approved')) and not public.can_view_all()
+             then format('قائمة «%s» مرسلة أو معتمدة، فيثبّتها أعضاء اللجنة الامتحانية أو الإدارة', (j.s).name)
+         end
+  from j
+$$;
+
+create or replace function public.can_keep_passed(p_department_id uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.can_view_all() or public.can_manage_department(p_department_id)
+$$;
+
+-- p_rows: [{"student_id": سجله الجديد، "from_id": سجله السابق، "subject_id": المادة في صفه الجديد، "from_subject_id": المادة التي اجتازها، "mark": درجتها كما رُوجعت}].
+-- كلها أو لا شيء. وما أُدخل له في المادة هذه السنة يُمسح، وتبقى قيمته في سجل العمليات. تعيد عدد ما ثُبّت
+create or replace function public.keep_passed_subjects(p_rows jsonb) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_rows jsonb;
+  v_bad text;
+  c record;
+begin
+  if coalesce(jsonb_array_length(p_rows), 0) = 0 then raise exception 'لا مواد لتثبيتها' using errcode = '22023'; end if;
+  if exists (select 1 from jsonb_to_recordset(p_rows) as x(student_id uuid) left join public.students st on st.id = x.student_id
+             where st.id is null or not public.can_keep_passed(st.department_id)) then
+    raise exception 'ليست لديك صلاحية تثبيت المواد المستوفاة لطلبة هذا القسم' using errcode = '42501';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('promotion'));
+  select jsonb_agg(to_jsonb(k)) into v_rows from public.kept_rows(p_rows) k;
+  select string_agg(x.who, '، ') into v_bad
+  from (select distinct coalesce(e ->> 'full_name' || ' (', '(') || (e ->> 'problem') || ')' as who
+        from jsonb_array_elements(v_rows) e where e ->> 'problem' is not null order by 1 limit 5) x;
+  if v_bad is not null then
+    raise exception 'لم تُثبَّت أي مادة: %. راجع القائمة بعد تحديثها', v_bad using errcode = '22023';
+  end if;
+
+  perform set_config('app.kept_rpc', 'on', true);
+  perform set_config('app.change_reason', 'مادة مستوفاة من سنة سابقة', true);
+  insert into public.grades as t (subject_id, student_id, final_override, kept_year, kept_subject_id, kept_student_id)
+  select x.subject_id, x.student_id, x.mark, x.kept_year, x.kept_subject_id, x.kept_student_id
+  from jsonb_to_recordset(v_rows) as x(subject_id uuid, student_id uuid, mark numeric, kept_year text, kept_subject_id uuid, kept_student_id uuid)
+  on conflict (subject_id, student_id) do update set
+    cw_theory = null, cw_practical = null, final_practical = null, final_theory = null, special = null, decision = null,
+    r2_final_practical = null, r2_final_theory = null, r2_special = null, r2_decision = null,
+    final_override = excluded.final_override, kept_year = excluded.kept_year, kept_subject_id = excluded.kept_subject_id, kept_student_id = excluded.kept_student_id
+  where (t.final_override, t.kept_year, t.kept_subject_id, t.kept_student_id)
+        is distinct from (excluded.final_override, excluded.kept_year, excluded.kept_subject_id, excluded.kept_student_id);
+  perform set_config('app.change_reason', '', true);
+  perform set_config('app.kept_rpc', '', true);
+
+  for c in
+    select x.student_id, x.full_name, x.department_id, count(*) as n,
+           jsonb_agg(jsonb_strip_nulls(jsonb_build_object('name', x.name, 'from', nullif(x.from_name, x.name), 'mark', x.mark, 'year', x.kept_year, 'entered', x.entered)) order by x.name) as subjects
+    from jsonb_to_recordset(v_rows) as x(student_id uuid, full_name text, department_id uuid, name text, from_name text, mark numeric, kept_year text, entered jsonb)
+    group by x.student_id, x.full_name, x.department_id order by x.full_name
+  loop
+    perform public.write_audit('student.keep', 'student', c.student_id::text, c.department_id,
+      c.full_name || ' — عدد المواد: ' || c.n, jsonb_build_object('subjects', c.subjects));
+  end loop;
+  return jsonb_array_length(v_rows);
+end $$;
+
+-- إلغاء التثبيت: [{"student_id", "subject_id"}] مع ذكر السبب. يعيدها الطالب، فلا تبقى له فيها درجة (ويبقى أصلها دليلاً على أنها أُلغيت قصداً). تعيد عددها
+create or replace function public.release_kept_subjects(p_rows jsonb, p_reason text) returns int
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_reason text := nullif(trim(coalesce(p_reason, '')), '');
+  v_bad text;
+  v_n int := 0;
+  c record;
+begin
+  if v_reason is null then raise exception 'اكتب سبب إلغاء التثبيت' using errcode = '22023'; end if;
+  if coalesce(jsonb_array_length(p_rows), 0) = 0 or exists (
+       select 1 from jsonb_to_recordset(p_rows) as x(student_id uuid) left join public.students st on st.id = x.student_id
+       where st.id is null or not public.can_keep_passed(st.department_id)) then
+    raise exception 'ليست لديك صلاحية تثبيت المواد المستوفاة لطلبة هذا القسم' using errcode = '42501';
+  end if;
+  select string_agg(distinct coalesce(s.name, '—') || case when g.kept_year is null then ' (ليست مثبتة)' else ' (قائمتها مرسلة أو معتمدة، فيلغي تثبيتها أعضاء اللجنة الامتحانية أو الإدارة)' end, '، ')
+    into v_bad
+  from jsonb_to_recordset(p_rows) as x(student_id uuid, subject_id uuid)
+  left join public.subjects s on s.id = x.subject_id left join public.grades g on g.subject_id = x.subject_id and g.student_id = x.student_id
+  where g.kept_year is null or ((s.status in ('submitted', 'approved') or s.cw_status in ('submitted', 'approved')) and not public.can_view_all());
+  if v_bad is not null then raise exception 'لم يُلغَ أي تثبيت: %', v_bad using errcode = '22023'; end if;
+
+  for c in
+    select st.id, st.full_name, st.department_id, count(*) as n, array_agg(s.id) as ids,
+           jsonb_agg(jsonb_build_object('name', s.name, 'mark', g.final_override, 'year', g.kept_year) order by s.name) as subjects
+    from (select distinct x.student_id, x.subject_id from jsonb_to_recordset(p_rows) as x(student_id uuid, subject_id uuid)) x
+    join public.students st on st.id = x.student_id join public.subjects s on s.id = x.subject_id
+    join public.grades g on g.subject_id = x.subject_id and g.student_id = x.student_id
+    group by st.id, st.full_name, st.department_id order by st.full_name
+  loop
+    perform set_config('app.kept_rpc', 'on', true);
+    perform set_config('app.change_reason', 'إلغاء تثبيت مادة مستوفاة: ' || v_reason, true);
+    update public.grades g set final_override = null, kept_year = null, kept_subject_id = coalesce(g.kept_subject_id, g.subject_id)
+    where g.student_id = c.id and g.subject_id = any (c.ids);
+    perform set_config('app.change_reason', '', true);
+    perform set_config('app.kept_rpc', '', true);
+    perform public.write_audit('student.release', 'student', c.id::text, c.department_id,
+      c.full_name || ' — عدد المواد: ' || c.n, jsonb_build_object('subjects', c.subjects, 'reason', v_reason));
+    v_n := v_n + c.n;
+  end loop;
+  return v_n;
+end $$;
+
+-- مفتاح اسم المادة بين سنتين: بلا فرق في الهمزات والأقواس والفواصل والمسافات وصورة الأرقام (كما في subjectKey في src/lib/kept.ts)
+create or replace function public.subject_key(p text) returns text
+language sql immutable set search_path = '' as $$
+  select regexp_replace(translate(public.name_key(normalize(coalesce(p, ''), NFC)), '٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹', '01234567890123456789'),
+                        '[][\s(){}«»"''.,،؛:;/\\|_+*–—-]+', '', 'g')
+$$;
+
+-- المعيدون الذين يحتاجون إلى عمل في سنة: من اجتازوا مادة لها مقابل في صفهم الجديد ولم تُثبَّت بعد (waiting)، ومن تغيّر أصل ما ثُبّت لهم (stale).
+-- المعيد: راسب في السنة السابقة مباشرة، مسجل في مرحلته من القسم نفسه. وما أُلغي تثبيته قصداً لا ينتظر.
+-- ومن لم يُثبَّت له شيء ينتظر أيضاً إن بقيت مادة اجتازها ومادة في صفه بلا مقابل بالاسم: قد تكون هي نفسها باسم جديد
+create or replace function public.repeater_alerts(p_year_id uuid)
+returns table (student_id uuid, full_name text, department_id uuid, stage smallint, shift text, waiting boolean, stale int)
+language sql stable security definer set search_path = '' as $$
+  with me as (select auth.uid() is null or public.can_view_all() as every, case when public.my_role() = 'head' then public.my_department() end as dept),
+  yr as (select left(y.label, 4)::int as n from public.academic_years y where y.id = p_year_id),
+  mine as materialized (
+    select st.id, st.year_id, st.department_id, st.stage, st.shift, array_to_string(public.name_words(st.full_name), ' ') as k,
+           nullif(trim(st.student_no), '') as no, st.portal_account_id as acc, st.promoted_from
+    from public.students st cross join me
+    where st.year_id = p_year_id and st.status = 'active' and (me.every or st.department_id = me.dept)
+  ), past as materialized (
+    select o.id, o.year_id, o.department_id, o.stage, o.shift, array_to_string(public.name_words(o.full_name), ' ') as k,
+           nullif(trim(o.student_no), '') as no, o.portal_account_id as acc
+    from public.students o join public.academic_years y on y.id = o.year_id cross join yr
+    where left(y.label, 4)::int = yr.n - 1 and o.status = 'active'
+  ), pairs as materialized (
+    select distinct on (m.id) m.id, m.stage as stage_now, m.shift as shift_now, p.id as old_id, p.year_id, p.department_id, p.stage, p.shift
+    from mine m join past p on p.department_id = m.department_id and p.stage = m.stage
+      and (p.id = m.promoted_from or p.acc = m.acc or p.no = m.no or (p.k = m.k and coalesce(p.no = m.no, true)))
+    order by m.id, p.id
+  ), names as materialized ( -- مواد الصفوف الجديدة والسابقة، وعدد ما يحمل الاسم نفسه في الصف وفي الفصل (المكرر لا يُحسم)
+    select s.id, s.year_id, s.department_id, s.stage, s.shift, s.term, public.subject_key(s.name) as k,
+           count(*) over (partition by s.year_id, s.department_id, s.stage, s.shift, public.subject_key(s.name)) as same,
+           count(*) over (partition by s.year_id, s.department_id, s.stage, s.shift, s.term, public.subject_key(s.name)) as twins
+    from public.subjects s
+    where (s.year_id, s.department_id, s.stage, s.shift) in (
+      select p_year_id, x.department_id, x.stage_now, x.shift_now from pairs x union select x.year_id, x.department_id, x.stage, x.shift from pairs x)
+  ), todo as materialized ( -- مادة في صفه لم تُثبَّت ولم يُلغَ تثبيتها
+    select x.id, x.old_id, n.id as subject_id, n.term, n.k, n.same, n.twins,
+           not exists (select 1 from public.grades g where g.student_id = x.id and (g.kept_year is not null or g.kept_subject_id is not null)) as untouched
+    from pairs x join names n on (n.year_id, n.department_id, n.stage, n.shift) = (p_year_id, x.department_id, x.stage_now, x.shift_now)
+    where not exists (select 1 from public.grades g where g.student_id = x.id and g.subject_id = n.id and (g.kept_year is not null or g.kept_subject_id is not null))
+  ), had as materialized ( -- ومادة اجتازها ولم تُثبَّت في مقابل
+    select x.id, n.id as subject_id, n.term, n.k, n.same, n.twins
+    from pairs x join public.grades g on g.student_id = x.old_id join public.subjects p on p.id = g.subject_id join names n on n.id = p.id
+    where public.grade_final_mark(p, g) is not null
+      and not exists (select 1 from public.grades q where q.student_id = x.id and q.kept_year is not null and q.kept_subject_id = case when g.kept_year is null then p.id else coalesce(g.kept_subject_id, p.id) end)
+  ), ready as materialized (
+    select distinct x.* from pairs x join todo t on t.id = x.id join had h on h.id = x.id
+    where t.k = h.k and ((t.term = h.term and t.twins = 1 and h.twins = 1) or (t.same = 1 and h.same = 1))
+       or t.untouched
+          and not exists (select 1 from names n where n.k = t.k and (n.year_id, n.department_id, n.stage, n.shift) = (x.year_id, x.department_id, x.stage, x.shift))
+          and not exists (select 1 from names n where n.k = h.k and (n.year_id, n.department_id, n.stage, n.shift) = (p_year_id, x.department_id, x.stage_now, x.shift_now))
+  ), failed as materialized (
+    select a.student_id from (select distinct x.year_id, x.department_id, x.stage, x.shift from ready x) c
+    cross join lateral public.annual_outcomes(c.year_id, c.department_id, c.stage, c.shift) a where a.outcome = 'fail'
+  ), stale as materialized (
+    select g.student_id as id, count(*)::int as n
+    from public.subjects s join public.grades g on g.subject_id = s.id and g.kept_year is not null
+    join public.subjects p on p.id = g.kept_subject_id
+    left join public.grades q on q.subject_id = g.kept_subject_id and q.student_id = g.kept_student_id
+    cross join me
+    where s.year_id = p_year_id and (me.every or s.department_id = me.dept) and public.grade_final_mark(p, q) is distinct from g.final_override
+    group by g.student_id
+  ), waiting as (select x.id from ready x where x.old_id in (select f.student_id from failed f))
+  select st.id, st.full_name, st.department_id, st.stage, st.shift, w.id is not null, coalesce(l.n, 0)
+  from public.students st left join waiting w on w.id = st.id left join stale l on l.id = st.id
+  where st.year_id = p_year_id and st.status = 'active' and (w.id is not null or l.id is not null)
+  order by st.department_id, st.stage, st.shift desc, st.seq
+$$;
 
 -- ---------------------------------------------------------------------
 -- 8) عرض متابعة الإنجاز
@@ -3929,27 +4240,32 @@ select s.id as subject_id, s.year_id, s.department_id, s.stage, s.shift, s.term,
        coalesce(c.n_r2_needed, 0)::int as n_r2_needed,
        coalesce(c.n_r2_done, 0)::int as n_r2_done,
        s.cw_status,
-       coalesce(c.n_cw_complete, 0)::int as n_cw_complete
+       coalesce(c.n_cw_complete, 0)::int as n_cw_complete,
+       -- مستوفون للمادة من سنة سابقة: من طلبة الصف لا من طلبة المادة
+       coalesce(c.n_kept, 0)::int as n_kept
 from public.subjects s
 cross join (select pass_mark from public.settings where id = 1) cfg
 join (select id, case when label >= '2026-2027' then public.round1_barred_in(id) else '{}'::uuid[] end as barred
       from public.academic_years) yr on yr.id = s.year_id
+cross join lateral (select public.kept_students(s.id) as ids) kept
 left join lateral (
-  select count(*) as n_students,
-         count(*) filter (where x.special is not null or x.total is not null) as n_complete,
+  select count(*) filter (where not k.kept) as n_students,
+         count(*) filter (where not k.kept and (x.special is not null or x.total is not null)) as n_complete,
          count(*) filter (where x.passed) as n_pass,
          count(*) filter (where not x.passed) as n_fail,
          count(*) filter (where x.special is not null) as n_special,
          round(avg(x.total), 2) as avg_total,
          count(*) filter (where b.r2) as n_r2_needed,
          count(*) filter (where b.r2 and x.r2_done) as n_r2_done,
-         count(*) filter (where x.cw_done) as n_cw_complete
+         count(*) filter (where not k.kept and x.cw_done) as n_cw_complete,
+         count(*) filter (where k.kept) as n_kept
   from (
     select a.id, a.year_id, a.department_id, a.stage, a.shift from public.students a where a.status = 'active'
     union all
     select * from public.my_class_roster()
   ) st
   left join public.grades g on g.subject_id = s.id and g.student_id = st.id
+  cross join lateral (select coalesce(st.id = any (kept.ids), false) as kept) k
   cross join lateral (
     select g.special,
            t.total,
@@ -4169,7 +4485,7 @@ revoke execute on function public.end_sessions(uuid, uuid) from authenticated;
 revoke execute on function public.decision_left(public.mark_decisions, uuid), public.decision_title(public.mark_decisions),
   public.decision_grant_error(public.mark_decisions, public.subjects, public.students, public.grades, numeric, numeric, numeric),
   public.decision_audit(text, public.mark_decisions, jsonb, text) from authenticated;
-revoke execute on function public.annual_outcomes(uuid, uuid, smallint, text), public.promotion_rows(uuid, jsonb) from authenticated;
+revoke execute on function public.annual_outcomes(uuid, uuid, smallint, text), public.promotion_rows(uuid, jsonb), public.kept_rows(jsonb) from authenticated;
 grant execute on function
   public.my_role(), public.my_department(), public.is_super(), public.can_view_all(),
   public.can_manage_department(uuid), public.is_class_teacher(uuid, uuid, smallint, text),
@@ -4193,6 +4509,7 @@ grant execute on function
   public.remove_decision_grants(uuid, jsonb), public.approve_decision_grants(uuid, jsonb), public.revoke_decision_grants(uuid, jsonb, text),
   public.reorder_students(uuid[]),
   public.promote_students(uuid, uuid, jsonb, uuid[]), public.undo_promotion(uuid, uuid, smallint, text),
+  public.keep_passed_subjects(jsonb), public.release_kept_subjects(jsonb, text), public.repeater_alerts(uuid), public.kept_students(uuid),
   public.set_subject_status(uuid, text, text, smallint),
   public.set_entry_open(boolean, uuid),
   public.copy_subjects(uuid, uuid, smallint, text, smallint, uuid, uuid, smallint, text, smallint, boolean),

@@ -1,18 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
-import { CheckCircle2, DatabaseBackup, DatabaseZap, Lock, LockOpen, Undo2 } from 'lucide-react'
+import { BookCheck, CheckCircle2, DatabaseBackup, DatabaseZap, Lock, LockOpen, Undo2 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { isActive, useAnnouncements } from '../app/announcements'
 import { BACKUP_EVERY_DAYS, backupAgeDays, backupAgeText, backupDue } from '../app/backup'
 import { useBackupDownload, useLastBackup } from '../app/useBackup'
-import { completionOf, studentCount, useCourseworkDone, useProgress, useSchemaOutdated, useSubjects } from '../app/queries'
+import { completionOf, studentCount, useCourseworkDone, useProgress, useRepeaterAlerts, useSchemaOutdated, useSubjects } from '../app/queries'
 import { useSession } from '../app/session'
 import { SubjectCard } from '../components/SubjectCard'
 import { AnnouncementCard } from '../components/AnnouncementCard'
 import { LoadError, failedQueries } from '../components/LoadError'
 import { Button, Callout, EmptyState, LoadingBlock, PageHeader, ProgressBar, STATUS_SHAPE, STATUS_TONE, StatusBar, StatusMark, buttonClass, cx } from '../components/ui'
 import { backend } from '../data'
-import { counted, fmtDateTime, fmtPct, subjectsText, yearLabel } from '../lib/format'
+import { counted, fmtDateTime, fmtPct, ofStudents, subjectsText, yearLabel } from '../lib/format'
 import { ACTION_LABEL, CW_STATUS_LABEL, ROLE_LABEL, SHIFT_LABEL, STATUS_LABEL, stageShort } from '../lib/labels'
 import { canEditSettings, canReview, canSeeAudit, canToggleEntry, canViewAll, entryOpenFor, gradesHiddenFor } from '../lib/perm'
 import type { Subject, SubjectProgress, SubjectStatus } from '../lib/types'
@@ -407,6 +407,7 @@ function AttentionList({ rows }: { rows: SubjectProgress[] }) {
       <ul className="divide-y divide-line">
         {canEditSettings(s.profile) && <BackupReminder />}
         {s.profile.role === 'admin' && <SchemaNotice />}
+        <RepeatersNotice />
         {items.map(({ key, x, status, label, to }) => (
           <li key={key}>
             <Link to={to} className="flex items-center justify-between gap-3 px-5 py-2.5 transition-colors hover:bg-surface-2/60">
@@ -433,6 +434,31 @@ function AttentionList({ rows }: { rows: SubjectProgress[] }) {
       </ul>
       {canToggleEntry(s.profile) && <EntryLine />}
     </Section>
+  )
+}
+
+/** معيدون لم تُثبَّت موادهم المستوفاة: تبقى نتائجهم غير مكتملة، ويُطالَب التدريسيون بدرجاتهم (CLAUDE.md القسم 3-هـ) */
+function RepeatersNotice() {
+  const s = useSession()
+  const alerts = useRepeaterAlerts(s.yearId, canViewAll(s.profile) || s.profile.role === 'head').data ?? []
+  const waiting = alerts.filter((x) => x.waiting).length
+  const stale = alerts.filter((x) => x.stale > 0).length
+  if (!waiting && !stale) return null
+  return (
+    <li data-repeaters-notice={`${waiting}/${stale}`}>
+      <Link to="/promotion" className="flex items-start gap-2.5 border-s-[3px] border-s-warning px-5 py-3.5 transition-colors hover:bg-surface-2/60">
+        <BookCheck className="mt-0.5 size-4 shrink-0 text-warning" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-body font-medium text-ink">
+            {waiting ? `مواد مستوفاة لم تُثبَّت لـ ${ofStudents(waiting)} من المعيدين` : `درجات مستوفاة تغيّر أصلها لـ ${ofStudents(stale)} من المعيدين`}
+          </span>
+          <span className="block text-meta text-muted">
+            {waiting ? 'تبقى نتائجهم غير مكتملة حتى تُثبَّت من صفحة «ترحيل الطلبة».' : 'صُحّحت درجاتهم في السنة السابقة بعد تثبيتها. راجعها في صفحة «ترحيل الطلبة».'}
+            {waiting > 0 && stale > 0 && ` ومنهم ${ofStudents(stale)} تغيّر أصل درجاته المثبتة.`}
+          </span>
+        </span>
+      </Link>
+    </li>
   )
 }
 

@@ -14,7 +14,8 @@ import { WithholdDialog } from '../components/WithholdDialog'
 import { backend } from '../data'
 import type { StudentSummary } from '../lib/calc'
 import { CARRIED_MARK, carriedNote } from '../lib/carried'
-import { fmtDateTime, fmtNum, subjectsText, unitsLabel, yearLabel } from '../lib/format'
+import { fmtDateTime, fmtNum, subjectsText, unitsLabel, withYears, yearLabel } from '../lib/format'
+import { KEPT_MARK, keptNote } from '../lib/kept'
 import { SHIFT_LABEL, SPECIAL_LABEL, STUDENT_STATUS_LABEL, TERM_LABEL, stageLabel } from '../lib/labels'
 import { canSeeDepartment, canViewAll } from '../lib/perm'
 import { NotFoundPage } from './NotFoundPage'
@@ -222,6 +223,11 @@ function SectionDetails({ section }: { section: ReportSection }) {
                       {carriedNote(r)}
                     </div>
                   )}
+                  {r.kept && (
+                    <div className="mt-0.5 text-caption font-normal text-muted" data-kept-note>
+                      {withYears(keptNote(r))}
+                    </div>
+                  )}
                 </td>
                 <td className="text-center tabular-nums text-muted">{subject.units ?? '—'}</td>
                 <td className="text-center tabular-nums">{fmtNum(r.coursework)}</td>
@@ -258,7 +264,12 @@ function SectionDetails({ section }: { section: ReportSection }) {
                       {CARRIED_MARK}
                     </sup>
                   )}
-                  {r.overridden && (
+                  {r.kept && (
+                    <sup className="ms-0.5 text-caption font-semibold text-info" title={withYears(keptNote(r))}>
+                      {KEPT_MARK}
+                    </sup>
+                  )}
+                  {r.overridden && !r.kept && (
                     <span className="ms-1 align-middle text-caption font-medium text-info" title="الدرجة النهائية مثبتة كما وردت من النظام السابق">
                       مثبتة
                     </span>

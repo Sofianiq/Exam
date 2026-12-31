@@ -1,6 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, type ClipboardEvent, type KeyboardEvent } from 'react'
 import { componentsOf, type ComponentDef } from '../../lib/calc'
-import { fmtNum } from '../../lib/format'
+import { fmtNum, withYears } from '../../lib/format'
+import { keptNote } from '../../lib/kept'
 import { SPECIAL_LABEL } from '../../lib/labels'
 import { parseGradeInput } from '../../lib/parse'
 import type { GradeComponent, SpecialCode, Student, Subject } from '../../lib/types'
@@ -93,8 +94,11 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
   latest.current = { students, layout, drafts, onChange, roster, onPaste }
 
   const handlers = useMemo<Handlers>(() => {
-    const focusCell = (r: number, c: number) => {
-      const el = tableRef.current?.querySelector<HTMLInputElement>(`input[data-r="${r}"][data-c="${c}"]`)
+    const focusCell = (r: number, c: number, down = 0) => {
+      const at = (row: number) => tableRef.current?.querySelector<HTMLInputElement>(`input[data-r="${row}"][data-c="${c}"]`)
+      let el = at(r)
+      // صف المستوفي للمادة بلا خانات: يُتجاوز إلى الذي بعده
+      while (!el && down && r >= 0 && r < latest.current.students.length) el = at((r += down))
       if (el) {
         el.focus()
         el.select()
@@ -114,7 +118,7 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
         const to = moves[e.key]
         if (!to) return
         e.preventDefault()
-        focusCell(to[0], to[1])
+        focusCell(to[0], to[1], to[0] - r)
       },
       commit: (id, key, raw, max) => {
         const p = parseGradeInput(raw, max)
@@ -129,6 +133,7 @@ export function GradeGrid({ subject, students, numberOf, drafts, parsed, readOnl
         const plan = planPaste(text, list, r, latest.current.roster)
         const undo: PasteUndo = []
         for (const { student: st, cells } of plan.rows) {
+          if (latest.current.drafts[st.id]?.kept_year) continue
           const patch: Partial<DraftRow> = {}
           cells.forEach((raw, dc) => {
             const comp = lay.comps[c + dc]
@@ -276,6 +281,24 @@ const GradeRow = memo(function GradeRow({ st, r, n, d, p, layout, highlightMissi
       </td>
     )
   }
+  if (res?.kept)
+    return (
+      <tr data-kept={st.id}>
+        <td className="sticky-col start-0 px-2 text-center text-caption tabular-nums text-muted">{n}</td>
+        <td className="sticky-col start-11 px-3 py-1 font-medium whitespace-nowrap">{st.full_name}</td>
+        <td colSpan={cw.length + (showCwSum ? 1 : 0) + fin.length + (showFinSum ? 1 : 0)} className="h-[38px] px-3 text-caption text-muted">
+          {withYears(keptNote(res))}
+        </td>
+        {!cwOnly && (
+          <>
+            <td className="px-2 text-center text-lead font-semibold tabular-nums text-ink">{fmtNum(res.finalTotal)}</td>
+            <td className="px-2 text-center text-meta font-medium text-muted">{res.finalLabel}</td>
+          </>
+        )}
+        <td />
+        <td className="px-2 text-caption text-muted">{d?.note}</td>
+      </tr>
+    )
   return (
     <tr className={cx(inactive && 'opacity-55')}>
       <td className="sticky-col start-0 px-2 text-center text-caption tabular-nums text-muted">{n}</td>

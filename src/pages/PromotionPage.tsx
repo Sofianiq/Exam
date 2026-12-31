@@ -15,10 +15,12 @@ import {
   type PlanItem,
   type PromotionYear,
 } from '../app/promotion'
+import { sameStageOf } from '../app/kept'
 import { failedQueries, useInvalidate, useSchemaOutdated } from '../app/queries'
 import { useSession } from '../app/session'
 import { LoadError } from '../components/LoadError'
 import { AskList, ClassList, ConflictList } from '../components/promotion/PromotionLists'
+import { RepeatersCard } from '../components/promotion/RepeatersCard'
 import { EditStudentDialog } from '../components/StudentsTab'
 import { errorText, useConfirm, useToast } from '../components/feedback'
 import { Button, Callout, Card, EmptyState, Figures, LoadingBlock, PageHeader, Select, cx } from '../components/ui'
@@ -59,7 +61,9 @@ function Promotion() {
   const toast = useToast()
   const confirm = useConfirm()
   const invalidate = useInvalidate()
-  const outdated = useSchemaOutdated(true)
+  // الترحيل من الإصدار 17، وتثبيت المواد المستوفاة من الإصدار 18
+  const outdated = useSchemaOutdated(true, 17)
+  const keptOutdated = useSchemaOutdated(true, 18)
   const own = s.profile.role === 'head' ? (s.profile.department_id ?? '') : null
   const [dept, setDept] = useState('')
   const [choices, setChoices] = useState<Record<string, { move: Move; seen: string } | undefined>>({})
@@ -84,18 +88,21 @@ function Promotion() {
     gcTime: 0,
     refetchOnWindowFocus: false,
   })
+  const years = useMemo(() => (own == null ? q.data?.years : q.data?.years.map((y) => onlyDepartment(y, own))), [q.data, own])
   const plan = useMemo(() => {
-    if (!q.data || !target) return null
-    const [now, ...earlier] = own == null ? q.data.years : q.data.years.map((y) => onlyDepartment(y, own))
+    if (!q.data || !years || !target) return null
+    const [now, ...earlier] = years
     const students = own == null ? q.data.students : q.data.students.filter((x) => x.department_id === own)
     return buildPromotionPlan({ from: now, earlier, target: { year: target, students }, settings: s.settings, departments: s.departments })
-  }, [q.data, target, own, s.settings, s.departments])
+  }, [q.data, years, target, own, s.settings, s.departments])
 
   // أقسام لها طلبة في السنة المنتهية
   const departments = s.departments.filter((d) => plan?.classes.some((c) => c.department.id === d.id))
   const classes = useMemo(() => (plan?.classes ?? []).filter((c) => !dept || c.department.id === dept), [plan, dept])
   const items = useMemo(() => classes.flatMap((c) => c.items), [classes])
   const counts = useMemo(() => countStates(items), [items])
+  const sameStage = useMemo(() => sameStageOf(items), [items])
+  const repeaters = sameStage.filter((x) => x.outcome === 'fail').length
   const may = classes.some((c) => canManageDepartment(s.profile, c.department.id))
   const act = may && !outdated && !plan?.differences.length
   const choiceOf = (x: PlanItem) => {
@@ -239,7 +246,8 @@ function Promotion() {
         <div aria-live="polite">
           {added > 0 && (
             <Callout tone="success" className="mb-6" title={`أُضيف ${studentsText(added)} إلى ${toLabel}`}>
-              الخطوات التالية: راجع قائمة كل صف وأضف إليها طلبته الجدد، ثم أضف مواده من الخطة الدراسية.
+              الخطوات التالية: راجع قائمة كل صف وأضف إليها طلبته الجدد، ثم أضف مواده من الخطة الدراسية
+              {repeaters > 0 ? '، ثم ثبّت للمعيدين المواد التي اجتازوها من بطاقة «المعيدون» أدناه.' : '.'}
             </Callout>
           )}
         </div>
@@ -300,6 +308,12 @@ function Promotion() {
 
       <AskList items={asked} deptById={s.deptById} choiceOf={choiceOf} onChoose={act ? (x, move) => setChoices((c) => ({ ...c, [x.student.id]: move && { move, seen: seenReasons(x) } })) : null} onRename={setRename} />
       <ConflictList items={items.filter((x) => x.state === 'conflict')} deptById={s.deptById} target={toLabel} />
+      {repeaters > 0 && keptOutdated && !outdated && (
+        <Callout tone="warning" title="تثبيت المواد المستوفاة ينتظر تحديث قاعدة البيانات">
+          يشغّل مدير النظام ملف supabase/schema.sql الأحدث في SQL Editor مرة واحدة، ثم تُفتح الصفحة من جديد. ويمكنك مراجعة ما اجتازه كل معيد من الآن.
+        </Callout>
+      )}
+      <RepeatersCard registered={sameStage} from={years![0]} target={target} act={!keptOutdated && !plan.differences.length} onStale={() => q.refetch()} />
       <ClassList
         classes={classes}
         unticked={unticked}

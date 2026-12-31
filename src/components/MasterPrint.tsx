@@ -5,6 +5,7 @@ import { atYearEnd, overallGrade, type ClassResults, type StudentResultRow } fro
 import { FONT, fitText, keepNumber } from '../app/textFit'
 import { bandCounts } from '../lib/calc'
 import { fmtDate, fmtNum, fmtPct } from '../lib/format'
+import { KEPT_WORD } from '../lib/kept'
 import { SHIFT_LONG, TERM_LABEL, stageShort } from '../lib/labels'
 import type { Settings, Shift, Term } from '../lib/types'
 import { StruckGrade } from './StruckGrade'
@@ -28,7 +29,7 @@ export interface MasterPrintProps {
 
 const mm = (v: number) => `${Math.round(v * 1000) / 1000}mm`
 const pt = (v: number) => `${v}pt`
-const TONE: Partial<Record<NonNullable<MsCell['tone']>, string>> = { r2: 'mp-r2', carried: 'mp-carried', updated: 'mp-updated', fail: 'mp-fail', special: 'mp-special' }
+const TONE: Partial<Record<NonNullable<MsCell['tone']>, string>> = { r2: 'mp-r2', carried: 'mp-carried', updated: 'mp-updated', kept: 'mp-kept', fail: 'mp-fail', special: 'mp-special' }
 
 /**
  * أوراق الماستر شيت: A3 أفقية، عشرة طلبة في كل ورقة، ثم ورقة الخلاصة.
@@ -386,6 +387,11 @@ function Legend({ annual, groups, rows }: { annual: boolean; groups: MsGroup[]; 
       {has((c) => c.note === 'مثبتة') && (
         <span className="mp-key">
           <b>مثبتة</b> درجة نهائية كما وردت من النظام السابق
+        </span>
+      )}
+      {has((c) => c.tone === 'kept') && (
+        <span className="mp-key">
+          <b>{KEPT_WORD}</b> اجتازها في سنة سابقة ولا يعيدها
         </span>
       )}
       {has((c) => c.mark === 'ت') && (

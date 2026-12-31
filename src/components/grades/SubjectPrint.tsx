@@ -1,5 +1,5 @@
 import { componentsOf, type SheetStats } from '../../lib/calc'
-import { fmtNum, fmtPct } from '../../lib/format'
+import { fmtNum, fmtPct, yearLabel } from '../../lib/format'
 import { SPECIAL_LABEL, STATUS_LABEL } from '../../lib/labels'
 import type { Student, Subject } from '../../lib/types'
 import { PrintHeader, PrintSignatures } from '../PrintParts'
@@ -88,6 +88,7 @@ export function SubjectPrint({
                 <td className="name">
                   {st.full_name}
                   {st.status !== 'active' && ` (${st.status === 'withdrawn' ? 'منسحب' : 'مؤجل'})`}
+                  {r?.kept && ` (مستوفٍ من ${yearLabel(r.kept)})`}
                 </td>
                 {cw.map((c) => (
                   <td key={c.key}>{fmtNum(p?.values[c.key] ?? null)}</td>

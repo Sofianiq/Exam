@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 17, 'schema version');
+select t.ok(public.schema_version() = 18, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -1560,7 +1560,163 @@ delete from public.academic_years where id = :'y';
 select t.ok((select count(*) = 3 and bool_and(promoted_from is null) from public.students where year_id = :'y27' and full_name like 'رحيل%' and shift = 'evening'), 'deleting the earlier year keeps the new records');
 rollback;
 reset role;
-drop function t.promo_class(uuid, uuid, int, text, jsonb), t.pr(text, text, text, text), t.promote(uuid, uuid, jsonb[]), t.moved(uuid);
+drop function t.pr(text, text, text, text), t.promote(uuid, uuid, jsonb[]), t.moved(uuid);
+
+-- ===== المواد المستوفاة للراسب المعيد (الإصدار 18، CLAUDE.md القسم 3-هـ) =====
+-- المرحلة الثالثة في 2026-2027، 6 مواد: «أول» رسب في ثلاث واجتاز الخامسة في الدور الثاني (65 وبعد الخصم 55)، و«ثانٍ» راسب بالغياب، و«قرار» اجتاز الرابعة بقرار
+alter table public.subjects disable trigger user; alter table public.students disable trigger user; alter table public.grades disable trigger user;
+delete from public.subjects where year_id = :'y' and department_id = :'rad' and stage = 3 and shift = 'evening'; -- صف اختبار درجات القرار
+delete from public.students where year_id = :'y' and department_id = :'rad' and stage = 3 and shift = 'evening';
+alter table public.subjects enable trigger user; alter table public.students enable trigger user; alter table public.grades enable trigger user;
+select t.promo_class(:'y', :'rad', 3, 'إعادة', '[
+  ["معيد أول", "10>10 10>10 10>10 40 10>45 40", "active", "8001"], ["معيد ثانٍ", "absent 40 40 40 40 40"], ["معيد ناجح", "40 40 40 40 40 40"],
+  ["معيد قرار", "10>10 10>10 10>10 28 40 40"], ["معيد محمل", "10>10 40 40 40 40 40"]]');
+alter table public.grades disable trigger user;
+update public.grades set decision = 2 where student_id = (select id from public.students where full_name = 'معيد قرار') and subject_id = (select id from public.subjects where name = 'إعادة مادة 4');
+alter table public.grades enable trigger user;
+-- وصفهم الجديد: المواد نفسها، والسادسة باسم آخر، وسابعة مستحدثة
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max, teacher_ids)
+select :'y27', :'rad', 3, 'evening', case when j <= 3 then 1 else 2 end, case j when 6 then 'إعادة السادسة' when 7 then 'إعادة مستحدثة' else 'إعادة مادة ' || j end, 2, 40, 0, 0, array[:'tv_id']::uuid[] from generate_series(1, 7) j;
+select public.add_students(:'y27', :'rad', 3::smallint, 'evening', array['معيد أول', 'معيد ثانٍ', 'معيد ناجح', 'معيد قرار', 'معيد محمل', 'معيد جديد']) from (select set_config('request.jwt.claims', json_build_object('sub', :'admin_id')::text, false)) x;
+create function t.st(p_name text, p_year uuid) returns uuid language sql stable security definer as $$ select id from public.students where full_name = p_name and year_id = p_year and shift = 'evening' $$;
+create function t.sj(p_name text, p_year uuid) returns uuid language sql stable security definer as $$ select id from public.subjects where name = p_name and year_id = p_year $$;
+create function t.keep(p_name text, p_mark numeric, p_subject text, p_from text default null, p_old text default null) returns jsonb language sql stable security definer as $$
+  select jsonb_build_object('student_id', t.st(p_name, n.id), 'from_id', t.st(coalesce(p_old, p_name), o.id), 'subject_id', t.sj('إعادة ' || p_subject, n.id),
+                            'from_subject_id', t.sj('إعادة ' || coalesce(p_from, p_subject), o.id), 'mark', p_mark)
+  from public.academic_years n, public.academic_years o where n.label = '2027-2028' and o.label = '2026-2027' $$;
+create function t.kept(p_name text, p_subject text) returns public.grades language sql stable security definer as $$
+  select g from public.grades g join public.academic_years y on y.label = '2027-2028' where g.student_id = t.st(p_name, y.id) and g.subject_id = t.sj('إعادة ' || p_subject, y.id) $$;
+grant execute on all functions in schema t to authenticated;
+\set k4 't.keep(''معيد أول'', 60, ''مادة 4'')'
+
+-- T74: من ينتظر التثبيت: الراسبون المسجلون في مرحلتهم، لا الناجح ولا المحمل ولا الجديد
+:as_radhead
+select t.ok((select array_agg(full_name order by full_name) from public.repeater_alerts(:'y27')) = array['رحيل يعيد', 'معيد أول', 'معيد ثانٍ', 'معيد قرار'], 'T74: repeaters waiting for their passed subjects');
+:as_anshead
+select t.ok(not exists (select 1 from public.repeater_alerts(:'y27')), 'not of another department');
+-- الصلاحية: الإدارة واللجنة، ومقرر القسم لقسمه
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s))', :'k4'), '%صلاحية%');
+:as_tv
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s))', :'k4'), '%صلاحية%');
+select t.expect_error(format($$select * from public.kept_rows(jsonb_build_array(%s))$$, :'k4'), '%permission denied%');
+select t.ok(not exists (select 1 from public.repeater_alerts(:'y27')), 'a teacher gets no alerts');
+:as_radhead
+-- لا تُكتب مباشرة
+select t.expect_error(format($$insert into public.grades (subject_id, student_id, final_override, kept_year) values (%L, %L, 60, '2026-2027')$$, t.sj('إعادة مادة 4', :'y27'), t.st('معيد أول', :'y27')), '%ترحيل الطلبة%');
+-- T76: مادة رسب فيها، أو درجة غير درجتها، أو طالب ليس راسباً، أو سجل غيره، أو مادة من غير صفه، أو مكررة، أو مقابلة لمادتين
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s, %s))', :'k4', $$t.keep('معيد أول', 30, 'مادة 1')$$), '%معيد أول (لم يجتز «إعادة مادة 1» في 2026-2027)%');
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s))', $$t.keep('معيد أول', 65, 'مادة 5')$$), '%الآن 55، وكانت 65%');
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s))', $$t.keep('معيد ناجح', 60, 'مادة 4')$$), '%ليس راسباً%');
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s))', $$t.keep('معيد محمل', 60, 'مادة 4')$$), '%ليس راسباً%');
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s))', $$t.keep('معيد جديد', 60, 'مادة 4', null, 'معيد أول')$$), '%ليسا للطالب نفسه%');
+select t.expect_error(format($$select public.keep_passed_subjects(jsonb_build_array(%s || jsonb_build_object('subject_id', %L)))$$, :'k4', :'pn'), '%ليست من مواد صفه الجديد%');
+select t.expect_error(format($$select public.keep_passed_subjects(jsonb_build_array(%s || jsonb_build_object('from_subject_id', %L)))$$, :'k4', t.sj('رحيل1 مادة 4', :'y')), '%ليست من مواد صفه في 2026-2027%');
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s, %s))', :'k4', :'k4'), '%مكررة%');
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s, %s))', :'k4', $$t.keep('معيد أول', 60, 'السادسة', 'مادة 4')$$), '%مقابلة لمادة أخرى%');
+select t.expect_error(format($$select public.keep_passed_subjects(jsonb_build_array(%s || jsonb_build_object('from_id', %L, 'student_id', %L)))$$, :'k4', t.st('معيد أول', :'y27'), t.st('معيد أول', :'y')), '%');
+select t.expect_error($$select public.keep_passed_subjects('[]')$$, '%لا مواد%');
+select t.ok((select count(*) = 0 from public.grades where kept_year is not null), 'nothing was kept by any refused attempt');
+
+-- ما أُدخل له قبل التثبيت يُمسح وتبقى قيمته في السجل؛ T69 وT73 وT75: الدرجة النهائية بعد الدور الثاني، والمادة التي تغيّر اسمها بمقابلها
+:as_tv
+select public.save_grades(t.sj('إعادة مادة 4', :'y27'), jsonb_build_array(jsonb_build_object('student_id', t.st('معيد أول', :'y27'), 'cw_theory', 23), jsonb_build_object('student_id', t.st('معيد جديد', :'y27'), 'cw_theory', 31)));
+:as_radhead
+select t.ok(public.keep_passed_subjects(jsonb_build_array(:k4, t.keep('معيد أول', 55, 'مادة 5'), t.keep('معيد أول', 60, 'السادسة', 'مادة 6'))) = 3, 'three subjects kept');
+select t.ok((select ((g).final_override, (g).kept_year, (g).kept_subject_id, (g).kept_student_id) = (60, '2026-2027', t.sj('إعادة مادة 4', :'y'), t.st('معيد أول', :'y')) and (g).cw_theory is null from t.kept('معيد أول', 'مادة 4') g), 'with the mark, its year and origin, and nothing from this year');
+select t.ok((t.kept('معيد أول', 'مادة 5')).final_override = 55 and (t.kept('معيد أول', 'السادسة')).kept_subject_id = t.sj('إعادة مادة 6', :'y'), 'the final mark after round 2, and the subject the user matched');
+select t.ok((select summary = 'معيد أول — عدد المواد: 3' and details -> 'subjects' -> 1 = '{"name": "إعادة مادة 4", "mark": 60, "year": "2026-2027", "entered": {"cw_theory": 23}}'
+             and details -> 'subjects' -> 0 ->> 'from' = 'إعادة مادة 6' from public.audit_log where action = 'student.keep' order by id desc limit 1), 'logged with what had been entered');
+select t.ok((select details -> 'new' ->> 'kept_year' = '2026-2027' and (details -> 'old' ->> 'cw_theory')::numeric = 23 and details ->> 'reason' like '%مستوفاة%' from public.audit_log
+             where action = 'grade.update' and details ->> 'student_id' = t.st('معيد أول', :'y27')::text order by id desc limit 1), 'and the grade itself, old and new');
+select t.ok((select array_agg(full_name order by full_name) from public.repeater_alerts(:'y27')) = array['رحيل يعيد', 'معيد ثانٍ', 'معيد قرار'], 'he no longer waits');
+
+-- T77: لا تُدخل له درجة فيها، من أي دور؛ والملاحظة وحدها تُكتب
+select t.expect_error(format($$update public.grades set final_override = 90 where subject_id = %L and student_id = %L$$, t.sj('إعادة مادة 4', :'y27'), t.st('معيد أول', :'y27')), '%مستوفٍ لهذه المادة من 2026-2027%');
+select t.expect_error(format($$update public.grades set kept_year = null, final_override = null where subject_id = %L and student_id = %L$$, t.sj('إعادة مادة 4', :'y27'), t.st('معيد أول', :'y27')), '%ترحيل الطلبة%');
+:as_tv
+select t.expect_error(format($$select public.save_grades(%L, jsonb_build_array(jsonb_build_object('student_id', %L, 'cw_theory', 20)))$$, t.sj('إعادة مادة 4', :'y27'), t.st('معيد أول', :'y27')), '%معيد أول مستوفٍ%');
+select t.ok((select count(*) = 1 and bool_and(cw_theory is null) from public.my_coursework_grades(array[t.sj('إعادة مادة 4', :'y27')]) where kept_year = '2026-2027'), 'the teacher knows who is satisfied, without the mark');
+-- T78: خارج طلبة المادة في متابعة الإنجاز، للتدريسي وللإدارة (في الصف 7: الستة، و«رحيل توأم» من اختبار الترحيل)
+select t.ok((select (n_students, n_kept) = (6, 1) from public.subject_progress where subject_id = t.sj('إعادة مادة 4', :'y27')), 'T78: he is not one of the subject''s students');
+:as_admin
+select t.expect_error(format($$select public.save_grades(%L, jsonb_build_array(jsonb_build_object('student_id', %L, 'special', 'absent')))$$, t.sj('إعادة مادة 4', :'y27'), t.st('معيد أول', :'y27')), '%مستوفٍ%');
+select t.expect_error(format($$delete from public.grades where subject_id = %L and student_id = %L$$, t.sj('إعادة مادة 4', :'y27'), t.st('معيد أول', :'y27')), '%مستوفٍ%');
+select public.save_grades(t.sj('إعادة مادة 4', :'y27'), jsonb_build_array(jsonb_build_object('student_id', t.st('معيد أول', :'y27'), 'note', 'ملاحظة')));
+select t.ok((select (n_students, n_kept, n_cw_complete) = (6, 1, 1) from public.subject_progress where subject_id = t.sj('إعادة مادة 4', :'y27')), 'nor for the administration');
+select t.ok((select (n_students, n_kept) = (7, 0) from public.subject_progress where subject_id = t.sj('إعادة مادة 1', :'y27')), 'but he is in a subject he repeats');
+-- لا يُنقل من صفه ولا تُنقل مادته ما دامت مثبتة
+select t.expect_error(format($$update public.students set shift = 'morning' where id = %L$$, t.st('معيد أول', :'y27')), '%مستوفاة%');
+select t.expect_error(format($$update public.subjects set stage = 4 where id = %L$$, t.sj('إعادة السادسة', :'y27')), '%صف آخر%');
+
+-- قائمة مرسلة أو معتمدة: للجنة والإدارة وحدهما. والغائب مستوفٍ لما اجتازه، والمجتازة بقرار بدرجة 50
+reset role; alter table public.subjects disable trigger user;
+update public.subjects set cw_status = 'submitted' where id = t.sj('إعادة مادة 4', :'y27');
+alter table public.subjects enable trigger user;
+:as_radhead
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s))', $$t.keep('معيد ثانٍ', 60, 'مادة 4')$$), '%مرسلة أو معتمدة%');
+select t.expect_error(format($$select public.release_kept_subjects(jsonb_build_array(jsonb_build_object('student_id', %L, 'subject_id', %L)), 'خطأ')$$, t.st('معيد أول', :'y27'), t.sj('إعادة مادة 4', :'y27')), '%مرسلة أو معتمدة%');
+:as_cmt
+select t.ok(public.keep_passed_subjects(jsonb_build_array(t.keep('معيد ثانٍ', 60, 'مادة 4'), t.keep('معيد ثانٍ', 60, 'مادة 2'), t.keep('معيد قرار', 50, 'مادة 4'))) = 3, 'T73: the absent keeps what he passed, and a mark reached by decision');
+
+-- T70 وT72: نتيجته من كل مواد صفه (المستوفاة مجتازة). رسب ثانية فتبقى المادة من سنة اجتيازها
+reset role; alter table public.subjects disable trigger user; alter table public.grades disable trigger user;
+update public.subjects set status = 'approved', cw_status = 'approved', r2_status = 'approved' where year_id = :'y27' and stage = 3 and shift = 'evening';
+delete from public.subjects where name = 'إعادة مستحدثة';
+insert into public.grades (subject_id, student_id, cw_theory, final_theory, r2_final_theory)
+select t.sj('إعادة مادة ' || j, :'y27'), t.st('معيد أول', :'y27'), 20, 40, null from generate_series(1, 3) j;
+select t.ok((select outcome from public.annual_outcomes(:'y27', :'rad', 3::smallint, 'evening') where student_id = t.st('معيد أول', :'y27')) = 'pass', 'T70: he passes the year');
+update public.grades set final_theory = 10, r2_final_theory = 10 where student_id = t.st('معيد أول', :'y27') and kept_year is null;
+select t.ok((select outcome from public.annual_outcomes(:'y27', :'rad', 3::smallint, 'evening') where student_id = t.st('معيد أول', :'y27')) = 'fail', 'T72: or fails it again');
+select t.ok((select (reason is null) from public.round1_bars where student_id = t.st('معيد أول', :'y27')), 'three of six is not more than half of the class subjects');
+alter table public.subjects enable trigger user; alter table public.grades enable trigger user;
+select t.ok((select jsonb_agg(x ->> 'kept' order by x ->> 'name') = '["2026-2027", null, null, null, "2026-2027", "2026-2027"]'
+             and bool_and(x ->> 'kept' is null or (x -> 'fixed' ->> 'passed')::boolean) from jsonb_array_elements(public.verified_result((select verify_code from public.students where id = t.st('معيد أول', :'y27'))) -> 'subjects') x), 'the verification page says so');
+:as_admin
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max) values (:'y28', :'rad', 3, 'evening', 2, 'إعادة مادة 4', 2, 40, 0, 0);
+select public.add_students(:'y28', :'rad', 3::smallint, 'evening', array['معيد أول']);
+select t.ok(public.keep_passed_subjects(jsonb_build_array(jsonb_build_object('student_id', t.st('معيد أول', :'y28'), 'from_id', t.st('معيد أول', :'y27'), 'subject_id', t.sj('إعادة مادة 4', :'y28'), 'from_subject_id', t.sj('إعادة مادة 4', :'y27'), 'mark', 60))) = 1, 'kept again');
+select t.ok((select (kept_year, kept_subject_id, kept_student_id) = ('2026-2027', t.sj('إعادة مادة 4', :'y'), t.st('معيد أول', :'y')) from public.grades where student_id = t.st('معيد أول', :'y28')), 'from the year he passed it');
+
+-- تغيّر أصل الدرجة بعد التثبيت: يظهر، ثم تُحدَّث بالمراجعة نفسها
+select public.save_grades(t.sj('إعادة مادة 4', :'y'), jsonb_build_array(jsonb_build_object('student_id', t.st('معيد أول', :'y'), 'final_theory', 45)), 'تصحيح جمع');
+select t.ok((select (waiting, stale) = (false, 1) from public.repeater_alerts(:'y27') where full_name = 'معيد أول'), 'a corrected origin shows');
+select t.expect_error(format('select public.keep_passed_subjects(jsonb_build_array(%s))', :'k4'), '%الآن 65، وكانت 60%');
+select t.ok(public.keep_passed_subjects(jsonb_build_array(t.keep('معيد أول', 65, 'مادة 4'))) = 1, 'and is kept again');
+select t.ok((t.kept('معيد أول', 'مادة 4')).final_override = 65, 'with the corrected mark');
+select t.ok(not exists (select 1 from public.repeater_alerts(:'y27') where full_name = 'معيد أول'), 'nothing left to do for him');
+
+-- إلغاء التثبيت بسبب: تعود المادة فارغة ليؤديها
+select t.expect_error(format($$select public.release_kept_subjects(jsonb_build_array(jsonb_build_object('student_id', %L, 'subject_id', %L)), ' ')$$, t.st('معيد أول', :'y27'), t.sj('إعادة مادة 4', :'y27')), '%سبب%');
+select t.expect_error(format($$select public.release_kept_subjects(jsonb_build_array(jsonb_build_object('student_id', %L, 'subject_id', %L)), 'خطأ')$$, t.st('معيد أول', :'y27'), t.sj('إعادة مادة 1', :'y27')), '%ليست مثبتة%');
+select t.ok(public.release_kept_subjects(jsonb_build_array(jsonb_build_object('student_id', t.st('معيد أول', :'y27'), 'subject_id', t.sj('إعادة مادة 4', :'y27')), jsonb_build_object('student_id', t.st('معيد أول', :'y27'), 'subject_id', t.sj('إعادة مادة 5', :'y27'))), 'عليه أن يعيدهما') = 2, 'two released');
+select t.ok((select (g).final_override is null and (g).kept_year is null and (g).kept_subject_id = t.sj('إعادة مادة 4', :'y') and (g).note = 'ملاحظة' from t.kept('معيد أول', 'مادة 4') g), 'nothing remains but the note, and that it was released');
+select t.ok(not exists (select 1 from public.repeater_alerts(:'y27') where full_name = 'معيد أول'), 'what was released on purpose is not waiting');
+select t.ok((select summary = 'معيد أول — عدد المواد: 2' and details ->> 'reason' = 'عليه أن يعيدهما' and jsonb_array_length(details -> 'subjects') = 2 from public.audit_log where action = 'student.release' order by id desc limit 1), 'logged with the reason');
+select t.ok(public.keep_passed_subjects(jsonb_build_array(t.keep('معيد أول', 65, 'مادة 1', 'مادة 4'))) = 1, 'its origin is free for another subject');
+select t.ok(public.release_kept_subjects(jsonb_build_array(jsonb_build_object('student_id', t.st('معيد أول', :'y27'), 'subject_id', t.sj('إعادة مادة 1', :'y27'))), 'مقابل خاطئ') = 1, 'released too');
+
+-- التراجع عن الترحيل لا تمنعه المستوفاة: ليست درجة أُدخلت. وحذف السنة السابقة يُبقي الدرجة وسنتها
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max) values (:'y27', :'rad', 2, 'evening', 2, 'رحيل2 مادة 4', 2, 40, 0, 0);
+select t.ok(public.keep_passed_subjects(jsonb_build_array(jsonb_build_object('student_id', t.st('رحيل يعيد', :'y27'), 'from_id', t.st('رحيل يعيد', :'y'), 'subject_id', t.sj('رحيل2 مادة 4', :'y27'), 'from_subject_id', t.sj('رحيل2 مادة 4', :'y'), 'mark', 60))) = 1, 'the promoted repeater keeps his');
+-- مادة أُضيفت إلى صفه بعد التثبيت (كمواد الفصل الثاني) تعيد التنبيه إن كان قد اجتازها؛ وما رسب فيه لا يعيده، ولا مادة لا مقابل لها
+select t.ok(not exists (select 1 from public.repeater_alerts(:'y27') where full_name = 'رحيل يعيد'), 'he no longer waits either');
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max) values (:'y27', :'rad', 2, 'evening', 1, 'رحيل2 مادة 1', 2, 40, 0, 0);
+select t.ok(not exists (select 1 from public.repeater_alerts(:'y27') where full_name = 'رحيل يعيد'), 'a subject he failed changes nothing');
+insert into public.subjects (year_id, department_id, stage, shift, term, name, units, coursework_max, cw_practical_max, practical_max) values (:'y27', :'rad', 2, 'evening', 2, 'رحيل2 (مادة ٥)', 2, 40, 0, 0);
+select t.ok((select waiting from public.repeater_alerts(:'y27') where full_name = 'رحيل يعيد'), 'a passed one added later does, however its name is typed');
+begin;
+select t.ok(public.undo_promotion(:'y', :'rad', 2::smallint, 'evening') = 2, 'and his promotion can still be undone');
+rollback;
+begin;
+delete from public.academic_years where id = :'y';
+select t.ok((select count(*) = 1 and bool_and(final_override = 60 and kept_subject_id is null and kept_student_id is null) from public.grades where kept_year = '2026-2027' and subject_id = t.sj('رحيل2 مادة 4', :'y27')), 'deleting the earlier year keeps the mark and its year');
+rollback;
+reset role;
+drop function t.st(text, uuid), t.sj(text, uuid), t.keep(text, numeric, text, text, text), t.kept(text, text);
+:as_admin
+delete from public.academic_years where id in (:'y27', :'y28');
+reset role;
+drop function t.promo_class(uuid, uuid, int, text, jsonb);
 
 -- ===== حذف السنة (تسلسلي) =====
 :as_dean

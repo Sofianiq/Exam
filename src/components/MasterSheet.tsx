@@ -9,6 +9,7 @@ import { useSession } from '../app/session'
 import { backend } from '../data'
 import { bandCounts } from '../lib/calc'
 import { CARRIED_LEGEND } from '../lib/carried'
+import { KEPT_LEGEND } from '../lib/kept'
 import { displayName, fmtNum, fmtPct, ofSubjects, studentsText, subjectsText, unitsLabel, yearLabel } from '../lib/format'
 import { STATUS_LABEL, TERM_LABEL } from '../lib/labels'
 import { canManageDepartment } from '../lib/perm'
@@ -73,6 +74,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
   const failCount = countOf('fail')
   const bands = bandCounts(active.map((r) => atYearEnd(r).average), s.settings.grade_scale)
   const updated = rows.some((r) => r.before)
+  const kept = rows.some((r) => r.results.some((x) => x.kept))
   const top = [...active].filter((r) => r.rank != null).sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0)).slice(0, 5)
   const totalUnits = subjects.reduce((a, x) => a + (x.units ?? 0), 0)
   const missingUnits = subjects.some((x) => !x.units)
@@ -187,7 +189,7 @@ export function MasterSheet({ classKey, term }: { classKey: ClassKey; term: Term
               </>
             }
           />
-          <MasterLegend compact={compact} updated={updated} decided={decided} />
+          <MasterLegend compact={compact} updated={updated} kept={kept} decided={decided} />
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-5 py-2.5 text-xs text-muted">
             <Segmented<'table' | 'sheets'>
               size="sm"
@@ -323,7 +325,7 @@ const EMPTY_VALUES = {
 }
 
 /** مفتاح قراءة ألوان ورموز الماستر شيت على الشاشة (وللورقة المطبوعة مفتاحها في MasterPrint) */
-function MasterLegend({ compact, updated, decided }: { compact: boolean; updated: boolean; decided: boolean }) {
+function MasterLegend({ compact, updated, kept, decided }: { compact: boolean; updated: boolean; kept: boolean; decided: boolean }) {
   return (
     <div className="ms-legend border-b border-line px-5 py-2.5">
       <b>مفتاح القراءة:</b>
@@ -357,6 +359,11 @@ function MasterLegend({ compact, updated, decided }: { compact: boolean; updated
           <i className="ms-chip ms-chip-upd" /> {CARRIED_LEGEND}
         </span>
       )}
+      {kept && (
+        <span data-legend-kept>
+          <i className="ms-chip ms-chip-kept" /> {KEPT_LEGEND}
+        </span>
+      )}
       <span>
         <i className="ms-chip ms-chip-fail" /> درجة راسبة
       </span>
@@ -371,6 +378,7 @@ const TONE_CLASS: Record<MsTone, string> = {
   r2: 'ms-t-r2',
   carried: 'ms-t-carry',
   updated: 'ms-t-upd',
+  kept: 'ms-t-kept',
   fail: 'ms-t-fail',
   special: 'ms-t-special',
 }

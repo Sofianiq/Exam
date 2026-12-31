@@ -625,6 +625,7 @@
   --ms-final: color-mix(in srgb, var(--gold) 7%, var(--surface));
   --ms-carrybg: color-mix(in srgb, var(--warning) 28%, var(--surface));
   --ms-updbg: color-mix(in srgb, var(--success) 22%, var(--surface));
+  --ms-keptbg: color-mix(in srgb, var(--text) 9%, var(--surface));
   --ms-failbg: color-mix(in srgb, var(--danger) 13%, var(--surface));
   --ms-sumbg: var(--surface-2);
   --ms-avgbg: var(--gold-soft);
@@ -772,6 +773,9 @@
 }
 .ms tr > td.ms-t-upd {
   background: var(--ms-updbg);
+}
+.ms tr > td.ms-t-kept {
+  background: var(--ms-keptbg);
 }
 .ms tr > td.ms-t-fail {
   background: var(--ms-failbg);
@@ -1000,6 +1004,9 @@
 }
 .ms-chip-upd {
   background: color-mix(in srgb, var(--success) 26%, var(--surface));
+}
+.ms-chip-kept {
+  background: color-mix(in srgb, var(--text) 13%, var(--surface));
 }
 .ms-chip-fail {
   background: color-mix(in srgb, var(--danger) 22%, var(--surface));

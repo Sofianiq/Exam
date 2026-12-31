@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Grade, Settings, Student, Subject } from '../lib/types'
-import { nameKey, runHealthCheck } from './health'
+import { nameKey } from '../lib/parse'
+import { runHealthCheck } from './health'
 
 const settings = {
   pass_mark: 50,

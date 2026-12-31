@@ -76,6 +76,7 @@ export function withoutMarks({ subjects, ...v }: MarkedResult): VerifiedResult {
       approved: x.approved,
       ...rounds(x, s),
       fixed: x.approved && x.override != null ? { label: gradeLabel(roundGrade(x.override), s.grade_scale)!, passed: roundGrade(x.override) >= s.pass_mark } : null,
+      kept: x.kept ?? null,
       by_decision: x.by_decision,
       r2_by_decision: x.r2_by_decision,
       carried: x.carried ? { year: x.carried.year, ...rounds(x.carried, s) } : null,

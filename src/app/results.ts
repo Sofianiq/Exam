@@ -86,8 +86,8 @@ export function buildClassResults(subjects: Subject[], students: Student[], grad
   // امتحان تحميل لاحق لا يغيّر ترتيب بقية الطلبة
   const ranks = rankDescending(active.map((r) => atYearEnd(r)).map((x) => (RANKED_STATUSES.includes(x.status) ? x.average : null)))
   active.forEach((r, i) => (r.rank = ranks[i]))
-  // إحصاء المادة كذلك: لا تغيّره امتحانات التحميل اللاحقة (CLAUDE.md القسم 3-أ البند 4)
-  const subjectStats = subs.map((_, j) => finalStats(active.map((r) => r.results[j].carried?.before ?? r.results[j])))
+  // إحصاء المادة كذلك: لا تغيّره امتحانات التحميل اللاحقة (CLAUDE.md القسم 3-أ البند 4)، ولا يدخله من هو مستوفٍ لها ولم يؤدها (القسم 3-هـ البند 8)
+  const subjectStats = subs.map((_, j) => finalStats(active.map((r) => r.results[j].carried?.before ?? r.results[j]).filter((r) => !r.kept)))
   return { subjects: subs, rows, subjectStats }
 }
 
@@ -163,7 +163,8 @@ export function rowFromVerified(x: VerifiedSubject): RowResult {
 
 /** يحوّل نتيجة مادة معتمدة (من صفحة التحقق، بتقديرها دون درجتها) إلى صيغة RowResult لتُحسب الحالة بقواعد النظام نفسها */
 function verifiedRow(x: VerifiedSubject): RowResult {
-  const complete = x.approved && (x.special != null || x.label != null)
+  const kept = x.approved ? (x.kept ?? undefined) : undefined
+  const complete = x.approved && (x.special != null || x.label != null || kept != null)
   const passed = x.special != null ? false : x.label != null ? x.passed : null
   const needsR2 = complete && (x.special != null || x.passed === false)
   const r2Complete = x.r2_approved && (x.r2_special != null || x.r2_label != null)
@@ -201,6 +202,7 @@ function verifiedRow(x: VerifiedSubject): RowResult {
     finalBelowMin: false,
     byDecision,
     overridden: fixed != null,
+    ...(kept ? { kept } : {}),
   }
 }
 

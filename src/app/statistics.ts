@@ -47,7 +47,7 @@ export interface Band {
 
 export interface SubjectStat {
   subject: Subject
-  /** الطلبة المسجلون (المستمرون) */
+  /** الطلبة المسجلون (المستمرون) الذين يؤدون المادة هذه السنة */
   students: number
   complete: number
   pass: number
@@ -217,7 +217,9 @@ const countsOf = (rows: StudentResultRow[]) => {
   return finish(c)
 }
 
-function subjectStat(subject: Subject, rows: StudentResultRow[], j: number, settings: Settings): SubjectStat {
+function subjectStat(subject: Subject, all: StudentResultRow[], j: number, settings: Settings): SubjectStat {
+  // المستوفي للمادة من سنة سابقة لم يؤدها في هذه السنة، فلا يُعدّ من طلبتها (CLAUDE.md القسم 3-هـ البند 8)
+  const rows = all.filter((r) => !r.results[j].kept)
   const results = rows.map((r) => r.results[j])
   // الراسب في الدور الأول لا يُحال إلى الدور الثاني في أي مادة
   const second = rows.filter((r) => !r.summary.bar).map((r) => r.results[j]).filter((r) => r.complete && r.needsR2)

@@ -25,8 +25,11 @@ import type { AppealStatus, GradeAppeal,
   GradeRowInput,
   GrantInput,
   GrantKey,
+  KeptKey,
+  KeptRow,
   Profile,
   PromotionRow,
+  RepeaterAlert,
   Round,
   Settings,
   Student,
@@ -62,7 +65,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 17
+export const SCHEMA_VERSION = 18
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -112,6 +115,15 @@ export interface Backend {
   promoteStudents(fromYearId: string, toYearId: string, rows: PromotionRow[], seen: string[]): Promise<number>
   /** التراجع عن ترحيل صف (بصفه في السنة المنتهية)، ما لم تُدخل درجة لأحد طلبته في السنة الجديدة. يعيد عدد من حُذفوا */
   undoPromotion(from: ClassKey): Promise<number>
+  /**
+   * تثبيت المواد المستوفاة للراسبين المعيدين (CLAUDE.md القسم 3-هـ): كلها أو لا شيء. تُرفض إن خالفت درجةٌ أصلها المعتمد،
+   * وما أُدخل للطالب في المادة هذه السنة يُمسح وتبقى قيمته في سجل العمليات. يعيد عددها
+   */
+  keepPassed(rows: KeptRow[]): Promise<number>
+  /** إلغاء تثبيت مواد مع ذكر السبب: تعود فارغة ليؤديها الطالب. يعيد عددها */
+  releaseKept(keys: KeptKey[], reason: string): Promise<number>
+  /** المعيدون في السنة الذين لم تُثبَّت موادهم المستوفاة، أو تغيّر أصل ما ثُبّت لهم */
+  repeaterAlerts(yearId: string): Promise<RepeaterAlert[]>
 
   listSubjects(f: SubjectFilter): Promise<Subject[]>
   getSubject(id: string): Promise<Subject | null>

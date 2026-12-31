@@ -20,6 +20,8 @@ export interface DraftRow {
   decision: number | null
   r2_decision: number | null
   final_override: number | null
+  /** مستوفٍ للمادة من هذه السنة السابقة: لا تُدخل له فيها درجة (CLAUDE.md القسم 3-هـ) */
+  kept_year: string | null
 }
 
 export interface ParsedRow {
@@ -41,6 +43,7 @@ const EMPTY: DraftRow = {
   decision: null,
   r2_decision: null,
   final_override: null,
+  kept_year: null,
 }
 const str = (n: number | null | undefined) => (n == null ? '' : String(n))
 
@@ -59,6 +62,7 @@ export const toDraft = (g?: Grade): DraftRow =>
         decision: g.decision ?? null,
         r2_decision: g.r2_decision ?? null,
         final_override: g.final_override ?? null,
+        kept_year: g.kept_year ?? null,
       }
     : { ...EMPTY }
 
@@ -78,6 +82,7 @@ export function parseDraft(subject: Subject, d: DraftRow, settings: Settings): P
     decision: d.decision,
     r2_decision: d.r2_decision,
     final_override: d.final_override,
+    kept_year: d.kept_year,
   }
   const errors: ParsedRow['errors'] = {}
   for (const c of componentsOf(subject)) {
@@ -315,7 +320,8 @@ export function useGradeEditor({ subject, students, grades, settings, reason, on
     const patches: [string, Partial<DraftRow>][] = []
     const conflicts: RecoverableDrafts['conflicts'] = []
     for (const [id, row] of Object.entries(previous.rows)) {
-      if (!known.has(id)) continue
+      // ومن صار مستوفياً للمادة بعدها لا تُستعاد له درجة فيها
+      if (!known.has(id) || gmap.get(id)?.kept_year) continue
       const server = toDraft(gmap.get(id))
       const r = reconcile(row, server)
       for (const field of r.conflicts) conflicts.push({ studentId: id, field, mine: row.draft[field], current: server[field] })
