@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ExternalLink, IdCard, KeyRound, Printer, RefreshCw, Save, Send, Smartphone, Undo2, UserPlus, Users, Eye, EyeOff, Search, History, Link2, ShieldCheck } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { PORTAL_ITEMS, buildPortalSnapshots, isStalePublication, portalLoginUrl, publishBlocker } from '../app/portal'
 import { printPage, usePrinting } from '../app/print'
 import { useSession } from '../app/session'
@@ -11,9 +11,14 @@ import { Button, Callout, Card, CardHeader, EmptyState, Field, Input, LoadingBlo
 import { backend } from '../data'
 import { counted, fmtDateTime, ofStudents, studentsText, yearLabel } from '../lib/format'
 import { SHIFT_LABEL, stageLabel } from '../lib/labels'
+import { canPublishAnnouncements } from '../app/announcements'
+import { useSchemaOutdated } from '../app/queries'
+import { parseExams } from '../lib/examText'
 import { canViewAll } from '../lib/perm'
+import { collegeNow, examCount, examsText } from '../lib/schedule'
 import { WithholdDialog } from '../components/WithholdDialog'
 import type { ClassKey, PortalCard, PortalChange, PortalClassInfo, PortalHistoryReport, PortalKind, PortalOverview, PortalPublication, PortalTerm, PortalWithheld } from '../lib/types'
+import type { FromNotice } from './AnnouncementsPage'
 import { NotFoundPage } from './NotFoundPage'
 
 export function PortalPage() {
@@ -728,7 +733,10 @@ function PublishCell({
 }
 
 function SettingsCard({ ov, onSaved }: { ov: PortalOverview; onSaved: () => unknown }) {
+  const s = useSession()
+  const nav = useNavigate()
   const toast = useToast()
+  const outdated = useSchemaOutdated(true, 21)
   const suggested = useMemo(() => (/\.github\.io$/.test(window.location.hostname) ? `${window.location.origin}/student-results/` : ''), [])
   const [enabled, setEnabled] = useState(ov.settings.enabled)
   const [url, setUrl] = useState(ov.settings.portal_url ?? '')
@@ -739,6 +747,7 @@ function SettingsCard({ ov, onSaved }: { ov: PortalOverview; onSaved: () => unkn
     setUrl(ov.settings.portal_url ?? '')
     setNotice(ov.settings.notice ?? '')
   }, [ov.settings])
+  const exams = useMemo(() => examCount(parseExams(notice, s.departments, collegeNow().d).sessions), [notice, s.departments])
   const dirty = enabled !== ov.settings.enabled || url.trim() !== (ov.settings.portal_url ?? '') || notice.trim() !== (ov.settings.notice ?? '')
   const save = async () => {
     const u = url.trim()
@@ -783,9 +792,20 @@ function SettingsCard({ ov, onSaved }: { ov: PortalOverview; onSaved: () => unkn
             </button>
           )}
         </div>
-        <Field label="رسالة للطلبة (اختياري)" hint="تظهر في الصفحة الرئيسية للبوابة، مثل موعد إعلان النتائج">
-          <Textarea rows={5} value={notice} onChange={(e) => setNotice(e.target.value)} placeholder="مثال: تُعلن نتائج الفصل الأول يوم الخميس القادم بإذن الله." />
-        </Field>
+        <div className="space-y-3">
+          <Field label="رسالة للطلبة (اختياري)" hint="سطر ثابت في الصفحة الرئيسية للبوابة. للأخبار والمواعيد وجداول الامتحانات: صفحة الإعلانات">
+            <Textarea rows={5} value={notice} onChange={(e) => setNotice(e.target.value)} placeholder="مثال: تُعلن نتائج الفصل الأول يوم الخميس القادم بإذن الله." />
+          </Field>
+          {/* نص طويل أو جدول امتحانات مكانه الإعلانات: عنوان وتاريخ و«جديد»، وكل طالب يرى امتحانه */}
+          {canPublishAnnouncements(s.profile) && !outdated && (exams > 0 || notice.trim().length > 160) && (
+            <Callout tone="info" title={exams ? `في النص ${examsText(exams)}` : 'هذا النص أنسب إعلاناً'}>
+              <p>{exams ? 'يمكن نشره جدولاً يرى فيه كل طالب امتحان مرحلته وقسمه وحده.' : 'الإعلان يظهر للطالب بعنوان وتاريخ وعلامة «جديد»، ويُعرف كم طالباً اطّلع عليه.'}</p>
+              <Button size="sm" variant="primary" className="mt-2" onClick={() => nav('/announcements', { state: { notice: { ...ov.settings, notice } } satisfies FromNotice })}>
+                {exams ? 'تحويله إلى جدول امتحانات' : 'تحويله إلى إعلان'}
+              </Button>
+            </Callout>
+          )}
+        </div>
       </div>
     </Card>
   )

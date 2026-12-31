@@ -524,7 +524,7 @@ export function Modal({
   title: ReactNode
   children: ReactNode
   footer?: ReactNode
-  size?: 'sm' | 'md' | 'lg' | 'xl'
+  size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl'
   dismissable?: boolean
 }) {
   const panel = useRef<HTMLDivElement>(null)
@@ -586,6 +586,7 @@ export function Modal({
           size === 'md' && 'sm:max-w-lg',
           size === 'lg' && 'sm:max-w-2xl',
           size === 'xl' && 'sm:max-w-4xl',
+          size === '2xl' && 'sm:max-w-6xl',
         )}
       >
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3">

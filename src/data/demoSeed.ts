@@ -62,12 +62,14 @@ export interface DemoDB {
   audit: AuditEntry[]
   curriculum: CurriculumItem[]
   announcements: Announcement[]
+  /** كم طالباً اطّلع على النسخة الأخيرة من الإعلان (لا بوابة في الوضع التجريبي) */
+  views: Record<string, number>
   portal: DemoPortal
   auditSeq: number
   sessionUserId: string | null
 }
 
-export const DEMO_VERSION = 16
+export const DEMO_VERSION = 17
 export const DEMO_PASSWORD = '123456'
 
 function mulberry32(seed: number) {
@@ -445,6 +447,29 @@ export function createDemoDB(): DemoDB {
       created_at: iso(60 * 2),
       updated_at: iso(60 * 2),
     },
+    {
+      id: 'an-3',
+      title: 'استلام هويات الطلبة',
+      body: 'تُسلَّم الهويات الجديدة في شعبة التسجيل خلال أوقات الدوام الرسمي.\n\nالمستمسكات المطلوبة\n• الهوية القديمة\n• صورة شخصية حديثة عدد 2',
+      level: 'important',
+      department_id: null,
+      audience: 'students',
+      pinned: false,
+      expires_at: null,
+      kind: 'general',
+      stages: [1],
+      shift: null,
+      publish_at: null,
+      link_url: null,
+      link_label: null,
+      schedule: null,
+      revision: 1,
+      revised_at: null,
+      created_by: 'u-dean',
+      created_by_name: 'أ.د. خالد عبد الرحمن السامرائي',
+      created_at: iso(60 * 30),
+      updated_at: iso(60 * 30),
+    },
   ]
 
   // طلبات إعادة نظر تجريبية (أسماء وهمية) لتظهر صفحة «طلبات إعادة النظر» بمحتوى
@@ -514,6 +539,7 @@ export function createDemoDB(): DemoDB {
     audit,
     curriculum,
     announcements,
+    views: { 'an-3': 31 },
     portal: {
       settings: { enabled: true, portal_url: null, exam_url: null, notice: null, appeals_open: true, appeals_note: 'تُقبل الطلبات خلال أسبوع من إعلان النتائج.' },
       accounts: {},

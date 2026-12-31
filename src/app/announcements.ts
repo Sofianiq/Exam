@@ -18,8 +18,8 @@ export const canEditAnnouncement = (p: Profile, a: Announcement) => isSuper(p) |
 export const useAnnouncements = (enabled = true) =>
   useQuery({ queryKey: ['announcements'], queryFn: () => backend.listAnnouncements(), enabled, refetchInterval: 5 * 60_000 })
 
-/** الإعلانات النافذة (غير المنتهية) — المنتهية تبقى ظاهرة لكاتبها والإدارة في صفحة الإعلانات فقط */
-export const isActive = (a: Announcement) => !a.expires_at || new Date(a.expires_at) > new Date()
+/** الإعلانات النافذة: حان نشرها ولم تنتهِ. غيرها يظهر لكاتبها والإدارة في صفحة الإعلانات فقط */
+export const isActive = (a: Announcement) => (!a.expires_at || new Date(a.expires_at) > new Date()) && (!a.publish_at || new Date(a.publish_at) <= new Date())
 /** إعلانات الطلبة تظهر في بوابة الطالب، فلا تُحسب ضمن تنبيهات مستخدمي نظام اللجنة */
 export const isForStaff = (a: Announcement) => a.audience !== 'students'
 

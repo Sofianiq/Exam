@@ -1,0 +1,225 @@
+/* معاينة الإعلان كما يراه الطالب: ألوان بوابة الطالب ومقاساتها (src/styles في مستودعها)، لا ألوان نظام اللجنة. فاتحة دائماً */
+.pp {
+  --field: #064a33;
+  --leaf: #0a5a40;
+  --page: #f7f5ee;
+  --raised: #fffefa;
+  --ink: #12241c;
+  --soft: #4f6057;
+  --rule: #dcdacd;
+  --line-strong: #76806f;
+  --warn: #a03f00;
+  --bad: #9c2f22;
+  --light: #e0ae38;
+  --peak: 78px;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 320px;
+  height: 600px;
+  margin-inline: auto;
+  overflow: hidden;
+  border: 7px solid #1c211e;
+  border-radius: 32px;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.pp-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 50px;
+  padding: 8px 14px 4px;
+  color: #fff;
+}
+.pp-bar b {
+  font-weight: 700;
+}
+.pp-bar img {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+.pp-page {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.pp-edge {
+  position: absolute;
+  z-index: 1;
+  inset: 0 0 auto;
+  width: 100%;
+  height: var(--peak);
+  overflow: visible;
+  color: var(--light);
+  pointer-events: none;
+}
+.pp-gate {
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--page);
+  padding-bottom: 24px;
+}
+.pp-arch {
+  padding: calc(var(--peak) * 0.93 - 24px) 18px 0;
+  text-align: center;
+}
+.pp-eyebrow {
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 500;
+}
+.pp-headline {
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-wrap: balance;
+}
+.pp-headline.is-long {
+  font-size: 17px;
+  line-height: 1.5;
+}
+.pp-meta {
+  margin-top: 2px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.pp-tag {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--page);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.pp-facts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 6px;
+  margin-top: 10px;
+  overflow: clip;
+}
+.pp-facts > div {
+  flex: 1 1 auto;
+  margin-inline-start: -1px;
+  padding-inline: 7px;
+  border-inline-start: 1px solid var(--rule);
+}
+.pp-facts:has(> :nth-child(4):last-child) > div {
+  flex-basis: 40%;
+}
+.pp-facts dt {
+  color: var(--soft);
+  font-size: 12px;
+}
+.pp-facts dd {
+  font-size: 15.5px;
+  font-weight: 700;
+}
+.pp-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 14px -4px 0;
+  padding: 10px;
+  border: 1.5px solid var(--field);
+  border-radius: 12px;
+  background: var(--field);
+  color: #fff;
+  font-weight: 700;
+}
+.pp-btn.is-quiet {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+}
+.pp-block {
+  padding: 18px 14px 0;
+}
+.pp-block > h4 {
+  padding-bottom: 4px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.pp-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 8px;
+  border-top: 1px solid var(--rule);
+  line-height: 1.45;
+}
+.pp-row small {
+  display: block;
+  color: var(--soft);
+  font-size: 12px;
+}
+.pp-row small.is-warn,
+.pp-warn {
+  color: var(--warn);
+  font-weight: 500;
+}
+.pp-bad {
+  color: var(--bad);
+  font-weight: 700;
+}
+.pp-tile {
+  flex: none;
+  min-width: 60px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: 11px;
+  background: var(--raised);
+  text-align: center;
+}
+.pp-tile span {
+  display: block;
+  padding: 1px 5px;
+  background: var(--leaf);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+}
+.pp-tile b {
+  display: block;
+  padding: 3px 5px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.pp-tile.is-off span {
+  background: transparent;
+  color: var(--soft);
+}
+.pp-text {
+  display: grid;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+.pp-text p {
+  white-space: pre-line;
+}
+.pp-text h5 {
+  margin-bottom: -4px;
+  font-size: 16px;
+  font-weight: 700;
+}
+.pp-text ul {
+  list-style: disc;
+}
+.pp-text ol {
+  list-style: decimal;
+}
+.pp-text :is(ul, ol) {
+  display: grid;
+  gap: 3px;
+  padding-inline-start: 22px;
+}

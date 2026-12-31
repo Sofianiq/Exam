@@ -289,6 +289,37 @@ describe('DemoBackend', () => {
     expect((await b.listAnnouncements()).map((a) => a.title)).toContain('لقسم صحة المجتمع')
   })
 
+  it('إعلانات الطلبة: الجدول لقسم من ينشره، والمجدول لا يظهر قبل وقته، والتعديل المنبَّه إليه يعيد العدّ', async () => {
+    const base = { body: '', level: 'info' as const, pinned: false, expires_at: null, audience: 'students' as const }
+    const exams = (dept: string) => [{ d: '2027-01-02', t: '09:00', rows: [{ dept, stage: 1, name: '  كيمياء  عامة ' }, { dept, stage: 1, name: ' ' }] }]
+    await login('cht.head')
+    await expect(b.saveAnnouncement({ ...base, title: 'جدول', kind: 'exams', department_id: 'd-cht', schedule: exams('d-ans') })).rejects.toThrow(/لقسم آخر/)
+    await expect(b.saveAnnouncement({ ...base, title: 'جدول', kind: 'exams', department_id: 'd-cht', schedule: [] })).rejects.toThrow(/امتحاناً واحداً/)
+    await b.saveAnnouncement({ ...base, title: 'جدول القسم', kind: 'exams', department_id: 'd-cht', stages: [2], schedule: exams('d-cht') })
+    const [mine] = (await b.listAnnouncements()).filter((a) => a.title === 'جدول القسم')
+    expect(mine).toMatchObject({ kind: 'exams', stages: null, revision: 1, schedule: [{ rows: [{ name: 'كيمياء عامة' }] }] })
+    // المقرر يعدّ طلبة قسمه وحدهم
+    const classes = await b.announcementAudience()
+    expect(new Set(classes.map((c) => c.department_id))).toEqual(new Set(['d-cht']))
+    expect((await b.announcementReach()).find((r) => r.id === mine.id)).toEqual({ id: mine.id, accounts: classes.reduce((n, c) => n + c.accounts, 0), seen: 0 })
+    await login('admin')
+    await b.saveAnnouncement({ ...base, title: 'لاحقاً', audience: 'all', department_id: null, publish_at: new Date(Date.now() + 3600_000).toISOString() })
+    expect((await b.listAnnouncements()).some((a) => a.title === 'لاحقاً')).toBe(true)
+    await expect(b.saveAnnouncement({ ...base, title: 'رابط', department_id: null, link_url: 'javascript:1' })).rejects.toThrow(/https/)
+    const { id, title, body, level, pinned, expires_at, audience, department_id, kind, schedule } = mine
+    await b.saveAnnouncement({ id, title, body, level, pinned, expires_at, audience, department_id, kind, schedule, revision: 5 })
+    expect((await b.listAnnouncements()).find((a) => a.id === id)).toMatchObject({ revision: 2, revised_at: expect.any(String) })
+    // السجل يذكر الامتحان الذي تغيّر وحده
+    await b.saveAnnouncement({ id, title, body, level, pinned, expires_at, audience, department_id, kind, schedule: [{ ...schedule![0], t: '11:00' }] })
+    expect((await b.listAudit({ action: 'announcement.update', limit: 1 }))[0].details).toEqual({ old: { schedule: '2027-01-02 09:00 · تقنيات صحة المجتمع · المرحلة 1 · كيمياء عامة' }, new: { schedule: '2027-01-02 11:00 · تقنيات صحة المجتمع · المرحلة 1 · كيمياء عامة' } })
+    // تعديل من نسخة أقدم للموقع لا يعرف الجدول: يبقى كما هو
+    await b.saveAnnouncement({ id, title: 'جدول القسم', body, level, pinned, expires_at, audience, department_id })
+    expect((await b.listAnnouncements()).find((a) => a.id === id)).toMatchObject({ kind: 'exams', revision: 2, schedule: [{ d: '2027-01-02' }] })
+    await login('ans01')
+    expect((await b.listAnnouncements()).map((a) => a.title)).not.toContain('لاحقاً')
+    expect(await b.announcementReach()).toEqual([])
+  })
+
   it('applies the ministerial (تقويمية) rule in the demo data', async () => {
     await login('dean')
     const subs = await b.listSubjects({ year_id: 'y-2026', department_id: 'd-cht' })

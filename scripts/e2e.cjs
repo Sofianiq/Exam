@@ -227,6 +227,7 @@ async function main() {
   await login('العميد')
   await page.click('aside a:has-text("الإعلانات")')
   await page.click('button:has-text("إعلان جديد")')
+  await page.click('[role="dialog"] [role=tab]:has-text("مستخدمو النظام")')
   await page.locator('[role="dialog"] input').first().pressSequentially('تمديد موعد إدخال الدرجات', { delay: 15 })
   await page.locator('[role="dialog"] textarea').pressSequentially('يُمدد الإدخال حتى نهاية الأسبوع.', { delay: 10 })
   assert((await page.locator('[role="dialog"] input').first().inputValue()) === 'تمديد موعد إدخال الدرجات', 'typing in a dialog keeps the cursor in the same field')

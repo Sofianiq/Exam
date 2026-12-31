@@ -165,6 +165,22 @@ export const GRADE_FIELD_LABEL: Record<string, string> = {
 }
 
 /** أسماء حقول بقية السجلات (الطلبة، المواد، الحسابات، الإعدادات) كما تظهر في سجل العمليات */
+/** حقول الإعلان: «العنوان» لا «اللقب» */
+export const ANNOUNCEMENT_FIELD_LABEL: Record<string, string> = {
+  title: 'العنوان',
+  body: 'النص',
+  level: 'الأهمية',
+  audience: 'يظهر لـ',
+  kind: 'النوع',
+  pinned: 'مثبت',
+  publish_at: 'وقت النشر',
+  expires_at: 'ينتهي عرضه',
+  link_url: 'الرابط',
+  link_label: 'اسم الرابط',
+  schedule: 'الجدول',
+  revision: 'تنبيه الطلبة',
+}
+
 export const RECORD_FIELD_LABEL: Record<string, string> = {
   full_name: 'الاسم',
   status: 'الحالة',

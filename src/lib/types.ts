@@ -468,6 +468,32 @@ export type R2Component = 'r2_final_practical' | 'r2_final_theory'
 export type AnnouncementLevel = 'info' | 'important' | 'urgent'
 export type AnnouncementAudience = 'all' | 'teachers' | 'heads' | 'students'
 
+/** إعلان عام، أو موعد بتاريخ ووقت، أو جدول امتحانات يرى منه كل طالب امتحانات مرحلته */
+export type AnnouncementKind = 'general' | 'event' | 'exams'
+
+/** التاريخ «2027-01-02» والوقت «09:00» كما كُتبا، بتوقيت الكلية */
+export interface When {
+  d: string
+  t?: string | null
+}
+export interface ExamRow {
+  /** فارغ في ما لُصق ولم يُعرف قسمه؛ لا يُنشر حتى يُحدَّد */
+  dept: string
+  stage: number
+  name: string
+  place?: string | null
+  /** موعده قبل أن يتغيّر: يظهر للطالب مع الموعد الجديد */
+  was?: When | null
+}
+/** امتحانات في تاريخ ووقت واحد. وللموعد عنصر واحد بلا صفوف */
+export interface ScheduleSession extends When {
+  shift?: Shift | null
+  place?: string | null
+  /** أُجّلت امتحاناته إلى إشعار آخر: لا موعد لها حتى يُعلن */
+  off?: boolean
+  rows?: ExamRow[]
+}
+
 export interface Announcement {
   id: string
   title: string
@@ -478,13 +504,44 @@ export interface Announcement {
   audience: AnnouncementAudience
   pinned: boolean
   expires_at: string | null
+  /** ما يلي غير موجود قبل تحديث قاعدة البيانات إلى الإصدار 21 */
+  kind?: AnnouncementKind
+  /** إعلان الطلبة: مراحل بعينها، أو دراسة بعينها. null = الكل */
+  stages?: number[] | null
+  shift?: Shift | null
+  /** لا يظهر قبله. null = من وقت حفظه */
+  publish_at?: string | null
+  link_url?: string | null
+  link_label?: string | null
+  schedule?: ScheduleSession[] | null
+  /** يزيد حين يُطلب تنبيه الطلبة إلى التعديل */
+  revision?: number
+  revised_at?: string | null
   created_by: string | null
   created_by_name: string | null
   created_at: string
   updated_at: string
 }
 
-export type AnnouncementInput = Pick<Announcement, 'title' | 'body' | 'level' | 'department_id' | 'audience' | 'pinned' | 'expires_at'> & { id?: string }
+export type AnnouncementInput = Pick<Announcement, 'title' | 'body' | 'level' | 'department_id' | 'audience' | 'pinned' | 'expires_at'> &
+  Partial<Pick<Announcement, 'kind' | 'stages' | 'shift' | 'publish_at' | 'link_url' | 'link_label' | 'schedule' | 'revision'>> & { id?: string }
+
+/** كم طالباً يصله الإعلان، وكم منهم اطّلع على نسخته الأخيرة */
+export interface AnnouncementReach {
+  id: string
+  accounts: number
+  seen: number
+}
+/** طلبة الصف الذين يصلهم الإعلان، ومن لا يصله لأنه بلا حساب في البوابة */
+export interface AnnouncementClass {
+  department_id: string
+  stage: number
+  shift: Shift
+  accounts: number
+  /** آخر سجل لهم في سنة سابقة: يصلهم الإعلان العام وحده، لا الجدول ولا إعلان مرحلة */
+  former: number
+  missing: number
+}
 
 /** نتيجة مادة في دوريها كما تصل إلى صفحة التحقق: التقدير وهل اجتازها، دون الدرجة */
 export interface VerifiedRounds {
