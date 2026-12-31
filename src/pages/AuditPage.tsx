@@ -4,13 +4,14 @@ import { useState } from 'react'
 import { useSession } from '../app/session'
 import { useToast } from '../components/feedback'
 import { LoadError, failedQueries } from '../components/LoadError'
-import { Button, Card, EmptyState, LoadingBlock, PageHeader, Select, StatusMark } from '../components/ui'
+import { Button, Card, EmptyState, LoadingBlock, PageHeader, Select, StatusMark, cx } from '../components/ui'
 import { backend } from '../data'
 import { SCOPE_LABEL, letterDate } from '../lib/decisions'
 import { fmtDateTime, fmtNum, withYears } from '../lib/format'
-import { ACTION_LABEL, GENDER_LABEL, GRADE_FIELD_LABEL, OUTCOME_LABEL, RECORD_FIELD_LABEL, ROLE_LABEL, SHIFT_LABEL, SPECIAL_LABEL, STATUS_LABEL, STUDENT_STATUS_LABEL, stageShort } from '../lib/labels'
+import { AUDIENCE_LABEL, LEVEL_LABEL } from '../app/announcements'
+import { ACTION_LABEL, ANNOUNCEMENT_FIELD_LABEL, GENDER_LABEL, GRADE_FIELD_LABEL, OUTCOME_LABEL, RECORD_FIELD_LABEL, ROLE_LABEL, SHIFT_LABEL, SPECIAL_LABEL, STATUS_LABEL, STUDENT_STATUS_LABEL, stageShort } from '../lib/labels'
 import { canSeeAudit } from '../lib/perm'
-import type { AuditEntry, MarkDecision, PromotionRow, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from '../lib/types'
+import type { AnnouncementAudience, AnnouncementLevel, AuditEntry, MarkDecision, PromotionRow, Role, Shift, SpecialCode, StudentStatus, SubjectStatus } from '../lib/types'
 import { NotFoundPage } from './NotFoundPage'
 
 const CATEGORIES: { value: string; label: string }[] = [
@@ -211,7 +212,7 @@ function changesOf(a: AuditEntry): Change[] {
   if (!d) return []
   const diff = (old: Vals, next: Vals, who?: string): Change[] => {
     const order = isGrade(a) ? Object.keys(GRADE_FIELD_LABEL) : [...new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])]
-    return order.filter((k) => !NOISE.has(k) && !same(old?.[k], next?.[k])).map((k) => ({ who, field: k, old: old?.[k], next: next?.[k] }))
+    return order.filter((k) => !NOISE.has(k) && !same(old?.[k], next?.[k])).map((k) => ({ who, field: a.action.startsWith(ANN) ? ANN + k : k, old: old?.[k], next: next?.[k] }))
   }
   if (Array.isArray(d.changes)) return d.changes.flatMap((c) => diff(c.old, c.new, c.name))
   // درجات القرار: كل طالب ومادة، والدرجة قبل القرار وبعده (وعند الإلغاء تعود كما كانت)
@@ -236,10 +237,21 @@ function changesOf(a: AuditEntry): Change[] {
   return []
 }
 
-const fieldLabel = (k: string) => GRADE_FIELD_LABEL[k] ?? RECORD_FIELD_LABEL[k] ?? k
+const ANN = 'announcement.'
+const fieldLabel = (k: string) => (k.startsWith(ANN) ? (ANNOUNCEMENT_FIELD_LABEL[k.slice(ANN.length)] ?? RECORD_FIELD_LABEL[k.slice(ANN.length)] ?? k) : (GRADE_FIELD_LABEL[k] ?? RECORD_FIELD_LABEL[k] ?? k))
 function fmtVal(k: string, v: unknown, deptName?: (id: string) => string | undefined): string {
   if (v == null || v === '') return '—'
   if (typeof v === 'boolean') return v ? 'نعم' : 'لا'
+  if (k.startsWith(ANN)) {
+    const f = k.slice(ANN.length)
+    const t = String(v)
+    if (f === 'level') return LEVEL_LABEL[t as AnnouncementLevel] ?? t
+    if (f === 'audience') return AUDIENCE_LABEL[t as AnnouncementAudience] ?? t
+    if (f === 'kind') return { general: 'إعلان', event: 'موعد', exams: 'جدول امتحانات' }[t] ?? t
+    if (f === 'publish_at' || f === 'expires_at') return fmtDateTime(t)
+    if (f === 'revision') return Number(v) > 1 ? 'نُبّهوا إلى التعديل' : '—'
+    return fmtVal(f, v, deptName)
+  }
   if (k === 'approved_round') return ['غير معتمدة', 'معتمدة (الدور الأول)', 'معتمدة (الدور الثاني)'][Number(v)] ?? '—'
   if (k === 'round') return v === 2 ? 'الثاني' : 'الأول'
   if (typeof v === 'number') return k === 'stage' ? stageShort(v) : fmtNum(v)
@@ -277,7 +289,7 @@ function Changes({ list, reason, deptName }: { list: Change[]; reason: string; d
   return (
     <div className="mt-1.5 flex flex-wrap gap-1.5 ps-0 text-xs sm:ps-39" data-audit-changes>
       {list.map((c, i) => (
-        <span key={i} className="rounded-md bg-surface-2 px-2 py-0.5">
+        <span key={i} className={cx('rounded-md bg-surface-2 px-2 py-0.5', c.field === `${ANN}schedule` && 'whitespace-pre-line')}>
           {c.who && <span className="text-muted">{c.who} — </span>}
           {fieldLabel(c.field)}: <span className="text-danger line-through">{fmtVal(c.field, c.old, deptName)}</span> ← <b className="text-success">{fmtVal(c.field, c.next, deptName)}</b>
         </span>

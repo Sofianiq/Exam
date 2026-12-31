@@ -9,7 +9,9 @@ import type { AppealStatus, GradeAppeal,
   AcademicYear,
   AccountInput,
   Announcement,
+  AnnouncementClass,
   AnnouncementInput,
+  AnnouncementReach,
   AccountUpdate,
   AuditEntry,
   AuditFilter,
@@ -65,7 +67,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 20
+export const SCHEMA_VERSION = 21
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -177,6 +179,10 @@ export interface Backend {
   listAnnouncements(): Promise<Announcement[]>
   saveAnnouncement(a: AnnouncementInput): Promise<void>
   deleteAnnouncement(id: string): Promise<void>
+  /** لإعلانات الطلبة التي يقرؤها الناشر: كم طالباً يصله كل منها، وكم اطّلع عليه */
+  announcementReach(): Promise<AnnouncementReach[]>
+  /** طلبة كل صف: من يصلهم الإعلان، ومن هم بلا حساب في البوابة (المقرر: قسمه) */
+  announcementAudience(): Promise<AnnouncementClass[]>
 
   /**
    * درجات المواد (حسب الصلاحية)، ومعها آخر امتحان تحميل معتمد (Grade.carried).

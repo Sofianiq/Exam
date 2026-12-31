@@ -86,7 +86,7 @@ select t.ok((select count(*) from public.students where department_id = :'rad') 
 
 -- ===== الجنس والرقم الجامعي (الإصدار 12) =====
 :as_radhead
-select t.ok(public.schema_version() = 20, 'schema version');
+select t.ok(public.schema_version() = 21, 'schema version');
 select id as st1 from public.students where department_id = :'rad' and seq = 1 \gset
 select id as st2 from public.students where department_id = :'rad' and seq = 2 \gset
 select t.ok(public.set_student_details(jsonb_build_array(
@@ -1783,6 +1783,157 @@ drop function t.st(text, uuid), t.sj(text, uuid), t.keep(text, numeric, text, te
 delete from public.academic_years where id in (:'y27', :'y28');
 reset role;
 drop function t.promo_class(uuid, uuid, int, text, jsonb);
+
+-- ===== إعلانات بوابة الطالب (الإصدار 21): النوع، ومن يصله، وجدول الامتحانات، والموعد، والاطلاع، والتعديل =====
+reset role;
+delete from public.announcements;
+select current_year_id as cur from public.settings \gset
+update public.settings set current_year_id = :'y';
+-- الطالب سعد في المرحلة الثالثة/الأشعة هذا العام، وكان في الثانية قبله بالحساب نفسه؛ وهند في الثالثة/التخدير؛ وليث في الثانية/الأشعة مسائي
+insert into public.students (year_id, department_id, stage, shift, seq, full_name, student_no) values
+  (:'y', :'rad', 3, 'morning', 901, 'سعد كريم الجدول', 'ANN-1'), (:'y', :'ans', 3, 'morning', 902, 'هند علي الجدول', 'ANN-2'),
+  (:'y', :'rad', 2, 'evening', 903, 'ليث حسن الجدول', 'ANN-3'), (:'y', :'rad', 3, 'evening', 904, 'طالب بلا حساب', 'ANN-4'),
+  (:'y0', :'rad', 2, 'morning', 905, 'سعد كريم الجدول', 'ANN-1');
+-- رنا آخر سجل لها في السنة السابقة: لم تُسجَّل هذه السنة
+insert into public.students (year_id, department_id, stage, shift, seq, full_name, student_no) values (:'y0', :'rad', 3, 'morning', 906, 'رنا سالم الجدول', 'ANN-5');
+:as_admin
+select public.portal_generate_accounts(:'y', :'rad', 3::smallint, 'morning'), public.portal_generate_accounts(:'y', :'ans', 3::smallint, 'morning'), public.portal_generate_accounts(:'y', :'rad', 2::smallint, 'evening');
+select x ->> 'login_id' as l1, x ->> 'code' as c1 from jsonb_array_elements(public.portal_cards(:'y', :'rad', 3::smallint, 'morning')) x where x ->> 'full_name' = 'سعد كريم الجدول' \gset
+select x ->> 'login_id' as l2, x ->> 'code' as c2 from jsonb_array_elements(public.portal_cards(:'y', :'ans', 3::smallint, 'morning')) x where x ->> 'full_name' = 'هند علي الجدول' \gset
+select public.portal_generate_accounts(:'y0', :'rad', 3::smallint, 'morning');
+select x ->> 'login_id' as l4, x ->> 'code' as c4 from jsonb_array_elements(public.portal_cards(:'y0', :'rad', 3::smallint, 'morning')) x where x ->> 'full_name' = 'رنا سالم الجدول' \gset
+select x ->> 'login_id' as l3, x ->> 'code' as c3 from jsonb_array_elements(public.portal_cards(:'y', :'rad', 2::smallint, 'evening')) x where x ->> 'full_name' = 'ليث حسن الجدول' \gset
+reset role;
+select t.ok((select count(distinct portal_account_id) = 1 and count(*) = 2 from public.students where full_name = 'سعد كريم الجدول'), 'both years on one account');
+set role anon;
+select public.portal_login(:'l1', :'c1') ->> 'token' as k1, public.portal_login(:'l2', :'c2') ->> 'token' as k2, public.portal_login(:'l3', :'c3') ->> 'token' as k3, public.portal_login(:'l4', :'c4') ->> 'token' as k4 \gset
+reset role;
+create function t.anns(p_token text) returns jsonb language sql security definer as $$ select public.portal_me(p_token) -> 'data' -> 'announcements' $$;
+create function t.titles(p_token text) returns text language sql security definer as $$ select coalesce(string_agg(x ->> 'title', '|' order by x ->> 'title'), '') from jsonb_array_elements(t.anns(p_token)) x $$;
+create function t.ann(p_token text, p_title text) returns jsonb language sql security definer as $$ select x from jsonb_array_elements(t.anns(p_token)) x where x ->> 'title' = p_title $$;
+grant execute on all functions in schema t to authenticated, anon;
+
+-- من يصله: المرحلة من سجله الحالي لا من سنة سابقة، والدراسة، والقسم
+:as_admin
+insert into public.announcements (title, audience) values ('للجميع', 'students');
+insert into public.announcements (title, audience, stages) values ('للثالثة', 'students', '{3}'), ('للثانية', 'students', '{2}'), ('للثانية والثالثة', 'students', '{3,2,2}'), ('بلا مراحل', 'students', '{}');
+insert into public.announcements (title, audience, shift, department_id) values ('لمسائي الأشعة', 'students', 'evening', :'rad');
+select t.ok(t.titles(:'k1') = 'بلا مراحل|للثالثة|للثانية والثالثة|للجميع', 'third stage: by the current record, not by last year');
+select t.ok(t.titles(:'k3') = 'بلا مراحل|للثانية|للثانية والثالثة|للجميع|لمسائي الأشعة', 'second stage, evening');
+-- من لم تُسجَّل في السنة الحالية: الإعلان العام وحده، لا إعلان مرحلتها السابقة
+select t.ok(t.titles(:'k4') = 'بلا مراحل|للجميع', 'not registered this year: general announcements only');
+select t.ok((select stages = '{2,3}' from public.announcements where title = 'للثانية والثالثة') and (select stages is null from public.announcements where title = 'بلا مراحل'), 'stages are stored once and in order');
+select t.expect_error($$insert into public.announcements (title, audience, stages) values ('x', 'students', '{0}')$$, '%المرحلة%');
+select t.ok(t.ann(:'k1', 'للجميع') @> '{"kind": "general", "revision": 1, "seen": false}' and t.ann(:'k1', 'للجميع') -> 'schedule' = 'null', 'a general announcement');
+
+-- جدول الامتحانات: يصل إلى القسم الذي له فيه امتحان، وبامتحانات قسمه وحده
+insert into public.announcements (title, body, audience, kind, stages, schedule) values ('جدول الامتحانات', 'الحضور قبل الموعد', 'students', 'exams', '{1}', jsonb_build_array(
+  jsonb_build_object('d', '2027-01-04', 't', '11:00', 'shift', 'evening', 'rows', jsonb_build_array(jsonb_build_object('dept', :'rad', 'stage', 2, 'name', 'فيزياء'))),
+  jsonb_build_object('d', '2027-01-02', 't', '09:00', 'shift', null, 'rows', jsonb_build_array(
+    jsonb_build_object('dept', :'rad', 'stage', 3, 'name', '  علم   الأمراض ', 'place', ' قاعة 2 '), jsonb_build_object('dept', :'ans', 'stage', 3, 'name', 'باطنية'), jsonb_build_object('dept', :'ans', 'stage', 2, 'name', '  '))))) returning id as ex \gset
+select t.ok((select stages is null and jsonb_array_length(schedule) = 2 and schedule -> 0 ->> 'd' = '2027-01-02' and jsonb_array_length(schedule -> 0 -> 'rows') = 2 from public.announcements where id = :'ex'), 'stored in order, without empty rows');
+select t.ok(t.ann(:'k1', 'جدول الامتحانات') -> 'schedule' = '[{"d": "2027-01-02", "t": "09:00", "rows": [{"name": "علم الأمراض", "place": "قاعة 2", "stage": 3}]}, {"d": "2027-01-04", "t": "11:00", "rows": [{"name": "فيزياء", "stage": 2}], "shift": "evening"}]', 'the exams of the own department, every stage');
+select t.ok(t.ann(:'k2', 'جدول الامتحانات') -> 'schedule' = '[{"d": "2027-01-02", "t": "09:00", "rows": [{"name": "باطنية", "stage": 3}]}]', 'and nothing of another department');
+select t.ok(t.ann(:'k4', 'جدول الامتحانات') is null, 'nor to a student who is not registered this year');
+-- السنة الحالية في الإعدادات غير محددة، أو أقدم من سجلات الطلبة: لا يُحجب الجدول عن أحد
+update public.settings set current_year_id = null; select t.ok(t.ann(:'k4', 'جدول الامتحانات') is not null and t.ann(:'k1', 'جدول الامتحانات') is not null, 'no current year: nobody misses the exams');
+update public.settings set current_year_id = :'y0'; select t.ok(t.ann(:'k1', 'جدول الامتحانات') is not null, 'nor when the setting is behind the students');
+update public.settings set current_year_id = :'y';
+-- يوم أُجّل إلى إشعار آخر: يبقى في الجدول بعلامته
+update public.announcements set schedule = jsonb_set(schedule, '{0,off}', 'true') where id = :'ex';
+select t.ok(t.ann(:'k2', 'جدول الامتحانات') -> 'schedule' = '[{"d": "2027-01-02", "t": "09:00", "off": true, "rows": [{"name": "باطنية", "stage": 3}]}]', 'a postponed day keeps its exams');
+select t.ok((select details -> 'new' ->> 'schedule' like '%باطنية%مؤجل إلى إشعار آخر%' and details -> 'old' ->> 'schedule' not like '%مؤجل%' from public.audit_log where action = 'announcement.update' and entity_id = :'ex' order by id desc limit 1), 'and the log says so');
+update public.announcements set schedule = jsonb_build_array(schedule -> 1) where id = :'ex';
+select t.ok(t.ann(:'k2', 'جدول الامتحانات') is null and t.ann(:'k1', 'جدول الامتحانات') is not null, 'a department without an exam does not receive it');
+-- ما لا يُقبل
+create function pg_temp.sched(p text) returns text language sql as $$ select format('insert into public.announcements (title, audience, kind, schedule) values (%L, %L, %L, %L)', 'x', 'students', 'exams', p) $$;
+select t.expect_error(pg_temp.sched('[]'), '%امتحاناً واحداً%'), t.expect_error(pg_temp.sched('{"d": 1}'), '%امتحاناً واحداً%'), t.expect_error(pg_temp.sched('[{"d": "2027-01-02", "rows": []}]'), '%امتحاناً واحداً%');
+select t.expect_error(pg_temp.sched(format('[{"d": "2027-02-30", "rows": [{"dept": "%s", "stage": 1, "name": "x"}]}]', :'rad')), '%تاريخ غير صالح%'), t.expect_error(pg_temp.sched(format('[{"d": "2/1/2027", "rows": [{"dept": "%s", "stage": 1, "name": "x"}]}]', :'rad')), '%تاريخ غير صالح%');
+select t.expect_error(pg_temp.sched(format('[{"d": "2027-01-02", "t": "25:00", "rows": [{"dept": "%s", "stage": 1, "name": "x"}]}]', :'rad')), '%وقت غير صالح%'), t.expect_error(pg_temp.sched(format('[{"d": "2027-01-02", "rows": [{"dept": "%s", "stage": 9, "name": "x"}]}]', :'rad')), '%مرحلة%');
+select t.expect_error(pg_temp.sched('[{"d": "2027-01-02", "rows": [{"dept": "00000000-0000-0000-0000-000000000000", "stage": 1, "name": "x"}]}]'), '%قسم%'), t.expect_error(pg_temp.sched('[{"d": "2027-01-02", "rows": [{"stage": 1, "name": "x"}]}]'), '%قسم%');
+select t.expect_error($$insert into public.announcements (title, audience, kind) values ('x', 'students', 'event')$$, '%تاريخ الموعد%');
+select t.expect_error($$insert into public.announcements (title, audience, link_url) values ('x', 'students', 'javascript:alert(1)')$$, '%https%');
+:as_radhead
+select t.expect_error(format($$insert into public.announcements (title, audience, kind, department_id, schedule) values ('x', 'students', 'exams', %1$L, jsonb_build_array(jsonb_build_object('d', '2027-01-02', 'rows', jsonb_build_array(jsonb_build_object('dept', %2$L, 'stage', 1, 'name', 'x')))))$$, :'rad', :'ans'), '%لقسم آخر%');
+insert into public.announcements (title, audience, kind, department_id, schedule) values ('جدول المقرر', 'students', 'exams', :'rad', jsonb_build_array(jsonb_build_object('d', '2027-01-05', 'rows', jsonb_build_array(jsonb_build_object('dept', :'rad', 'stage', 3, 'name', 'مادة'))))) returning id as exh \gset
+select t.ok(t.ann(:'k1', 'جدول المقرر') is not null and t.ann(:'k2', 'جدول المقرر') is null, 'a head publishes the exams of the own department');
+
+-- موعد: تاريخ واحد للجميع، ورابط
+:as_admin
+insert into public.announcements (title, audience, kind, schedule, link_url, link_label) values ('محاضرة', 'students', 'event', '[{"d": "2027-01-10", "t": "10:00", "place": "القاعة الكبرى", "rows": [1], "x": 1}]', ' https://example.com/a ', ' التسجيل ');
+select t.ok(t.ann(:'k2', 'محاضرة') @> '{"kind": "event", "schedule": [{"d": "2027-01-10", "t": "10:00", "place": "القاعة الكبرى"}], "link_url": "https://example.com/a", "link_label": "التسجيل"}'
+            and not (t.ann(:'k2', 'محاضرة') -> 'schedule' -> 0) ? 'rows', 'an event has one date for everyone, and a link');
+update public.announcements set kind = 'general', link_url = '' where title = 'محاضرة';
+select t.ok((select schedule is null and link_url is null and link_label is null from public.announcements where title = 'محاضرة'), 'a general announcement keeps no date');
+
+-- النشر في وقت محدد: لا يصل قبله إلى الطالب ولا إلى التدريسي، وتاريخه عند الطالب وقت نشره
+insert into public.announcements (title, audience, publish_at) values ('مجدول', 'students', now() + interval '1 day'), ('مجدول للموظفين', 'all', now() + interval '1 day');
+select t.ok(t.ann(:'k1', 'مجدول') is null and (select count(*) = 2 from public.announcements where title like 'مجدول%'), 'scheduled: only the administration sees it');
+:as_t1
+select t.ok((select count(*) = 0 from public.announcements where title like 'مجدول%'), 'not the staff');
+reset role;
+alter table public.announcements disable trigger announcements_guard;
+update public.announcements set publish_at = now() - interval '1 hour', created_at = now() - interval '2 days' where title like 'مجدول%';
+alter table public.announcements enable trigger announcements_guard;
+select t.ok((t.ann(:'k1', 'مجدول') ->> 'created_at')::timestamptz > now() - interval '2 hours', 'its date is when it was published');
+:as_t1
+select t.ok((select count(*) = 1 from public.announcements where title like 'مجدول%'), 'and it reaches the staff on time');
+
+-- الاطلاع: لمن يصله وحده، ومرة لكل طالب، والتعديل المنبَّه إليه يعيده جديداً
+reset role;
+select id as ag from public.announcements where title = 'للجميع' \gset
+select count(*)::int as radn from public.portal_current_students where department_id = :'rad' and current \gset
+select id as a2 from public.announcements where title = 'للثانية' \gset
+set role anon;
+select t.ok(public.portal_announcements_seen('bad', jsonb_build_object(:'ag', 1)) ->> 'code' = 'session', 'a session is required');
+select t.ok((public.portal_announcements_seen(:'k1', jsonb_build_object(:'ag', 1, :'a2', 1, 'not-a-uuid', 1, :'ex', 9)) ->> 'ok')::boolean and (public.portal_announcements_seen(:'k1', jsonb_build_object(:'ag', 1)) ->> 'ok')::boolean
+            and (public.portal_announcements_seen(:'k1', '[]') ->> 'ok')::boolean, 'recorded');
+select t.expect_error($$select count(*) from public.announcement_views$$, '%permission denied%'), t.expect_error($$select public.portal_announcements(gen_random_uuid())$$, '%permission denied%');
+reset role;
+select t.ok((select count(*) = 2 from public.announcement_views) and not exists (select 1 from public.announcement_views where announcement_id = :'a2'), 'once, and only what reaches the student');
+select t.ok((t.ann(:'k1', 'للجميع') ->> 'seen')::boolean and not (t.ann(:'k2', 'للجميع') ->> 'seen')::boolean, 'seen is personal');
+:as_admin
+select t.expect_error($$select count(*) from public.announcement_views$$, '%permission denied%');
+select t.ok((select accounts = (select count(distinct portal_account_id) from public.students) and seen = 1 from public.announcement_reach() where id = :'ag'), 'how many it reaches, and how many saw it');
+select t.ok((select accounts = :'radn' and seen = 1 from public.announcement_reach() where id = :'ex'), 'the exam table reaches the classes of its department');
+update public.announcements set title = 'للجميع بعد التعديل' where id = :'ag';
+select t.ok((select revision = 1 and revised_at is null from public.announcements where id = :'ag') and (t.ann(:'k1', 'للجميع بعد التعديل') ->> 'seen')::boolean, 'a small edit alerts nobody');
+update public.announcements set body = 'تغيّر الموعد', revision = 7 where id = :'ag';
+select t.ok((select revision = 2 and revised_at is not null from public.announcements where id = :'ag') and not (t.ann(:'k1', 'للجميع بعد التعديل') ->> 'seen')::boolean and (select seen = 0 from public.announcement_reach() where id = :'ag'), 'an alerted edit is new again');
+update public.announcements set revision = 1 where id = :'ag';
+select t.ok((select revision = 2 from public.announcements where id = :'ag'), 'and never goes back');
+set role anon;
+select public.portal_announcements_seen(:'k1', jsonb_build_object(:'ag', 1));
+select t.ok(not (t.ann(:'k1', 'للجميع بعد التعديل') ->> 'seen')::boolean, 'the older text that was read is not the new one');
+select public.portal_announcements_seen(:'k1', jsonb_build_object(:'ag', 2));
+select t.ok((t.ann(:'k1', 'للجميع بعد التعديل') ->> 'seen')::boolean, 'until it is opened');
+
+-- من يستعمل هذه الأعداد: من ينشر، والمقرر لقسمه
+reset role;
+select (select count(*) from public.portal_current_students where department_id = :'rad' and current) as hasn,
+       (select count(*) from public.portal_current_students where department_id = :'rad' and not current) as past,
+       (select count(*) from public.students where department_id = :'rad' and year_id = :'y' and status = 'active' and portal_account_id is null) as non \gset
+:as_radhead
+select t.ok((select count(*) = 1 and bool_and(id = :'exh') from public.announcement_reach()), 'a head counts the own announcements');
+select t.ok((select bool_and(department_id = :'rad') and sum(accounts) = :'hasn' and sum(former) = :'past' and :'past' >= 1 and sum(missing) = :'non' and :'non' >= 1 from public.announcement_audience()), 'and the students of the department, with and without an account');
+:as_admin
+select t.ok((select sum(accounts) + sum(former) = (select count(distinct portal_account_id) from public.students) from public.announcement_audience()), 'every account in one class');
+:as_t1
+select t.ok((select count(*) = 0 from public.announcement_audience()) and (select count(*) = 0 from public.announcement_reach()), 'a teacher sees no counts');
+
+-- نسخة الموقع الأقدم: تعدّل العنوان والنص وحدهما، فلا يضيع الجدول. والسجل يذكر ما تغيّر
+:as_admin
+update public.announcements set title = 'جدول معدل', body = '', level = 'important', department_id = null, audience = 'students', pinned = true, expires_at = null where id = :'ex';
+select t.ok((select kind = 'exams' and jsonb_array_length(schedule) = 1 from public.announcements where id = :'ex'), 'an edit without the new fields keeps them');
+update public.announcements set schedule = jsonb_set(schedule, '{0,d}', '"2027-01-06"') where id = :'ex';
+select t.ok((select details -> 'old' ->> 'schedule' like '2027-01-04 11:00%فيزياء%' and details -> 'new' ->> 'schedule' like '2027-01-06 11:00%فيزياء%' and not (details -> 'new') ? 'title'
+             from public.audit_log where action = 'announcement.update' and entity_id = :'ex' order by id desc limit 1), 'the log says which exam moved');
+reset role;
+drop function t.anns(text), t.titles(text), t.ann(text, text);
+update public.settings set current_year_id = nullif(:'cur', '')::uuid;
+delete from public.announcements;
+delete from public.portal_accounts where login_id in (:'l1', :'l2', :'l3', :'l4');
+delete from public.students where student_no like 'ANN-%';
 
 -- ===== تخفيف سجل العمليات (الإصدار 20): تفاصيله بلا حقول فارغة، ولا تنقص منها معلومة =====
 reset role;

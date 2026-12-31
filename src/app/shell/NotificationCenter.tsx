@@ -86,7 +86,7 @@ export function NotificationCenter({ pendingReview, newAppeals, waitingDecision 
             <ul className="divide-y divide-line">
               {unread.map((a) => (
                 <li key={a.id}>
-                  <Link to="/announcements" onClick={close} className="block px-4 py-2.5 transition-colors duration-[120ms] hover:bg-surface-2">
+                  <Link to="/announcements?for=staff" onClick={close} className="block px-4 py-2.5 transition-colors duration-[120ms] hover:bg-surface-2">
                     <div className="flex items-center gap-2 text-caption text-muted">
                       <Shape kind={a.level === 'info' ? 'ring' : 'diamond'} size={8} className={cx(a.level === 'urgent' ? 'text-danger' : a.level === 'important' ? 'text-gold' : 'text-draft')} />
                       <span>إعلان {LEVEL_LABEL[a.level]}</span>
@@ -117,7 +117,7 @@ export function NotificationCenter({ pendingReview, newAppeals, waitingDecision 
           {!due && unread.length === 0 && tasks.length === 0 && <p className="px-4 py-6 text-center text-meta text-muted">لا إشعارات جديدة.</p>}
 
           <div className="border-t border-line px-4 py-2 text-caption">
-            <Link to="/announcements" onClick={close} className="font-medium text-primary-text hover:underline">
+            <Link to="/announcements?for=staff" onClick={close} className="font-medium text-primary-text hover:underline">
               كل الإعلانات
             </Link>
           </div>

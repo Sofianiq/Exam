@@ -9,7 +9,9 @@ import type { AppealStatus, GradeAppeal,
   PortalSettings,
   PortalTerm,
   Announcement,
+  AnnouncementClass,
   AnnouncementInput,
+  AnnouncementReach,
   AcademicYear,
   AccountInput,
   AccountUpdate,
@@ -710,6 +712,8 @@ export class SupabaseBackend implements Backend {
       audience: a.audience,
       pinned: a.pinned,
       expires_at: a.expires_at,
+      // حقول الإصدار 21: لا تُرسل ما لم تُذكر، فيعمل النموذج الأبسط على قاعدة بيانات أقدم
+      ...Object.fromEntries((['kind', 'stages', 'shift', 'publish_at', 'link_url', 'link_label', 'schedule', 'revision'] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, a[k]]]))),
     }
     const res = a.id
       ? await this.sb.from('announcements').update(payload).eq('id', a.id).select('id')
@@ -721,6 +725,14 @@ export class SupabaseBackend implements Backend {
   async deleteAnnouncement(id: string): Promise<void> {
     const rows = must(await this.sb.from('announcements').delete().eq('id', id).select('id'))
     if (!rows || rows.length === 0) throw new AppError('ليست لديك صلاحية حذف هذا الإعلان.')
+  }
+
+  async announcementReach(): Promise<AnnouncementReach[]> {
+    return this.rpc('announcement_reach', {})
+  }
+
+  async announcementAudience(): Promise<AnnouncementClass[]> {
+    return this.rpc('announcement_audience', {})
   }
 
   // ---------- الدرجات ----------

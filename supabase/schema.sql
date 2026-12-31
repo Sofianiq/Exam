@@ -358,6 +358,35 @@ create index if not exists grade_appeals_status_idx on public.grade_appeals (sta
 alter table public.announcements drop constraint if exists announcements_audience_check;
 alter table public.announcements add constraint announcements_audience_check check (audience in ('all','teachers','heads','students'));
 
+-- الإصدار 21: إعلانات بوابة الطالب. لكل إعلان نوع (عام، موعد، جدول امتحانات)، ومن يصله (المرحلة والدراسة)، ونشرٌ في وقت محدد،
+-- ورابط، وتنبيه جديد للطلبة حين يُعدَّل (revision)، وعدد من اطّلع عليه. الإعلانات السابقة تبقى كما هي.
+-- schedule: [{"d": "2027-01-02", "t": "09:00", "shift", "place", "off", "rows": [{"dept", "stage", "name", "place", "was": {"d", "t"}}]}]
+-- التاريخ والوقت كما كُتبا، بتوقيت الكلية؛ وللموعد عنصر واحد بلا rows؛ وwas موعد الامتحان قبل تغييره؛
+-- وoff يوم أُجّلت امتحاناته إلى إشعار آخر
+alter table public.announcements add column if not exists kind text not null default 'general';
+alter table public.announcements add column if not exists stages smallint[];
+alter table public.announcements add column if not exists shift text;
+alter table public.announcements add column if not exists publish_at timestamptz;
+alter table public.announcements add column if not exists link_url text;
+alter table public.announcements add column if not exists link_label text;
+alter table public.announcements add column if not exists schedule jsonb;
+alter table public.announcements add column if not exists revision int not null default 1;
+alter table public.announcements add column if not exists revised_at timestamptz;
+alter table public.announcements drop constraint if exists announcements_kind_check;
+alter table public.announcements add constraint announcements_kind_check check (kind in ('general','event','exams'));
+alter table public.announcements drop constraint if exists announcements_shift_check;
+alter table public.announcements add constraint announcements_shift_check check (shift in ('morning','evening'));
+
+-- آخر نسخة من الإعلان اطّلع عليها الطالب: صف واحد لكل طالب وإعلان
+create table if not exists public.announcement_views (
+  announcement_id uuid not null references public.announcements (id) on delete cascade,
+  account_id      uuid not null references public.portal_accounts (id) on delete cascade,
+  revision        int not null default 1,
+  seen_at         timestamptz not null default now(),
+  primary key (announcement_id, account_id)
+);
+create index if not exists announcement_views_account_idx on public.announcement_views (account_id);
+
 -- الإصدار 11: السعي مسار مستقل. التدريسي يُدخل السعي فقط ويرفعه إلى اللجنة الامتحانية فيُقفل عليه،
 -- واللجنة تدققه وتعتمده (ثم يُنشر للطلبة)، ولا يُعاد فتحه للتدريسي إلا بإذن مدير النظام.
 -- درجات الامتحان النهائي (والدور الثاني والحالات الخاصة) يُدخلها أعضاء اللجنة: مقرر القسم والإدارة العليا.
@@ -392,7 +421,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 20 $$;
+language sql immutable set search_path = '' as $$ select 21 $$;
 
 -- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
 -- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
@@ -716,12 +745,13 @@ language sql stable security definer set search_path = '' as $$
          or ((select public.my_role()) is not null and (select auth.uid()) = any (s.teacher_ids)))
 $$;
 
--- من يقرأ الإعلان: الإدارة واللجنة كل الإعلانات، وغيرهم إعلانات الكلية العامة وإعلانات أقسامهم غير المنتهية
+-- من يقرأ الإعلان: الإدارة واللجنة كل الإعلانات، وغيرهم إعلانات الكلية العامة وإعلانات أقسامهم التي حان نشرها ولم تنتهِ
 create or replace function public.can_read_announcement(a public.announcements) returns boolean
 language sql stable security definer set search_path = '' as $$
   select public.can_view_all()
       or a.created_by = auth.uid()
       or ( (a.expires_at is null or a.expires_at > now())
+       and (a.publish_at is null or a.publish_at <= now())
        and ( a.department_id is null
           or a.department_id = public.my_department()
           or a.department_id = any (coalesce((select p.extra_department_ids from public.profiles p where p.id = auth.uid()), '{}'))
@@ -1451,9 +1481,65 @@ drop trigger if exists settings_audit on public.settings;
 create trigger settings_audit before update on public.settings
   for each row execute function public.settings_audit();
 
--- الإعلانات: تثبيت الكاتب واسمه، ومنع مقرر القسم من النشر خارج قسمه، وتسجيل العملية
+-- مواعيد الإعلان بعد فحصها: مرتبة بالتاريخ والوقت، وبالحقول المعروفة وحدها، وبلا صفوف فارغة.
+-- إعلان قسم لا يحمل امتحان قسم آخر، ولا يُقبل تاريخ أو وقت أو مرحلة أو قسم غير صالح
+create or replace function public.announcement_schedule(p jsonb, p_kind text, p_department uuid) returns jsonb
+language plpgsql stable set search_path = '' as $$
+declare
+  c_none constant text := case p_kind when 'event' then 'حدد تاريخ الموعد' else 'أضف إلى الجدول امتحاناً واحداً على الأقل' end;
+  c_time constant text := '^([01]\d|2[0-3]):[0-5]\d$';
+  s jsonb; r jsonb; v_rows jsonb; v_out jsonb := '[]'; v_n int := 0; v_name text;
+begin
+  if p_kind = 'general' then return null; end if;
+  if jsonb_typeof(p) is distinct from 'array' then raise exception '%', c_none; end if;
+  for s in select value from jsonb_array_elements(p) loop
+    begin
+      if coalesce(s ->> 'd', '') !~ '^\d{4}-\d{2}-\d{2}$' or to_char((s ->> 'd')::date, 'YYYY-MM-DD') <> s ->> 'd' then raise data_exception; end if;
+    exception when data_exception then
+      raise exception 'تاريخ غير صالح: %', coalesce(s ->> 'd', 'فارغ');
+    end;
+    if s ->> 't' is not null and s ->> 't' !~ c_time then raise exception 'وقت غير صالح: %', s ->> 't'; end if;
+    if s ->> 'shift' is not null and s ->> 'shift' not in ('morning','evening') then raise exception 'نوع الدراسة غير صالح'; end if;
+    v_rows := null;
+    if p_kind = 'exams' then
+      v_rows := '[]';
+      for r in select value from jsonb_array_elements(case when jsonb_typeof(s -> 'rows') = 'array' then s -> 'rows' else '[]'::jsonb end) loop
+        v_name := left(trim(regexp_replace(coalesce(r ->> 'name', ''), '\s+', ' ', 'g')), 160);
+        continue when v_name = '';
+        if coalesce(r ->> 'stage', '') !~ '^[1-6]$' then raise exception 'مرحلة غير صالحة لامتحان «%»', v_name; end if;
+        if not exists (select 1 from public.departments d where d.id::text = r ->> 'dept') then raise exception 'حدد قسم امتحان «%»', v_name; end if;
+        if r ->> 'dept' <> p_department::text then raise exception 'في الجدول امتحان لقسم آخر غير القسم الذي يُنشر له الإعلان' using errcode = '42501'; end if;
+        v_rows := v_rows || jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('dept', r ->> 'dept', 'stage', (r ->> 'stage')::int, 'name', v_name,
+          'place', nullif(left(trim(coalesce(r ->> 'place', '')), 80), ''),
+          'was', case when r -> 'was' ->> 'd' ~ '^\d{4}-\d{2}-\d{2}$' and coalesce(r -> 'was' ->> 't', '00:00') ~ c_time
+                      then jsonb_build_object('d', r -> 'was' ->> 'd', 't', r -> 'was' ->> 't') end)));
+        v_n := v_n + 1;
+      end loop;
+      continue when v_rows = '[]';
+    end if;
+    v_out := v_out || jsonb_build_array(jsonb_strip_nulls(jsonb_build_object('d', s ->> 'd', 't', s ->> 't', 'shift', case when p_kind = 'exams' then s ->> 'shift' end,
+      'place', nullif(left(trim(coalesce(s ->> 'place', '')), 80), ''), 'off', case when p_kind = 'exams' and s -> 'off' = 'true' then true end, 'rows', v_rows)));
+  end loop;
+  if v_out = '[]' then raise exception '%', c_none; end if;
+  if p_kind = 'event' and jsonb_array_length(v_out) > 1 then raise exception 'للموعد تاريخ واحد'; end if;
+  if v_n > 1000 or jsonb_array_length(v_out) > 200 then raise exception 'الجدول أكبر من الحد المسموح'; end if;
+  return (select jsonb_agg(x order by x ->> 'd', x ->> 't' nulls first, x ->> 'shift' nulls first) from jsonb_array_elements(v_out) x);
+end $$;
+
+-- الجدول سطوراً للسجل: «2027-01-02 09:00 · القسم · المرحلة · المادة»
+create or replace function public.announcement_lines(p jsonb) returns setof text
+language sql stable set search_path = '' as $$
+  select concat_ws(' · ', concat_ws(' ', s ->> 'd', s ->> 't'), case s ->> 'shift' when 'morning' then 'صباحي' when 'evening' then 'مسائي' end, d.name,
+                   'المرحلة ' || (r ->> 'stage'), r ->> 'name', coalesce(r ->> 'place', s ->> 'place'), case when s -> 'off' = 'true' then 'مؤجل إلى إشعار آخر' end)
+  from jsonb_array_elements(p) s
+  left join lateral jsonb_array_elements(s -> 'rows') r on true
+  left join public.departments d on d.id::text = r ->> 'dept'
+$$;
+
+-- الإعلانات: تثبيت الكاتب واسمه، ومنع مقرر القسم من النشر خارج قسمه، وفحص الجدول والرابط، وتسجيل العملية بما تغيّر فيها
 create or replace function public.announcements_guard() returns trigger
 language plpgsql security definer set search_path = '' as $$
+declare v_old jsonb; v_new jsonb; v_gone text; v_added text;
 begin
   if tg_op = 'DELETE' then
     perform public.write_audit('announcement.delete', 'announcement', old.id::text, old.department_id, 'حذف إعلان: ' || old.title, null);
@@ -1462,7 +1548,22 @@ begin
   if not public.is_super() and not (public.my_role() = 'head' and new.department_id is not distinct from public.my_department() and new.department_id is not null) then
     raise exception 'ليست لديك صلاحية نشر إعلان لهذه الجهة' using errcode = '42501';
   end if;
+  new.schedule := public.announcement_schedule(new.schedule, new.kind, new.department_id);
+  new.link_url := nullif(trim(coalesce(new.link_url, '')), '');
+  new.link_label := case when new.link_url is not null then nullif(left(trim(coalesce(new.link_label, '')), 60), '') end;
+  if new.link_url is not null and (new.link_url !~* '^https?://[^[:space:]<>"]+$' or length(new.link_url) > 1000) then
+    raise exception 'الرابط غير صالح: يبدأ بـ https:// وبلا فراغات';
+  end if;
+  -- المراحل والدراسة لإعلان الطلبة وحده؛ وجدول الامتحانات يصل إلى أقسامه وتحدد صفوفه المرحلة والدراسة
+  if new.audience <> 'students' or new.kind = 'exams' then
+    new.stages := null;
+    new.shift := null;
+  end if;
+  new.stages := (select array_agg(distinct x order by x) from unnest(new.stages) x);
+  if exists (select 1 from unnest(new.stages) x where x is null or x not between 1 and 6) then raise exception 'المرحلة غير صالحة'; end if;
   if tg_op = 'INSERT' then
+    new.revision := 1;
+    new.revised_at := null;
     new.created_by := auth.uid();
     new.created_by_name := (select coalesce(nullif(trim(coalesce(p.title, '') || ' ' || p.full_name), ''), p.full_name)
                             from public.profiles p where p.id = auth.uid());
@@ -1472,7 +1573,20 @@ begin
     new.created_by := old.created_by;
     new.created_by_name := old.created_by_name;
     new.created_at := old.created_at;
-    perform public.write_audit('announcement.update', 'announcement', new.id::text, new.department_id, 'تعديل إعلان: ' || new.title, null);
+    -- من ينشر يطلب التنبيه برفع الرقم: يعود الإعلان جديداً عند كل طالب، وإلا فالتعديل لا ينبّه أحداً
+    new.revised_at := case when new.revision > old.revision then now() else old.revised_at end;
+    new.revision := old.revision + case when new.revision > old.revision then 1 else 0 end;
+    select jsonb_object_agg(k, to_jsonb(old) -> k), jsonb_object_agg(k, to_jsonb(new) -> k) into v_old, v_new
+      from unnest(array['title','body','level','audience','department_id','kind','stages','shift','pinned','publish_at','expires_at','link_url','link_label','revision']) k
+      where to_jsonb(old) -> k is distinct from to_jsonb(new) -> k;
+    if old.schedule is distinct from new.schedule then
+      select string_agg(x, e'\n') into v_gone from (select * from public.announcement_lines(old.schedule) except select * from public.announcement_lines(new.schedule) order by 1) q(x);
+      select string_agg(x, e'\n') into v_added from (select * from public.announcement_lines(new.schedule) except select * from public.announcement_lines(old.schedule) order by 1) q(x);
+      v_old := coalesce(v_old, '{}') || jsonb_build_object('schedule', v_gone);
+      v_new := coalesce(v_new, '{}') || jsonb_build_object('schedule', v_added);
+    end if;
+    perform public.write_audit('announcement.update', 'announcement', new.id::text, new.department_id, 'تعديل إعلان: ' || new.title,
+      case when v_new is not null then jsonb_build_object('old', v_old, 'new', v_new) end);
   end if;
   new.updated_at := now();
   return new;
@@ -2561,6 +2675,95 @@ language sql immutable set search_path = '' as $$
     'created_at', g.created_at, 'handled_at', g.handled_at)
 $$;
 
+-- سجل الطالب الحالي لكل حساب: أحدث سنة، فلا يصله إعلان مرحلة تركها.
+-- current: مسجل في السنة الحالية أو ما بعدها؛ ومن آخر سجل له في سنة سابقة لا مرحلة له الآن ولا امتحان
+create or replace view public.portal_current_students with (security_invoker = true) as
+  select distinct on (s.portal_account_id) s.portal_account_id as account_id, s.id as student_id, s.department_id, s.stage, s.shift, s.status,
+         coalesce(y.label >= (select c.label from public.settings x join public.academic_years c on c.id = x.current_year_id where x.id = 1), true) as current
+  from public.students s join public.academic_years y on y.id = s.year_id
+  where s.portal_account_id is not null
+  order by s.portal_account_id, y.label desc, s.stage desc;
+
+-- هل الإعلان لهذا الصف؟ (قبل النظر في وقت نشره وانتهائه). جدول الامتحانات يصل إلى كل قسم له فيه امتحان، بمراحله كلها.
+-- الجدول وما وُجّه إلى مرحلة أو دراسة: للمسجلين في السنة الحالية وحدهم (p_current)
+create or replace function public.announcement_targets(a public.announcements, p_department uuid, p_stage smallint, p_shift text, p_current boolean) returns boolean
+language sql stable set search_path = '' as $$
+  select a.audience = 'students' and (a.department_id is null or a.department_id = p_department)
+     and (a.stages is null or p_stage = any (a.stages)) and (a.shift is null or a.shift = p_shift)
+     and (p_current or (a.stages is null and a.shift is null and a.kind <> 'exams'))
+     and (a.kind <> 'exams' or a.schedule @> jsonb_build_array(jsonb_build_object('rows', jsonb_build_array(jsonb_build_object('dept', p_department)))))
+$$;
+
+-- إعلانات الطالب. من جدول الامتحانات يصله قسمه وحده، ومراحله كلها (المحمل يؤدي مادة من مرحلة سابقة).
+-- created_at: وقت وصوله إليه، وهو وقت النشر للإعلان المجدول
+create or replace function public.portal_announcements(p_account_id uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(to_jsonb(q) order by q.pinned desc, q.created_at desc), '[]'::jsonb) from (
+    select a.id, a.title, a.body, a.level, a.pinned, greatest(a.created_at, a.publish_at) as created_at, a.created_by_name, d.name as department,
+           a.kind, a.link_url, a.link_label, a.revision, a.revised_at, coalesce(v.revision >= a.revision, false) as seen,
+           case when a.kind <> 'exams' then a.schedule else (
+             select jsonb_agg(x.s || jsonb_build_object('rows', m.rows) order by x.n)
+             from jsonb_array_elements(a.schedule) with ordinality x(s, n)
+             cross join lateral (select jsonb_agg(r - 'dept' order by i) as rows from jsonb_array_elements(x.s -> 'rows') with ordinality y(r, i) where r ->> 'dept' = me.department_id::text) m
+             where m.rows is not null) end as schedule
+    from public.portal_current_students me
+    join public.announcements a on public.announcement_targets(a, me.department_id, me.stage, me.shift, me.current)
+    left join public.departments d on d.id = a.department_id
+    left join public.announcement_views v on v.announcement_id = a.id and v.account_id = me.account_id
+    where me.account_id = p_account_id and (a.publish_at is null or a.publish_at <= now()) and (a.expires_at is null or a.expires_at > now())
+    order by a.pinned desc, greatest(a.created_at, a.publish_at) desc
+    limit 20) q
+$$;
+
+-- الطالب اطّلع على إعلانات: {معرّف الإعلان: رقم النسخة التي قرأها}. لا يُسجَّل إلا ما يصله، ولا نسخة لم تُنشر
+create or replace function public.portal_announcements_seen(p_token text, p_seen jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v_acc uuid := public.portal_session_account(p_token);
+begin
+  if v_acc is null then
+    return jsonb_build_object('ok', false, 'code', 'session', 'error', 'انتهت الجلسة. سجّل الدخول مجدداً.');
+  end if;
+  insert into public.announcement_views as v (announcement_id, account_id, revision)
+  select a.id, v_acc, least(a.revision, k.value::int)
+  from jsonb_each_text(case when jsonb_typeof(p_seen) = 'object' then p_seen else '{}'::jsonb end) k
+  join public.announcements a on a.id::text = k.key
+  join public.portal_current_students me on me.account_id = v_acc and public.announcement_targets(a, me.department_id, me.stage, me.shift, me.current)
+  where k.value ~ '^[1-9]\d{0,5}$' and (a.publish_at is null or a.publish_at <= now())
+  on conflict (announcement_id, account_id) do update set revision = excluded.revision, seen_at = now() where v.revision < excluded.revision;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- لمن ينشر: كم طالباً يصله كل إعلان، وكم منهم اطّلع على نسخته الأخيرة. والمقرر لإعلاناته
+create or replace function public.announcement_reach() returns table (id uuid, accounts int, seen int)
+language sql stable security definer set search_path = '' as $$
+  with me as materialized (select * from public.portal_current_students),
+  hit as materialized (
+    select a.id, a.revision, c.department_id, c.stage, c.shift, c.current, c.n
+    from public.announcements a
+    cross join (select department_id, stage, shift, current, count(*)::int as n from me group by 1, 2, 3, 4) c
+    where a.audience = 'students' and public.can_read_announcement(a) and public.announcement_targets(a, c.department_id, c.stage, c.shift, c.current))
+  select a.id, coalesce((select sum(h.n)::int from hit h where h.id = a.id), 0),
+         (select count(*)::int from public.announcement_views v
+            join me on me.account_id = v.account_id
+            join hit h on h.id = v.announcement_id and (h.department_id, h.stage, h.shift, h.current) = (me.department_id, me.stage, me.shift, me.current)
+          where v.announcement_id = a.id and v.revision >= a.revision)
+  from public.announcements a
+  where a.audience = 'students' and public.can_read_announcement(a)
+$$;
+
+-- لمن ينشر: طلبة كل صف الذين يصلهم الإعلان (لهم حساب في البوابة)، ومن آخر سجل لهم في سنة سابقة (former: يصلهم العام وحده)،
+-- ومن لا يصله لأنه بلا حساب (missing). والمقرر لقسمه
+create or replace function public.announcement_audience() returns table (department_id uuid, stage smallint, shift text, accounts int, former int, missing int)
+language sql stable security definer set search_path = '' as $$
+  select q.department_id, q.stage, q.shift, (count(*) filter (where q.has = 'yes'))::int, (count(*) filter (where q.has = 'former'))::int, (count(*) filter (where q.has = 'no'))::int
+  from (select c.department_id, c.stage, c.shift, case when c.current then 'yes' else 'former' end as has from public.portal_current_students c
+        union all
+        select s.department_id, s.stage, s.shift, 'no' from public.students s
+        where s.portal_account_id is null and s.status = 'active' and s.year_id = (select current_year_id from public.settings where id = 1)) q
+  where public.can_view_all() or (public.my_role() = 'head' and q.department_id = public.my_department())
+  group by 1, 2, 3
+$$;
+
 create or replace function public.portal_payload(p_account_id uuid) returns jsonb
 language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
@@ -2588,16 +2791,7 @@ language sql stable security definer set search_path = '' as $$
       join public.academic_years y on y.id = s.year_id
       join public.departments d on d.id = s.department_id
       where s.portal_account_id = p_account_id), '[]'::jsonb),
-    'announcements', coalesce((
-      select jsonb_agg(to_jsonb(q) order by q.pinned desc, q.created_at desc) from (
-        select a.id, a.title, a.body, a.level, a.pinned, a.created_at, a.created_by_name,
-               (select d.name from public.departments d where d.id = a.department_id) as department
-        from public.announcements a
-        where a.audience = 'students' and (a.expires_at is null or a.expires_at > now())
-          and (a.department_id is null
-               or a.department_id in (select s.department_id from public.students s where s.portal_account_id = p_account_id))
-        order by a.pinned desc, a.created_at desc
-        limit 20) q), '[]'::jsonb),
+    'announcements', public.portal_announcements(p_account_id),
     'appeals_open', coalesce((select ps.appeals_open from public.portal_settings ps where ps.id = 1), false),
     'appeals_note', (select ps.appeals_note from public.portal_settings ps where ps.id = 1),
     'appeals', coalesce((
@@ -4342,6 +4536,7 @@ alter table public.portal_sessions     enable row level security;
 alter table public.portal_attempts     enable row level security;
 alter table public.portal_publications enable row level security;
 alter table public.portal_snapshots    enable row level security;
+alter table public.announcement_views  enable row level security;
 alter table public.grade_appeals       enable row level security;
 alter table public.carried_grades      enable row level security;
 alter table public.mark_decisions      enable row level security;
@@ -4481,7 +4676,7 @@ create policy audit_read on public.audit_log for select to authenticated using (
 
 revoke all on all tables in schema public from anon;
 revoke all on public.portal_settings, public.portal_accounts, public.portal_sessions, public.portal_attempts,
-  public.portal_publications, public.portal_snapshots from anon, authenticated;
+  public.portal_publications, public.portal_snapshots, public.announcement_views, public.portal_current_students from anon, authenticated;
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.departments, public.academic_years, public.students,
   public.subjects, public.grades, public.curriculum, public.announcements to authenticated;
@@ -4553,17 +4748,20 @@ grant execute on function
   public.set_result_withheld(uuid, boolean, text),
   public.portal_link_history(uuid),
   public.portal_history_report(uuid, uuid), public.portal_link_pair(uuid, uuid),
+  public.announcement_reach(), public.announcement_audience(),
   public.appeal_respond(uuid, text, text), public.portal_set_appeals(boolean, text)
 to authenticated;
 
 -- دوال داخلية للبوابة لا تُستدعى مباشرة
 revoke execute on function public.portal_payload(uuid), public.portal_session_account(text), public.portal_random_digits(int),
-  public.portal_link_records(uuid), public.portal_appeal_json(public.grade_appeals), public.portal_weak_code(text, text)
+  public.portal_link_records(uuid), public.portal_appeal_json(public.grade_appeals), public.portal_weak_code(text, text),
+  public.portal_announcements(uuid), public.announcement_targets(public.announcements, uuid, smallint, text, boolean),
+  public.announcement_schedule(jsonb, text, uuid), public.announcement_lines(jsonb)
   from public, anon, authenticated;
 -- واجهة الطالب: متاحة دون حساب في نظام اللجنة (التحقق برقم الدخول والرمز ثم برمز الجلسة)
 grant execute on function public.portal_login(text, text), public.portal_me(text),
   public.portal_change_code(text, text, text), public.portal_logout(text), public.portal_clean(text),
-  public.portal_appeal_create(text, uuid, smallint, text, text, text)
+  public.portal_appeal_create(text, uuid, smallint, text, text, text), public.portal_announcements_seen(text, jsonb)
 to anon, authenticated;
 
 -- صفحة التحقق من النتيجة عامة: يستطيع أي شخص يحمل رمز النتيجة التحقق منها دون حساب

@@ -30,7 +30,9 @@ import {
   subjectLocks,
   belongsTo,
 } from '../lib/perm'
+import { audienceOf, cleanSessions } from '../lib/announcementForm'
 import { INPUT_KEYS, TEACHER_KEYS, courseworkComplete } from '../lib/coursework'
+import { isDate, scheduleLines } from '../lib/schedule'
 import type {
   AppealStatus,
   GradeAppeal,
@@ -44,7 +46,9 @@ import type {
   PortalChange,
   VerifiedResult,
   Announcement,
+  AnnouncementClass,
   AnnouncementInput,
+  AnnouncementReach,
   AcademicYear,
   AccountInput,
   AccountUpdate,
@@ -2063,6 +2067,7 @@ export class DemoBackend implements Backend {
   private canReadAnnouncement(p: Profile, a: Announcement) {
     if (canViewAll(p) || a.created_by === p.id) return true
     if (a.expires_at && new Date(a.expires_at) <= new Date()) return false
+    if (a.publish_at && new Date(a.publish_at) > new Date()) return false
     const dept =
       a.department_id == null ||
       belongsTo(p, a.department_id) ||
@@ -2093,15 +2098,51 @@ export class DemoBackend implements Backend {
     const title = a.title.trim()
     if (!title) fail('عنوان الإعلان مطلوب')
     const now = new Date().toISOString()
+    // كفحص announcements_guard في قاعدة البيانات: ما لم يُذكر من الحقول الجديدة يبقى كما هو
+    const shape = (cur: Partial<Announcement>) => {
+      const kind = a.kind ?? cur.kind ?? 'general'
+      const students = a.audience === 'students'
+      const given = a.schedule === undefined ? cur.schedule : a.schedule
+      const schedule = kind === 'general' ? null : kind === 'event' ? (given ?? []) : cleanSessions(given ?? [])
+      if (schedule && !schedule.length) fail(kind === 'event' ? 'حدد تاريخ الموعد' : 'أضف إلى الجدول امتحاناً واحداً على الأقل')
+      if (schedule?.some((s) => !isDate(s.d))) fail('تاريخ غير صالح')
+      if (schedule?.some((s) => s.rows?.some((r) => a.department_id && r.dept !== a.department_id))) fail('في الجدول امتحان لقسم آخر غير القسم الذي يُنشر له الإعلان')
+      const link = a.link_url === undefined ? cur.link_url : a.link_url
+      if (link && !/^https?:\/\/[^\s<>"]+$/i.test(link)) fail('الرابط غير صالح: يبدأ بـ https:// وبلا فراغات')
+      const stages = a.stages === undefined ? cur.stages : a.stages
+      const raise = (a.revision ?? 0) > (cur.revision ?? 1) && !!a.id
+      return {
+        kind,
+        schedule,
+        link_url: link || null,
+        link_label: (link && (a.link_label === undefined ? cur.link_label : a.link_label)) || null,
+        stages: students && kind !== 'exams' && stages?.length ? [...new Set(stages)].sort() : null,
+        shift: students && kind !== 'exams' ? ((a.shift === undefined ? cur.shift : a.shift) ?? null) : null,
+        publish_at: (a.publish_at === undefined ? cur.publish_at : a.publish_at) ?? null,
+        revision: (cur.revision ?? 1) + (raise ? 1 : 0),
+        revised_at: raise ? now : (cur.revised_at ?? null),
+      }
+    }
     if (a.id) {
       const cur = this.db.announcements.find((x) => x.id === a.id) ?? fail('الإعلان غير موجود')
       if (!this.canEditAnnouncement(me, cur) || !this.canEditAnnouncement(me, { department_id: a.department_id })) fail('ليست لديك صلاحية تعديل هذا الإعلان.')
-      Object.assign(cur, { ...a, title, body: a.body.trim(), updated_at: now })
-      this.audit('announcement.update', 'announcement', cur.id, cur.department_id, `تعديل إعلان: ${title}`)
+      const next = shape(cur)
+      if (next.revision !== (cur.revision ?? 1)) this.db.views[cur.id] = 0
+      const before = clone(cur)
+      Object.assign(cur, { ...a, ...next, title, body: a.body.trim(), updated_at: now })
+      const keys = (['title', 'body', 'level', 'audience', 'department_id', 'kind', 'stages', 'shift', 'pinned', 'publish_at', 'expires_at', 'link_url', 'link_label', 'revision'] as const).filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(cur[k] ?? null))
+      const pick = (x: Announcement) => Object.fromEntries(keys.map((k) => [k, x[k]]))
+      const [gone, added] = [scheduleLines(before.schedule, this.db.departments), scheduleLines(cur.schedule, this.db.departments)]
+      const moved = JSON.stringify(gone) !== JSON.stringify(added)
+      this.audit('announcement.update', 'announcement', cur.id, cur.department_id, `تعديل إعلان: ${title}`, keys.length || moved ? {
+        old: { ...pick(before), ...(moved && { schedule: gone.filter((x) => !added.includes(x)).join('\n') || null }) },
+        new: { ...pick(cur), ...(moved && { schedule: added.filter((x) => !gone.includes(x)).join('\n') || null }) },
+      } : null)
     } else {
       if (!this.canEditAnnouncement(me, { department_id: a.department_id })) fail('ليست لديك صلاحية نشر إعلان لهذه الجهة')
       const item: Announcement = {
         ...a,
+        ...shape({}),
         id: demoId('an'),
         title,
         body: a.body.trim(),
@@ -2124,6 +2165,32 @@ export class DemoBackend implements Backend {
     this.db.announcements = this.db.announcements.filter((x) => x.id !== id)
     this.audit('announcement.delete', 'announcement', id, a.department_id, `حذف إعلان: ${a.title}`)
     this.persist()
+  }
+
+  async announcementAudience(): Promise<AnnouncementClass[]> {
+    await wait(10)
+    const me = this.me()
+    const out = new Map<string, AnnouncementClass>()
+    for (const st of this.db.students) {
+      if (st.year_id !== this.db.settings.current_year_id || st.status !== 'active' || !(canViewAll(me) || (me.role === 'head' && st.department_id === me.department_id))) continue
+      const k = `${st.department_id}|${st.stage}|${st.shift}`
+      const c = out.get(k) ?? { department_id: st.department_id, stage: st.stage, shift: st.shift, accounts: 0, former: 0, missing: 0 }
+      if (this.db.portal.accounts[st.id]) c.accounts++
+      else c.missing++
+      out.set(k, c)
+    }
+    return [...out.values()]
+  }
+
+  async announcementReach(): Promise<AnnouncementReach[]> {
+    const me = this.me()
+    const classes = await this.announcementAudience()
+    return this.db.announcements
+      .filter((a) => a.audience === 'students' && this.canReadAnnouncement(me, a))
+      .map((a) => {
+        const { reach } = audienceOf({ kind: a.kind ?? 'general', department_id: a.department_id, stages: a.stages ?? null, shift: a.shift ?? null, sessions: a.schedule ?? [] }, classes)
+        return { id: a.id, accounts: reach, seen: Math.min(reach, this.db.views[a.id] ?? 0) }
+      })
   }
 
   async listAudit(f: AuditFilter): Promise<AuditEntry[]> {
