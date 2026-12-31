@@ -64,6 +64,7 @@ export interface DemoDB {
   announcements: Announcement[]
   /** كم طالباً اطّلع على النسخة الأخيرة من الإعلان (لا بوابة في الوضع التجريبي) */
   views: Record<string, number>
+  push?: { ready: boolean; opened: boolean; test_login: string | null; sent: Record<string, number> }
   portal: DemoPortal
   auditSeq: number
   sessionUserId: string | null

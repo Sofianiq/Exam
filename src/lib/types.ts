@@ -517,6 +517,8 @@ export interface Announcement {
   /** يزيد حين يُطلب تنبيه الطلبة إلى التعديل */
   revision?: number
   revised_at?: string | null
+  /** أُشّر إرسال نسخته هذه إشعاراً إلى الهواتف (الإصدار 22) */
+  push?: boolean
   created_by: string | null
   created_by_name: string | null
   created_at: string
@@ -524,13 +526,25 @@ export interface Announcement {
 }
 
 export type AnnouncementInput = Pick<Announcement, 'title' | 'body' | 'level' | 'department_id' | 'audience' | 'pinned' | 'expires_at'> &
-  Partial<Pick<Announcement, 'kind' | 'stages' | 'shift' | 'publish_at' | 'link_url' | 'link_label' | 'schedule' | 'revision'>> & { id?: string }
+  Partial<Pick<Announcement, 'kind' | 'stages' | 'shift' | 'publish_at' | 'link_url' | 'link_label' | 'schedule' | 'revision' | 'push'>> & { id?: string }
 
 /** كم طالباً يصله الإعلان، وكم منهم اطّلع على نسخته الأخيرة */
 export interface AnnouncementReach {
   id: string
   accounts: number
   seen: number
+  /** هواتف وصلها إشعاره. فارغ: لم يُرسل */
+  phones?: number | null
+}
+/** إشعارات الهاتف: هل رُبطت الوظيفة، ولمن فُتحت، وكم طالباً فعّلها */
+export interface PushOverview {
+  ready: boolean
+  opened: boolean
+  /** المهمة الدورية تعمل: يصل إشعار الإعلان المجدول في وقته */
+  scheduled: boolean
+  test_login: string | null
+  students: number
+  test_phones: number
 }
 /** طلبة الصف الذين يصلهم الإعلان، ومن لا يصله لأنه بلا حساب في البوابة */
 export interface AnnouncementClass {

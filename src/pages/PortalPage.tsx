@@ -16,6 +16,7 @@ import { useSchemaOutdated } from '../app/queries'
 import { parseExams } from '../lib/examText'
 import { canViewAll } from '../lib/perm'
 import { collegeNow, examCount, examsText } from '../lib/schedule'
+import { PushCard } from '../components/PushCard'
 import { WithholdDialog } from '../components/WithholdDialog'
 import type { ClassKey, PortalCard, PortalChange, PortalClassInfo, PortalHistoryReport, PortalKind, PortalOverview, PortalPublication, PortalTerm, PortalWithheld } from '../lib/types'
 import type { FromNotice } from './AnnouncementsPage'
@@ -331,6 +332,7 @@ function Portal() {
       </div>
 
       {manage && <SettingsCard ov={ov} onSaved={refresh} />}
+      {manage && <PushCard />}
 
       <Card>
         <CardHeader

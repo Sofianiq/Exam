@@ -179,6 +179,7 @@ export const ANNOUNCEMENT_FIELD_LABEL: Record<string, string> = {
   link_label: 'اسم الرابط',
   schedule: 'الجدول',
   revision: 'تنبيه الطلبة',
+  push: 'إشعار الهاتف',
 }
 
 export const RECORD_FIELD_LABEL: Record<string, string> = {

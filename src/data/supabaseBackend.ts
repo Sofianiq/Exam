@@ -12,6 +12,7 @@ import type { AppealStatus, GradeAppeal,
   AnnouncementClass,
   AnnouncementInput,
   AnnouncementReach,
+  PushOverview,
   AcademicYear,
   AccountInput,
   AccountUpdate,
@@ -713,7 +714,7 @@ export class SupabaseBackend implements Backend {
       pinned: a.pinned,
       expires_at: a.expires_at,
       // حقول الإصدار 21: لا تُرسل ما لم تُذكر، فيعمل النموذج الأبسط على قاعدة بيانات أقدم
-      ...Object.fromEntries((['kind', 'stages', 'shift', 'publish_at', 'link_url', 'link_label', 'schedule', 'revision'] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, a[k]]]))),
+      ...Object.fromEntries((['kind', 'stages', 'shift', 'publish_at', 'link_url', 'link_label', 'schedule', 'revision', 'push'] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, a[k]]]))),
     }
     const res = a.id
       ? await this.sb.from('announcements').update(payload).eq('id', a.id).select('id')
@@ -733,6 +734,34 @@ export class SupabaseBackend implements Backend {
 
   async announcementAudience(): Promise<AnnouncementClass[]> {
     return this.rpc('announcement_audience', {})
+  }
+
+  // ---------- إشعارات الهاتف ----------
+  private async push(action: 'setup' | 'run'): Promise<{ ok: number }> {
+    const { data, error } = await this.sb.functions.invoke<{ ok: number }>('push', { body: { action } })
+    if (!error) return data!
+    const res = (error as { context?: unknown }).context
+    const status = res instanceof Response ? res.status : 0
+    if (status === 401) throw new AppError('الوظيفة push ترفض الطلب: أوقف خيار Verify JWT في إعداداتها في Supabase، ثم أعد المحاولة.')
+    if (status === 404 || !status) throw new AppError('لم يُعثر على الوظيفة push في Supabase. تأكد من نشرها بهذا الاسم ومن اتصال الإنترنت.')
+    const body = (await (res as Response).json().catch(() => null)) as { error?: string } | null
+    throw new AppError(body?.error ?? 'تعذر تشغيل الوظيفة push. تأكد أن الشيفرة لُصقت كاملة.')
+  }
+  async pushOverview(): Promise<PushOverview> {
+    return this.rpc('push_overview', {})
+  }
+  async pushSetup(): Promise<void> {
+    await this.push('setup')
+  }
+  async pushSave(opened: boolean, testLogin: string | null): Promise<void> {
+    await this.rpc('push_save', { p_opened: opened, p_test_login: testLogin })
+  }
+  async pushTest(): Promise<{ ok: number }> {
+    await this.rpc('push_test', {})
+    return this.push('run')
+  }
+  async pushRun(): Promise<{ ok: number }> {
+    return this.push('run')
   }
 
   // ---------- الدرجات ----------

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CalendarClock, CalendarDays, Eye, Megaphone } from 'lucide-react'
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { AUDIENCE_LABEL, LEVEL_LABEL } from '../../app/announcements'
@@ -13,6 +13,7 @@ import { isSuper } from '../../lib/perm'
 import { collegeNow, dayText, examsText, scheduleTitle, shortDept } from '../../lib/schedule'
 import type { Announcement, AnnouncementAudience, AnnouncementInput, AnnouncementKind, AnnouncementLevel, Shift } from '../../lib/types'
 import { errorText, useConfirm, useToast } from '../feedback'
+import { usePushOverview } from '../PushCard'
 import { Button, Callout, Checkbox, Field, Input, Modal, Segmented, Select, Textarea, cx } from '../ui'
 import { ExamSchedule } from './ExamSchedule'
 import { PortalPreview, type PreviewClass } from './PortalPreview'
@@ -41,6 +42,7 @@ interface Props {
 /** محرر الإعلان: ما يُكتب في جهة، وما يراه الطالب في الجهة الأخرى */
 export function AnnouncementEditor({ start, prev, startIssues = [], others, outdated, extra, onClose, onSaved }: Props) {
   const s = useSession()
+  const qc = useQueryClient()
   const toast = useToast()
   const confirm = useConfirm()
   const [f, setF] = useState(start)
@@ -72,6 +74,10 @@ export function AnnouncementEditor({ start, prev, startIssues = [], others, outd
   const moved = movedIn(f, prev)
   const alert = !!prev && (f.alert ?? alertsByDefault(f, prev))
   const live = !!prev && (!prev.publish_at || new Date(prev.publish_at) <= new Date())
+  // إشعار الهاتف مع كل جديد: إعلان، أو تعديل يُنبَّه إليه
+  const pushQ = usePushOverview(full)
+  const canPush = full && !!pushQ.data?.ready && (!live || alert)
+  const push = f.push ?? true
 
   // جدول آخر منشور فيه امتحان للصف نفسه في اليوم نفسه: يُعدَّل ولا يُنشر ثانٍ
   const clash = kind === 'exams' && others.find((a) => a.kind === 'exams' && a.schedule?.some((x) => sessions.some((y) => x.d === y.d && x.rows?.some((r) => y.rows!.some((q) => q.dept === r.dept && q.stage === r.stage)))))
@@ -92,9 +98,14 @@ export function AnnouncementEditor({ start, prev, startIssues = [], others, outd
     const { title, body, level, department_id, audience: who, pinned, expires_at, id } = r.input
     setBusy(true)
     try {
-      await backend.saveAnnouncement(outdated ? { ...(id && { id }), title, body, level, department_id, audience: who, pinned, expires_at } : r.input)
+      await backend.saveAnnouncement(outdated ? { ...(id && { id }), title, body, level, department_id, audience: who, pinned, expires_at } : { ...r.input, ...(canPush && { push }) })
       const later = f.publish === 'later'
       toast.success(later ? 'جُدول الإعلان، ويظهر في وقته' : prev ? 'تم تحديث الإعلان' : 'تم نشر الإعلان')
+      if (canPush && push && !later)
+        void backend
+          .pushRun()
+          .catch(() => undefined) // المهمة الدورية تعيد الإرسال
+          .then(() => qc.invalidateQueries({ queryKey: ['announcement-reach'] }))
       onSaved(later)
       onClose()
     } catch (e) {
@@ -329,6 +340,7 @@ export function AnnouncementEditor({ start, prev, startIssues = [], others, outd
             {full && live && (
               <Checkbox checked={alert} onChange={(v) => set({ alert: v })} label={`تنبيه الطلبة إلى التعديل: يعود جديداً عند من قرأه${moved ? `، ويظهر الموعد السابق لـ ${examsText(moved)}` : ''}`} />
             )}
+            {canPush && <Checkbox checked={push} onChange={(v) => set({ push: v })} label={pushQ.data!.opened ? 'إشعار على هواتف الطلبة الذين فعّلوا الإشعارات' : 'إشعار على هاتف التجربة وحده (لم تُفتح لكل الطلبة)'} />}
             {extra}
           </div>
           {errors.length > 0 && (

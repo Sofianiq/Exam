@@ -1,9 +1,9 @@
-import { CalendarClock, CalendarDays, ChevronDown, Clock, Copy, CopyPlus, Megaphone, Pencil, Pin, Trash2, Users } from 'lucide-react'
+import { BellRing, CalendarClock, CalendarDays, ChevronDown, Clock, Copy, CopyPlus, Megaphone, Pencil, Pin, Trash2, Users } from 'lucide-react'
 import { useState } from 'react'
 import { LEVEL_LABEL, isActive } from '../../app/announcements'
 import { useSession } from '../../app/session'
 import { audienceText, scheduleSummary } from '../../lib/announcementForm'
-import { fmtDateTime } from '../../lib/format'
+import { counted, fmtDateTime } from '../../lib/format'
 import { SHIFT_LONG, stageLabel } from '../../lib/labels'
 import { dayText, shortDept, timeText, whenText } from '../../lib/schedule'
 import type { Announcement, AnnouncementReach, ScheduleSession } from '../../lib/types'
@@ -103,6 +103,11 @@ export function StudentAnnouncementCard({ a, reach, onEdit, onCopy, onRepeat, on
                 اطّلع عليه <b className="text-ink tabular-nums">{reach.seen}</b> من <span className="tabular-nums">{reach.accounts}</span>
               </span>
               <ProgressBar className="max-w-40 min-w-16 flex-1" value={reach.accounts ? reach.seen / reach.accounts : 0} />
+            </span>
+          )}
+          {!!reach?.phones && (
+            <span className="flex items-center gap-1.5" data-phones={reach.phones}>
+              <BellRing className="size-4 shrink-0" aria-hidden /> وصل إشعاره إلى {counted(reach.phones, 'هاتف واحد', 'هاتفين', 'هواتف', 'هاتفاً')}
             </span>
           )}
           <span>{a.created_by_name ?? '—'}</span>

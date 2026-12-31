@@ -387,6 +387,52 @@ create table if not exists public.announcement_views (
 );
 create index if not exists announcement_views_account_idx on public.announcement_views (account_id);
 
+-- الإصدار 22: إشعارات الهاتف. ترسلها وظيفة Supabase اسمها push (supabase/functions/push) إلى هواتف وافق أصحابها.
+-- push في الإعلان: أُشّر إرساله إلى الهواتف. الإعلانات السابقة لا تُرسل.
+alter table public.announcements add column if not exists push boolean not null default false;
+-- مفتاحا الإرسال تولّدهما الوظيفة وتحفظهما هنا، فلا ينسخهما أحد. opened: لكل الطلبة، وإلا فلرقم دخول واحد للتجربة
+create table if not exists public.push_config (
+  id           int primary key default 1 check (id = 1),
+  public_key   text,
+  private_key  text,
+  url          text,
+  auth         text,
+  opened       boolean not null default false,
+  test_login   text,
+  last_run     timestamptz
+);
+insert into public.push_config (id) values (1) on conflict (id) do nothing;
+-- هاتف واحد لكل جلسة: خروج الطالب أو إعادة تعيين رمزه يحذف الجلسة، فيتوقف الإرسال إلى ذلك الهاتف
+create table if not exists public.push_devices (
+  id            uuid primary key default gen_random_uuid(),
+  session_hash  text not null unique references public.portal_sessions (token_hash) on delete cascade,
+  endpoint      text not null unique,
+  p256dh        text not null,
+  auth          text not null,
+  created_at    timestamptz not null default now()
+);
+-- آخر نسخة أُرسلت من كل إعلان، وإلى كم هاتف وصلت
+create table if not exists public.push_sends (
+  announcement_id  uuid primary key references public.announcements (id) on delete cascade,
+  revision         int not null,
+  sent             int not null default 0,
+  failed           int not null default 0,
+  at               timestamptz not null default now()
+);
+-- ما ينتظر الإرسال. announcement_id فارغ: إشعار تجريبي
+create table if not exists public.push_queue (
+  id               bigint generated always as identity primary key,
+  device_id        uuid not null references public.push_devices (id) on delete cascade,
+  announcement_id  uuid references public.announcements (id) on delete cascade,
+  tries            smallint not null default 0,
+  claimed_at       timestamptz
+);
+create index if not exists push_queue_device_idx on public.push_queue (device_id);
+create index if not exists push_queue_announcement_idx on public.push_queue (announcement_id);
+-- للإعلان المجدول وما لم يكتمل إرساله: مهمة كل خمس دقائق. وبدونهما يُرسل عند النشر من نظام اللجنة وحده
+do $$ begin create extension if not exists pg_net with schema extensions; exception when others then raise notice 'pg_net غير متاح'; end $$;
+do $$ begin create extension if not exists pg_cron with schema pg_catalog; exception when others then raise notice 'pg_cron غير متاح'; end $$;
+
 -- الإصدار 11: السعي مسار مستقل. التدريسي يُدخل السعي فقط ويرفعه إلى اللجنة الامتحانية فيُقفل عليه،
 -- واللجنة تدققه وتعتمده (ثم يُنشر للطلبة)، ولا يُعاد فتحه للتدريسي إلا بإذن مدير النظام.
 -- درجات الامتحان النهائي (والدور الثاني والحالات الخاصة) يُدخلها أعضاء اللجنة: مقرر القسم والإدارة العليا.
@@ -421,7 +467,7 @@ end $$;
 -- الإصدار 12: الجنس والرقم الجامعي يُدخلان دفعة واحدة ويُسجَّل تغييرهما، والأسماء تُحفظ بترميز موحّد (NFC)،
 -- وتغيير كلمة المرور يُنهي جلسات الحساب الأخرى، وتوزيع الدرجة يُفحص مع درجات الدور الثاني. (تغييرات في الدوال فقط)
 create or replace function public.schema_version() returns int
-language sql immutable set search_path = '' as $$ select 21 $$;
+language sql immutable set search_path = '' as $$ select 22 $$;
 
 -- الإصدار 16: ما كانت الواجهة وحدها تمنعه صار ممنوعاً في قاعدة البيانات نفسها، ولا يصل إلى كل مستخدم إلا ما تحتاجه مهمته،
 -- وصفحة التحقق تتسلّم التقديرات دون الدرجات. ونسخ الواجهة الأقدم المحفوظة على الأجهزة تبقى تعمل بالطرق السابقة 14 يوماً
@@ -1577,7 +1623,7 @@ begin
     new.revised_at := case when new.revision > old.revision then now() else old.revised_at end;
     new.revision := old.revision + case when new.revision > old.revision then 1 else 0 end;
     select jsonb_object_agg(k, to_jsonb(old) -> k), jsonb_object_agg(k, to_jsonb(new) -> k) into v_old, v_new
-      from unnest(array['title','body','level','audience','department_id','kind','stages','shift','pinned','publish_at','expires_at','link_url','link_label','revision']) k
+      from unnest(array['title','body','level','audience','department_id','kind','stages','shift','pinned','publish_at','expires_at','link_url','link_label','revision','push']) k
       where to_jsonb(old) -> k is distinct from to_jsonb(new) -> k;
     if old.schedule is distinct from new.schedule then
       select string_agg(x, e'\n') into v_gone from (select * from public.announcement_lines(old.schedule) except select * from public.announcement_lines(new.schedule) order by 1) q(x);
@@ -2734,7 +2780,8 @@ begin
 end $$;
 
 -- لمن ينشر: كم طالباً يصله كل إعلان، وكم منهم اطّلع على نسخته الأخيرة. والمقرر لإعلاناته
-create or replace function public.announcement_reach() returns table (id uuid, accounts int, seen int)
+drop function if exists public.announcement_reach();
+create function public.announcement_reach() returns table (id uuid, accounts int, seen int, phones int)
 language sql stable security definer set search_path = '' as $$
   with me as materialized (select * from public.portal_current_students),
   hit as materialized (
@@ -2746,7 +2793,8 @@ language sql stable security definer set search_path = '' as $$
          (select count(*)::int from public.announcement_views v
             join me on me.account_id = v.account_id
             join hit h on h.id = v.announcement_id and (h.department_id, h.stage, h.shift, h.current) = (me.department_id, me.stage, me.shift, me.current)
-          where v.announcement_id = a.id and v.revision >= a.revision)
+          where v.announcement_id = a.id and v.revision >= a.revision),
+         (select p.sent from public.push_sends p where p.announcement_id = a.id and p.revision = a.revision)
   from public.announcements a
   where a.audience = 'students' and public.can_read_announcement(a)
 $$;
@@ -2798,9 +2846,207 @@ language sql stable security definer set search_path = '' as $$
       select jsonb_agg(public.portal_appeal_json(g) order by g.created_at desc)
       from public.grade_appeals g join public.students s on s.id = g.student_id
       where s.portal_account_id = p_account_id), '[]'::jsonb),
+    'push_key', (select c.public_key from public.push_config c where c.id = 1
+                 and (c.opened or c.test_login = (select a.login_id from public.portal_accounts a where a.id = p_account_id))),
     'server_time', now()
   )
 $$;
+
+-- ---------------------------------------------------------------------
+-- إشعارات الهاتف (الإصدار 22)
+-- ---------------------------------------------------------------------
+
+-- الطالب وافق على الإشعارات في هذا الهاتف. العنوان من خدمات إشعارات المتصفحات وحدها، فلا يُرسل الخادم إلى سواها
+create or replace function public.portal_push_save(p_token text, p_sub jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  v_acc uuid := public.portal_session_account(p_token);
+  v_hash text := encode(extensions.digest(coalesce(p_token, ''), 'sha256'), 'hex');
+begin
+  if v_acc is null then
+    return jsonb_build_object('ok', false, 'code', 'session', 'error', 'انتهت الجلسة. سجّل الدخول مجدداً.');
+  end if;
+  if public.portal_payload(v_acc) ->> 'push_key' is null then
+    return jsonb_build_object('ok', false, 'code', 'closed', 'error', 'إشعارات الهاتف غير متاحة حالياً.');
+  end if;
+  if coalesce(p_sub ->> 'endpoint', '') !~ '^https://([a-z0-9-]+\.googleapis\.com|[a-z0-9-]+\.google\.com|[a-z0-9.-]+\.push\.services\.mozilla\.com|[a-z0-9.-]+\.push\.apple\.com|[a-z0-9.-]+\.notify\.windows\.com)/[^[:space:]]+$'
+     or length(p_sub ->> 'endpoint') > 1000
+     or coalesce(p_sub ->> 'p256dh', '') !~ '^[A-Za-z0-9_-]{87}$' or coalesce(p_sub ->> 'auth', '') !~ '^[A-Za-z0-9_-]{22}$' then
+    return jsonb_build_object('ok', false, 'code', 'invalid', 'error', 'هذا المتصفح لا يدعم إشعارات الهاتف.');
+  end if;
+  delete from public.push_devices where (session_hash = v_hash) <> (endpoint = p_sub ->> 'endpoint');
+  insert into public.push_devices (session_hash, endpoint, p256dh, auth) values (v_hash, p_sub ->> 'endpoint', p_sub ->> 'p256dh', p_sub ->> 'auth')
+  on conflict (endpoint) do update set p256dh = excluded.p256dh, auth = excluded.auth;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.portal_push_remove(p_token text) returns jsonb
+language sql security definer set search_path = '' as $$
+  delete from public.push_devices where session_hash = encode(extensions.digest(coalesce(p_token, ''), 'sha256'), 'hex');
+  select jsonb_build_object('ok', true)
+$$;
+
+-- الهواتف التي يجوز الإرسال إليها الآن: جلسة سارية، وحساب غير موقوف، والإشعارات مفتوحة له
+create or replace view public.push_ready_devices with (security_invoker = true) as
+  select d.id, d.endpoint, d.p256dh, d.auth, a.id as account_id, a.login_id
+  from public.push_devices d
+  join public.portal_sessions s on s.token_hash = d.session_hash and s.expires_at > now()
+  join public.portal_accounts a on a.id = s.account_id and not a.disabled
+  join public.push_config c on c.id = 1 and c.public_key is not null and (c.opened or c.test_login = a.login_id)
+  join public.portal_settings p on p.id = 1 and p.enabled;
+
+-- امتحانات الصف القادمة من جدول: ما يُكتب في إشعاره
+create or replace function public.push_exams(p_schedule jsonb, p_department uuid, p_stage smallint, p_shift text) returns jsonb
+language sql stable set search_path = '' as $$
+  select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('d', s ->> 'd', 't', s ->> 't', 'off', s -> 'off', 'name', r ->> 'name', 'place', r ->> 'place', 'was', r -> 'was'))
+                   order by s ->> 'd', s ->> 't')
+  from jsonb_array_elements(p_schedule) s, jsonb_array_elements(s -> 'rows') r
+  where r ->> 'dept' = p_department::text and (r ->> 'stage')::int = p_stage and coalesce(s ->> 'shift', p_shift) = p_shift
+    and s ->> 'd' >= to_char(now() at time zone 'Asia/Baghdad', 'YYYY-MM-DD')
+$$;
+
+-- إعلانات حان إرسالها ولم تُرسل نسختها هذه
+create or replace function public.push_pending() returns setof public.announcements
+language sql stable set search_path = '' as $$
+  select a.* from public.announcements a left join public.push_sends p on p.announcement_id = a.id
+  where a.push and a.audience = 'students' and coalesce(p.revision, 0) < a.revision
+    and (a.publish_at is null or a.publish_at <= now()) and (a.expires_at is null or a.expires_at > now())
+$$;
+
+-- يُدخل ما حان إرساله إلى الطابور مرة واحدة لكل نسخة. الجدول لمن له فيه امتحان قادم وحده
+create or replace function public.push_enqueue() returns void
+language plpgsql security definer set search_path = '' as $$
+declare a public.announcements; v_n int;
+begin
+  -- لا يُستهلك الإعلان قبل ربط الوظيفة
+  if not exists (select 1 from public.push_config where id = 1 and public_key is not null) then return; end if;
+  for a in select * from public.push_pending() loop
+    insert into public.push_sends as p (announcement_id, revision) values (a.id, a.revision)
+    on conflict (announcement_id) do update set revision = excluded.revision, sent = 0, failed = 0, at = now() where p.revision < excluded.revision;
+    get diagnostics v_n = row_count;
+    continue when v_n = 0;
+    delete from public.push_queue where announcement_id = a.id;
+    insert into public.push_queue (device_id, announcement_id)
+    select d.id, a.id
+    from public.push_ready_devices d
+    join public.portal_current_students me on me.account_id = d.account_id and public.announcement_targets(a, me.department_id, me.stage, me.shift, me.current)
+    where (a.kind <> 'exams' or public.push_exams(a.schedule, me.department_id, me.stage, me.shift) is not null)
+      and not exists (select 1 from public.announcement_views v where v.announcement_id = a.id and v.account_id = d.account_id and v.revision >= a.revision);
+  end loop;
+end $$;
+
+-- للوظيفة وحدها: دفعة من الطابور ومعها ما يُكتب في كل إشعار. وما لم يصل خبره خلال ثلاث دقائق يُعاد، ثلاث مرات على الأكثر
+create or replace function public.push_claim(p_limit int default 100) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare v jsonb;
+begin
+  perform public.push_enqueue();
+  update public.push_config set last_run = now() where id = 1;
+  delete from public.push_queue q where (q.tries >= 3 and q.claimed_at < now() - interval '3 minutes')
+     or not exists (select 1 from public.push_ready_devices d where d.id = q.device_id);
+  with next as (
+    select q.id from public.push_queue q where q.claimed_at is null or (q.claimed_at < now() - interval '3 minutes' and q.tries < 3)
+    order by q.id limit least(greatest(p_limit, 1), 500) for update skip locked),
+  got as (update public.push_queue q set claimed_at = now(), tries = q.tries + 1 from next where q.id = next.id returning q.*)
+  select jsonb_agg(jsonb_build_object('id', g.id, 'endpoint', d.endpoint, 'p256dh', d.p256dh, 'auth', d.auth,
+           'a', case when a.id is not null then jsonb_build_object('id', a.id, 'kind', a.kind, 'level', a.level, 'title', a.title, 'body', left(a.body, 400), 'revision', a.revision,
+                  'when', case when a.kind = 'event' then a.schedule -> 0 end,
+                  'exams', case when a.kind = 'exams' then public.push_exams(a.schedule, me.department_id, me.stage, me.shift) end) end))
+    into v
+    from got g join public.push_ready_devices d on d.id = g.device_id
+    left join public.announcements a on a.id = g.announcement_id
+    left join public.portal_current_students me on me.account_id = d.account_id;
+  return jsonb_build_object('items', coalesce(v, '[]'::jsonb),
+    'keys', (select jsonb_build_object('public', c.public_key, 'private', c.private_key) from public.push_config c where c.id = 1));
+end $$;
+
+-- للوظيفة وحدها: [{id, r}] حيث r: ok وصل إلى خدمة الإشعارات، gone أُلغي الاشتراك فيُحذف الهاتف، retry يُعاد لاحقاً، fail لا يُعاد
+create or replace function public.push_report(p jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  with r as (
+    select q.id, q.device_id, q.announcement_id, case when x ->> 'r' = 'retry' and q.tries >= 3 then 'fail' else x ->> 'r' end as r
+    from jsonb_array_elements(p) x join public.push_queue q on q.id = (x ->> 'id')::bigint),
+  n as (
+    update public.push_sends s set sent = s.sent + c.ok, failed = s.failed + c.bad
+    from (select announcement_id, count(*) filter (where r = 'ok')::int as ok, count(*) filter (where r in ('gone','fail'))::int as bad
+          from r where announcement_id is not null group by 1) c where s.announcement_id = c.announcement_id),
+  gone as (delete from public.push_devices d using r where r.r = 'gone' and d.id = r.device_id)
+  delete from public.push_queue q using r where q.id = r.id and r.r <> 'retry';
+end $$;
+
+-- كل خمس دقائق: يوقظ الوظيفة إن كان لها عمل، وإلا فلا طلب
+create or replace function public.push_tick() returns void
+language plpgsql security definer set search_path = '' as $$
+declare c public.push_config;
+begin
+  select * into c from public.push_config where id = 1;
+  if c.url is not null and c.public_key is not null
+     and (exists (select 1 from public.push_pending()) or exists (select 1 from public.push_queue where claimed_at is null or claimed_at < now() - interval '3 minutes')) then
+    execute 'select net.http_post(url := $1, body := $2, headers := $3)' using c.url, '{"action": "run"}'::jsonb,
+      jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || c.auth, 'apikey', c.auth);
+  end if;
+  -- سجل المهمة نفسها لا يكبر
+  begin
+    execute $q$delete from cron.job_run_details where end_time < now() - interval '1 day'$q$;
+  exception when others then null; end;
+end $$;
+
+-- للوظيفة وحدها، بعد أن تتأكد أن الطالب بالربط يدير البوابة: تحفظ المفتاحين أول مرة، ولا يتغيران بعدها فتبقى اشتراكات الطلبة
+create or replace function public.push_setup(p_public text, p_private text, p_url text, p_auth text) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  update public.push_config set public_key = coalesce(public_key, p_public), private_key = case when public_key is null then p_private else private_key end,
+    url = p_url, auth = p_auth where id = 1;
+  begin
+    execute $q$select cron.schedule('portal-push', '*/5 * * * *', 'select public.push_tick()')$q$;
+  exception when others then null; end;
+end $$;
+
+-- لمن ينشر: هل الإشعارات مربوطة، ولمن فُتحت، وكم طالباً فعّلها. ورقم التجربة لمن يدير البوابة
+create or replace function public.push_overview() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare c public.push_config; v_cron boolean := false;
+begin
+  if not public.can_view_all() and coalesce(public.my_role(), '') <> 'head' then
+    raise exception 'ليست لديك صلاحية لتنفيذ هذه العملية.' using errcode = '42501';
+  end if;
+  select * into c from public.push_config where id = 1;
+  begin
+    execute $q$select exists (select 1 from cron.job where jobname = 'portal-push' and active)$q$ into v_cron;
+  exception when others then null; end;
+  return jsonb_build_object('ready', c.public_key is not null, 'opened', c.opened, 'scheduled', v_cron,
+    'test_login', case when public.portal_can_manage() then c.test_login end,
+    'students', (select count(distinct d.account_id) from public.push_ready_devices d),
+    'test_phones', (select count(*) from public.push_ready_devices d where d.login_id = c.test_login));
+end $$;
+
+create or replace function public.push_save(p_opened boolean, p_test_login text) returns void
+language plpgsql security definer set search_path = '' as $$
+declare v_login text := nullif(regexp_replace(public.portal_clean(p_test_login), '\D', '', 'g'), ''); v_was boolean := (select opened from public.push_config where id = 1);
+begin
+  if not public.portal_can_manage() then
+    raise exception 'إدارة بوابة الطالب من صلاحية مدير النظام أو العميد فقط' using errcode = '42501';
+  end if;
+  if v_login is not null and not exists (select 1 from public.portal_accounts where login_id = v_login) then raise exception 'لا حساب في البوابة برقم الدخول %', v_login; end if;
+  update public.push_config set opened = coalesce(p_opened, false), test_login = v_login where id = 1;
+  if v_was is distinct from coalesce(p_opened, false) then
+    perform public.write_audit('portal.settings', 'portal', null, null, case when p_opened then 'فتح إشعارات الهاتف لكل الطلبة' else 'إيقاف إشعارات الهاتف' end, null);
+  end if;
+end $$;
+
+-- إشعار تجريبي إلى هواتف رقم التجربة وحده. يعيد عدد الهواتف
+create or replace function public.push_test() returns int
+language plpgsql security definer set search_path = '' as $$
+declare v_n int;
+begin
+  if not public.portal_can_manage() then
+    raise exception 'إدارة بوابة الطالب من صلاحية مدير النظام أو العميد فقط' using errcode = '42501';
+  end if;
+  insert into public.push_queue (device_id) select d.id from public.push_ready_devices d where d.login_id = (select test_login from public.push_config where id = 1);
+  get diagnostics v_n = row_count;
+  return v_n;
+end $$;
 
 -- رمز يسهل تخمينه: خانة واحدة مكررة، أو جزء مكرر (121212)، أو متسلسل (123456 و654321)، أو رقم الدخول نفسه
 create or replace function public.portal_weak_code(p_code text, p_login text) returns boolean
@@ -4537,6 +4783,10 @@ alter table public.portal_attempts     enable row level security;
 alter table public.portal_publications enable row level security;
 alter table public.portal_snapshots    enable row level security;
 alter table public.announcement_views  enable row level security;
+alter table public.push_config         enable row level security;
+alter table public.push_devices        enable row level security;
+alter table public.push_sends          enable row level security;
+alter table public.push_queue          enable row level security;
 alter table public.grade_appeals       enable row level security;
 alter table public.carried_grades      enable row level security;
 alter table public.mark_decisions      enable row level security;
@@ -4676,7 +4926,8 @@ create policy audit_read on public.audit_log for select to authenticated using (
 
 revoke all on all tables in schema public from anon;
 revoke all on public.portal_settings, public.portal_accounts, public.portal_sessions, public.portal_attempts,
-  public.portal_publications, public.portal_snapshots, public.announcement_views, public.portal_current_students from anon, authenticated;
+  public.portal_publications, public.portal_snapshots, public.announcement_views, public.portal_current_students,
+  public.push_config, public.push_devices, public.push_sends, public.push_queue, public.push_ready_devices from anon, authenticated;
 grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.departments, public.academic_years, public.students,
   public.subjects, public.grades, public.curriculum, public.announcements to authenticated;
@@ -4749,6 +5000,7 @@ grant execute on function
   public.portal_link_history(uuid),
   public.portal_history_report(uuid, uuid), public.portal_link_pair(uuid, uuid),
   public.announcement_reach(), public.announcement_audience(),
+  public.push_overview(), public.push_save(boolean, text), public.push_test(),
   public.appeal_respond(uuid, text, text), public.portal_set_appeals(boolean, text)
 to authenticated;
 
@@ -4756,12 +5008,18 @@ to authenticated;
 revoke execute on function public.portal_payload(uuid), public.portal_session_account(text), public.portal_random_digits(int),
   public.portal_link_records(uuid), public.portal_appeal_json(public.grade_appeals), public.portal_weak_code(text, text),
   public.portal_announcements(uuid), public.announcement_targets(public.announcements, uuid, smallint, text, boolean),
-  public.announcement_schedule(jsonb, text, uuid), public.announcement_lines(jsonb)
+  public.announcement_schedule(jsonb, text, uuid), public.announcement_lines(jsonb),
+  public.push_exams(jsonb, uuid, smallint, text), public.push_pending(), public.push_enqueue(), public.push_claim(int), public.push_report(jsonb),
+  public.push_tick(), public.push_setup(text, text, text, text)
   from public, anon, authenticated;
+-- وظيفة الإرسال push
+grant usage on schema public to service_role;
+grant execute on function public.push_claim(int), public.push_report(jsonb), public.push_setup(text, text, text, text) to service_role;
 -- واجهة الطالب: متاحة دون حساب في نظام اللجنة (التحقق برقم الدخول والرمز ثم برمز الجلسة)
 grant execute on function public.portal_login(text, text), public.portal_me(text),
   public.portal_change_code(text, text, text), public.portal_logout(text), public.portal_clean(text),
-  public.portal_appeal_create(text, uuid, smallint, text, text, text), public.portal_announcements_seen(text, jsonb)
+  public.portal_appeal_create(text, uuid, smallint, text, text, text), public.portal_announcements_seen(text, jsonb),
+  public.portal_push_save(text, jsonb), public.portal_push_remove(text)
 to anon, authenticated;
 
 -- صفحة التحقق من النتيجة عامة: يستطيع أي شخص يحمل رمز النتيجة التحقق منها دون حساب
