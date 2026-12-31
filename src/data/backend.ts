@@ -68,7 +68,7 @@ export interface StudentPatch extends StudentDetails {
 }
 
 /** إصدار قاعدة البيانات الذي كُتبت له هذه الواجهة (schema_version في supabase/schema.sql) */
-export const SCHEMA_VERSION = 23
+export const SCHEMA_VERSION = 24
 
 /** طبقة الوصول للبيانات — لها تنفيذان: Supabase (الإنتاج) والوضع التجريبي المحلي */
 export interface Backend {
@@ -243,13 +243,17 @@ export interface Backend {
 export class AppError extends Error {
   /** خطأ اتصال مؤقت (إنترنت منقطع أو خادم لا يستجيب): تُعاد المحاولة تلقائياً ولا يعني أن البيانات غير موجودة */
   readonly network: boolean
+  /** ومنه: الطلب وصل والخادم تأخر في الرد حتى أُلغي، فليست المشكلة في اتصال المستخدم */
+  readonly slow: boolean
   /** قاعدة البيانات أقدم من الواجهة: الدالة أو العمود المطلوب غير موجود بعد */
   readonly outdated: boolean
-  constructor(message: string, opts: { network?: boolean; outdated?: boolean } = {}) {
+  constructor(message: string, opts: { network?: boolean; slow?: boolean; outdated?: boolean } = {}) {
     super(message)
     this.network = !!opts.network
+    this.slow = !!opts.slow
     this.outdated = !!opts.outdated
   }
 }
 
 export const isNetworkError = (e: unknown): boolean => e instanceof AppError && e.network
+export const isSlowServer = (e: unknown): boolean => e instanceof AppError && e.slow

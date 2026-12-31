@@ -128,8 +128,8 @@ async function main() {
   await page.waitForFunction((n) => [...document.querySelectorAll('[data-repeater]')].some((x) => x.textContent.includes(n) && x.textContent.includes('كانت مثبتة وأُلغي تثبيتها')), OTHER)
   assert((await keep.count()) === 0 && (await row(OTHER).innerText()).includes('مستوفاة: 12'), 'what was released on purpose does not come back by itself')
   await page.goto(`${BASE}#/subjects/${await subjectId('البايولوجي')}`)
-  await page.waitForSelector('[data-kept]')
-  assert((await page.locator('[data-kept]').count()) === 2, 'he is again one of the subject’s students')
+  // قد تظهر القائمة السابقة لحظةً قبل أن يصل الجديد
+  await page.waitForFunction(() => document.querySelectorAll('[data-kept]').length === 2).catch(() => assert(false, 'he is again one of the subject’s students'))
   await page.goto(`${BASE}#/promotion`)
   await page.waitForSelector('[data-repeaters] [data-repeater]')
   await details(OTHER)
